@@ -141,5 +141,43 @@ const depois = (await clientesComMensagemNova(EMP, vend!.id)).find((x) => x.clie
 const avisosDepois = await db.select().from(notifications).where(and(eq(notifications.clienteId, cli), eq(notifications.type, 'whatsapp_cliente')))
 ok(!depois && avisosDepois.every((a) => a.read), 'vendedor abriu o card: selo some e aviso fica lido')
 
+// 22) captura caiu; ao reconectar o celular manda o histórico → botão "Buscar mensagens que chegaram enquanto estava fora"
+{
+  const fs = await import('fs'); const os = await import('os')
+  process.env.WA_CAPTURA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-buraco-'))
+  const { _teste, recuperarPerdidas } = await import('../lib/whatsapp/captura.js')
+  const E2 = EMP
+  const inicio = await _teste.inicioDoBuraco(E2)
+  const seg = Math.floor(Date.now() / 1000) - 5 * 3600 // de madrugada, horas atrás
+  const jaGravada = await db.select({ id: leadWhatsappMensagens.waMessageId, jid: leadWhatsappMensagens.jid }).from(leadWhatsappMensagens).where(eq(leadWhatsappMensagens.empresaId, E2)).limit(1)
+  const hist = (jid: string, texto: string, ts: number, o: { fromMe?: boolean; push?: string } = {}) => ({ key: { remoteJid: jid, fromMe: !!o.fromMe, id: id() }, pushName: o.push, messageTimestamp: { low: ts, high: 0, unsigned: true }, message: { conversation: texto } })
+  const pacote = [
+    hist('5547988001122@s.whatsapp.net', 'Bom dia, quero orçamento (mandei de madrugada)', seg, { push: 'Madrugada Teste' }),
+    hist('5547988001122@s.whatsapp.net', 'alguém?', seg + 1, { push: 'Madrugada Teste' }),
+    hist('5547988003344@s.whatsapp.net', 'mensagem de 4 dias atrás', Math.floor(inicio / 1000) - 86400, { push: 'Antiga' }),
+    { key: { remoteJid: jaGravada[0].jid, fromMe: false, id: jaGravada[0].id }, messageTimestamp: seg, message: { conversation: 'já está no CRM' } },
+    hist('120363000000000@g.us', 'grupo', seg),
+    { key: { remoteJid: '5547988001122@s.whatsapp.net', fromMe: false, id: id() }, messageTimestamp: seg, message: { reactionMessage: { text: '👍' } } },
+  ]
+  const s22 = _teste.sessao(E2)
+  await _teste.guardarDoHistorico(s22, pacote, 'RECENT')
+  await _teste.guardarDoHistorico(s22, pacote, 'RECENT') // pacote repetido não duplica
+  const res = _teste.resumoPerdidas(E2)
+  ok(res.qtd === 2 && res.recebidas === 2 && res.conversas === 1, `guardou só as 2 do buraco (sem antiga, já gravada, grupo, reação, repetida): ${JSON.stringify(res)}`)
+  let erroDesconectado = ''
+  try { await recuperarPerdidas(E2) } catch (e) { erroDesconectado = (e as Error).message }
+  ok(/Conecte/.test(erroDesconectado), 'botão desconectado pede para conectar primeiro')
+  s22.estado = 'conectado'; s22.sock = {} as never
+  const r22 = await recuperarPerdidas(E2)
+  ok(r22.criados === 1 && r22.anexadas === 1, `botão: 1 lead novo + 1 mensagem anexada (${JSON.stringify(r22)})`)
+  const l22 = await db.query.leads.findFirst({ where: and(eq(leads.empresaId, E2), eq(leads.phone, '988001122')) })
+  ok(!!l22 && l22.name === 'Madrugada Teste', 'lead da madrugada criado com nome')
+  ok(_teste.resumoPerdidas(E2).qtd === 0, 'depois do botão não sobra nada para buscar')
+  const r22b = await recuperarPerdidas(E2)
+  ok(r22b.total === 0, 'apertar de novo não faz nada')
+  s22.estado = 'desligada'; s22.sock = null
+  fs.rmSync(process.env.WA_CAPTURA_DIR!, { recursive: true, force: true })
+}
+
 console.log(falhas ? `\n${falhas} FALHA(S)` : '\nTUDO CERTO')
 process.exit(falhas ? 1 : 0)

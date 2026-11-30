@@ -15,10 +15,10 @@ import path from 'path'
 import pino from 'pino'
 // Baileys 7 só aqui (a sessão dos avisos continua na 6.7): com a 6.7 o WhatsApp
 // aceitava o QR e derrubava o aparelho logo depois de conectar (2026-11-25).
-import makeWASocket, { fetchLatestBaileysVersion, DisconnectReason, Browsers, type WASocket } from 'baileys7'
-import { and, eq } from 'drizzle-orm'
+import makeWASocket, { BufferJSON, fetchLatestBaileysVersion, DisconnectReason, Browsers, type WASocket } from 'baileys7'
+import { and, eq, inArray } from 'drizzle-orm'
 import { db } from '../../db/client.js'
-import { users, notifications } from '../../db/schema.js'
+import { users, notifications, leadWhatsappMensagens } from '../../db/schema.js'
 import { getConfigBool, getConfigTexto, setConfig } from '../configuracoes.js'
 import { useAuthAtomico, loginValido } from './authAtomico.js'
 import { extrairMensagem, registrarMensagem, numeroDoJid, consertarLeadsSemNumero } from './capturaLeads.js'
@@ -40,6 +40,7 @@ type Sessao = {
   conectadoEm: string | null
   caiuEm: string | null // fora do ar desde (null = conectado)
   avisouQueda: boolean
+  avisouPerdidas: boolean
   quedas: { de: string; ate: string | null; motivo: string }[]
   contagem: { recebidas: number; enviadas: number; leadsCriados: number; ignoradas: number; erros: number }
 }
@@ -77,7 +78,7 @@ const pastaDa = (empresaId: number) => path.join(pastaBase(), `empresa-${empresa
 function sessao(empresaId: number): Sessao {
   let s = sessoes.get(empresaId)
   if (!s) {
-    s = { empresaId, sock: null, estado: 'desligada', qr: null, precisaParear: false, numero: null, tentativas: 0, timer: null, iniciando: null, parando: false, ultimoEvento: '', conectadoEm: null, caiuEm: null, avisouQueda: false, quedas: [], contagem: { recebidas: 0, enviadas: 0, leadsCriados: 0, ignoradas: 0, erros: 0 } }
+    s = { empresaId, sock: null, estado: 'desligada', qr: null, precisaParear: false, numero: null, tentativas: 0, timer: null, iniciando: null, parando: false, ultimoEvento: '', conectadoEm: null, caiuEm: null, avisouQueda: false, avisouPerdidas: false, quedas: [], contagem: { recebidas: 0, enviadas: 0, leadsCriados: 0, ignoradas: 0, erros: 0 } }
     sessoes.set(empresaId, s)
   }
   return s
@@ -104,6 +105,7 @@ export function statusCaptura(empresaId: number) {
     ultimoEvento: s.ultimoEvento,
     contagem: s.contagem,
     temLoginSalvo: loginValido(pastaDa(empresaId)),
+    perdidas: resumoPerdidas(empresaId),
   }
 }
 
@@ -213,6 +215,13 @@ async function abrir(s: Sessao): Promise<void> {
     }
   })
 
+  // Ao (re)conectar, principalmente depois de ler o QR de novo, o celular manda
+  // um pacote com as conversas recentes ("histórico"). As mensagens que
+  // chegaram enquanto a captura estava fora vêm SÓ aí (não chegam como
+  // mensagem nova). Guarda as do buraco para o botão "Buscar mensagens que
+  // chegaram enquanto estava fora" mandar para os leads. João, 2026-11-30.
+  sock.ev.on('messaging-history.set', ({ messages, syncType }) => { void guardarDoHistorico(s, messages, syncType) })
+
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     for (const b of messages as { key?: { remoteJid?: string; id?: string; fromMe?: boolean; remoteJidAlt?: string; senderPn?: string }; messageStubType?: number; message?: Record<string, unknown> | null; messageTimestamp?: unknown }[]) {
       diario(s.empresaId, `upsert ${type} jid=${b.key?.remoteJid} alt=${b.key?.remoteJidAlt || b.key?.senderPn || '-'} id=${b.key?.id} deMim=${!!b.key?.fromMe} stub=${b.messageStubType ?? '-'} campos=${Object.keys(b.message || {}).join(',') || '-'} t=${String(b.messageTimestamp)}`)
@@ -224,45 +233,149 @@ async function abrir(s: Sessao): Promise<void> {
     // repetida não duplica: o id da mensagem é único).
     const desde = type === 'append' ? await desdeQuando(s.empresaId) : 0
     for (const bruta of messages) {
-      let m
-      try { m = extrairMensagem(bruta) } catch { m = null }
-      if (!m) {
-        s.contagem.ignoradas++
-        const k = (bruta as { key?: { remoteJid?: string } })?.key
-        if (k?.remoteJid && !/@g\.us$|@broadcast$|@newsletter$/.test(k.remoteJid)) {
-          const b = bruta as { messageStubType?: number; message?: Record<string, unknown> | null }
-          console.log(`[wa-captura empresa ${s.empresaId}] ignorada (${type}) ${k.remoteJid} stub=${b.messageStubType ?? '-'} campos=${Object.keys(b.message || {}).join(',') || '-'}`)
-        }
-        continue
-      }
-      if (type === 'append') {
-        const t = Date.parse(m.enviadaEm)
-        if (!(t >= desde && t >= Date.now() - 3 * 86_400_000)) continue
-      } else if (type !== 'notify') continue
-      // WhatsApp escondeu o número (@lid): pergunta ao próprio WhatsApp qual é.
-      if (!m.telefone && /@lid$/.test(m.jid)) {
-        const pn = await numeroDoLidPara(sock, m.jid)
-        if (pn) m = { ...m, telefone: pn }
-      }
-      const msg = m
-      registrarMensagem(s.empresaId, msg)
-        .then((r) => {
-          if (r.acao === 'duplicada') return
-          if (msg.deMim) s.contagem.enviadas++
-          else s.contagem.recebidas++
-          if (r.acao === 'criado') {
-            s.contagem.leadsCriados++
-            log(s, `lead #${r.leadId} criado (${msg.pushName || msg.telefone || msg.jid})${r.vendorId ? ` → vendedor ${r.vendorId}` : ' sem vendedor (distribuir)'}`)
-          } else if (r.acao === 'cliente') {
-            console.log(`[wa-captura empresa ${s.empresaId}] mensagem de cliente da carteira #${r.clienteId} (não vira lead)`)
-          } else if (r.acao === 'anexada') {
-            console.log(`[wa-captura empresa ${s.empresaId}] mensagem ${msg.deMim ? 'enviada' : 'recebida'} anexada ao lead #${r.leadId}`)
-          }
-        })
-        .catch((e) => { s.contagem.erros++; log(s, `erro ao gravar mensagem: ${(e as Error).message}`, true) })
+      if (type !== 'notify' && type !== 'append') continue
+      await processarUma(s, sock, bruta, `${type}`, (t) => type === 'notify' || (t >= desde && t >= Date.now() - 3 * 86_400_000))
     }
   })
 }
+
+type BrutaWa = { key?: { remoteJid?: string; id?: string; fromMe?: boolean }; messageTimestamp?: unknown; messageStubType?: number; message?: Record<string, unknown> | null }
+type ResultadoUma = 'criado' | 'anexada' | 'cliente' | 'duplicada' | 'ignorada' | 'erro'
+
+/** Uma mensagem do WhatsApp → lead / conversa do cliente. */
+async function processarUma(s: Sessao, sock: WASocket, bruta: unknown, origem: string, aceitar: (t: number) => boolean): Promise<ResultadoUma> {
+  let m
+  try { m = extrairMensagem(bruta as Parameters<typeof extrairMensagem>[0]) } catch { m = null }
+  if (!m) {
+    s.contagem.ignoradas++
+    const k = (bruta as BrutaWa)?.key
+    if (k?.remoteJid && !/@g\.us$|@broadcast$|@newsletter$/.test(k.remoteJid)) {
+      const b = bruta as BrutaWa
+      console.log(`[wa-captura empresa ${s.empresaId}] ignorada (${origem}) ${k.remoteJid} stub=${b.messageStubType ?? '-'} campos=${Object.keys(b.message || {}).join(',') || '-'}`)
+    }
+    return 'ignorada'
+  }
+  if (!aceitar(Date.parse(m.enviadaEm))) return 'ignorada'
+  // WhatsApp escondeu o número (@lid): pergunta ao próprio WhatsApp qual é.
+  if (!m.telefone && /@lid$/.test(m.jid)) {
+    const pn = await numeroDoLidPara(sock, m.jid)
+    if (pn) m = { ...m, telefone: pn }
+  }
+  const msg = m
+  try {
+    const r = await registrarMensagem(s.empresaId, msg)
+    if (r.acao === 'duplicada') return 'duplicada'
+    if (msg.deMim) s.contagem.enviadas++
+    else s.contagem.recebidas++
+    if (r.acao === 'criado') {
+      s.contagem.leadsCriados++
+      log(s, `lead #${r.leadId} criado (${msg.pushName || msg.telefone || msg.jid})${r.vendorId ? ` → vendedor ${r.vendorId}` : ' sem vendedor (distribuir)'}${origem === 'buraco' ? ' [mensagem de quando estava fora]' : ''}`)
+      return 'criado'
+    }
+    if (r.acao === 'cliente') {
+      console.log(`[wa-captura empresa ${s.empresaId}] mensagem de cliente da carteira #${r.clienteId} (não vira lead)`)
+      return 'cliente'
+    }
+    console.log(`[wa-captura empresa ${s.empresaId}] mensagem ${msg.deMim ? 'enviada' : 'recebida'} anexada ao lead #${r.leadId}`)
+    return 'anexada'
+  } catch (e) {
+    s.contagem.erros++
+    log(s, `erro ao gravar mensagem: ${(e as Error).message}`, true)
+    return 'erro'
+  }
+}
+
+// ---- Mensagens que chegaram enquanto estava fora (vindas do histórico) ----
+async function guardarDoHistorico(s: Sessao, messages: unknown[], syncType: unknown) {
+  try {
+    const inicio = await inicioDoBuraco(s.empresaId)
+    const lista = lerPerdidas(s.empresaId)
+    const candidatas = (messages as unknown as BrutaWa[]).filter((b) => b.key?.id && segundosDe(b) * 1000 > inicio)
+    const jaNoCrm = await idsJaGravados(s.empresaId, candidatas.map((b) => String(b.key!.id)))
+    let novas = 0
+    for (const b of candidatas) {
+      if (jaNoCrm.has(String(b.key!.id))) continue
+      const jid = b.key?.remoteJid || ''
+      if (!jid || /@g\.us$|@broadcast$|@newsletter$/.test(jid) || !b.key?.id) continue
+      try { if (!extrairMensagem(b as Parameters<typeof extrairMensagem>[0])) continue } catch { continue }
+      const t = segundosDe(b) * 1000
+      if (!(t > inicio && t <= Date.now() + 60_000)) continue
+      if (lista.some((x) => x.key?.id === b.key?.id)) continue
+      lista.push(b)
+      novas++
+    }
+    diario(s.empresaId, `historico syncType=${syncType} msgs=${messages.length} buraco_desde=${new Date(inicio).toISOString()} guardadas=${novas} total=${lista.length}`)
+    if (novas) { gravarPerdidas(s.empresaId, lista); log(s, `${novas} mensagem(ns) que chegaram enquanto estava fora — use "Buscar mensagens que chegaram enquanto estava fora"`) }
+  } catch (e) {
+    diario(s.empresaId, `historico erro ${(e as Error).message}`)
+  }
+}
+const segundosDe = (b: BrutaWa) => { const t = b.messageTimestamp as { low?: number; toNumber?: () => number } | number | string | undefined; return Number(typeof t === 'object' && t ? t.low ?? t.toNumber?.() : t) || 0 }
+const arquivoPerdidas = (empresaId: number) => path.join(pastaBase(), `perdidas-empresa-${empresaId}.json`)
+function lerPerdidas(empresaId: number): BrutaWa[] {
+  try { return JSON.parse(fs.readFileSync(arquivoPerdidas(empresaId), 'utf-8'), BufferJSON.reviver) } catch { return [] }
+}
+function gravarPerdidas(empresaId: number, lista: BrutaWa[]) {
+  const f = arquivoPerdidas(empresaId)
+  if (!lista.length) { fs.rmSync(f, { force: true }); return }
+  fs.mkdirSync(path.dirname(f), { recursive: true })
+  const tmp = `${f}.tmp`
+  fs.writeFileSync(tmp, JSON.stringify(lista, BufferJSON.replacer))
+  fs.renameSync(tmp, f)
+}
+function resumoPerdidas(empresaId: number) {
+  const lista = lerPerdidas(empresaId)
+  const ts = lista.map((b) => segundosDe(b) * 1000).filter(Boolean)
+  return {
+    qtd: lista.length,
+    recebidas: lista.filter((b) => !b.key?.fromMe).length,
+    conversas: new Set(lista.filter((b) => !b.key?.fromMe).map((b) => b.key?.remoteJid)).size,
+    de: ts.length ? new Date(Math.min(...ts)).toISOString() : null,
+    ate: ts.length ? new Date(Math.max(...ts)).toISOString() : null,
+  }
+}
+/** Janela do que pode ter se perdido: últimos 3 dias, nunca antes de a captura
+ * ter sido ligada. O que já está no CRM (mesmo id de mensagem) fica de fora. */
+async function inicioDoBuraco(empresaId: number): Promise<number> {
+  return Math.max(Date.now() - 3 * 86_400_000, await desdeQuando(empresaId))
+}
+async function idsJaGravados(empresaId: number, ids: string[]): Promise<Set<string>> {
+  const out = new Set<string>()
+  for (let i = 0; i < ids.length; i += 400) {
+    const parte = ids.slice(i, i + 400)
+    if (!parte.length) continue
+    const rows = await db.select({ id: leadWhatsappMensagens.waMessageId }).from(leadWhatsappMensagens)
+      .where(and(eq(leadWhatsappMensagens.empresaId, empresaId), inArray(leadWhatsappMensagens.waMessageId, parte)))
+    for (const r of rows) out.add(String(r.id))
+  }
+  return out
+}
+
+/** Botão "Buscar mensagens que chegaram enquanto estava fora". */
+export async function recuperarPerdidas(empresaId: number) {
+  const s = sessao(empresaId)
+  if (s.estado !== 'conectado' || !s.sock) throw new Error('Conecte o WhatsApp primeiro (leia o QR code). As mensagens chegam logo depois de conectar.')
+  const lista = lerPerdidas(empresaId).sort((a, b) => segundosDe(a) - segundosDe(b))
+  const r = { total: lista.length, criados: 0, anexadas: 0, clientes: 0, jaEstavam: 0, ignoradas: 0, erros: 0 }
+  const sobrou: BrutaWa[] = []
+  for (const b of lista) {
+    const x = await processarUma(s, s.sock, b, 'buraco', (t) => t >= Date.now() - 3 * 86_400_000)
+    if (x === 'criado') r.criados++
+    else if (x === 'anexada') r.anexadas++
+    else if (x === 'cliente') r.clientes++
+    else if (x === 'duplicada') r.jaEstavam++
+    else if (x === 'erro') { r.erros++; sobrou.push(b) }
+    else r.ignoradas++
+  }
+  gravarPerdidas(empresaId, sobrou)
+  s.avisouPerdidas = false
+  diario(empresaId, `buraco recuperado ${JSON.stringify(r)}`)
+  log(s, `mensagens de quando estava fora: ${r.criados} lead(s) novo(s), ${r.anexadas} em leads existentes, ${r.clientes} de clientes, ${r.jaEstavam} já estavam no CRM`)
+  return r
+}
+
+/** Só para o script de teste. */
+export const _teste = { sessao, guardarDoHistorico, resumoPerdidas, inicioDoBuraco }
 
 async function numeroDoLidPara(sock: WASocket, jid: string): Promise<string | null> {
   try {
@@ -318,6 +431,13 @@ function ligarVigia(empresaIds: number[]) {
           s.avisouQueda = true
           log(s, 'sem login salvo: precisa ler o QR code', true)
           await avisarAdmins(s, 'WhatsApp → leads PRECISA LER O QR', `A captura do WhatsApp (${s.numero || 'empresa ' + id}) perdeu a pareação. Mensagens novas NÃO estão virando lead. Abra Marketing → WhatsApp → leads, clique em "Mostrar QR" e leia com o celular da empresa (WhatsApp → Aparelhos conectados).`)
+        }
+        if (s.estado === 'conectado' && !s.avisouPerdidas) {
+          const pend = resumoPerdidas(id)
+          if (pend.recebidas > 0) {
+            s.avisouPerdidas = true
+            await avisarAdmins(s, 'WhatsApp → mensagens de quando estava fora', `Chegaram ${pend.recebidas} mensagem(ns) de ${pend.conversas} conversa(s) no WhatsApp (${s.numero || 'empresa ' + id}) enquanto a captura estava fora. Abra Marketing → WhatsApp → leads e clique em "Buscar mensagens que chegaram enquanto estava fora" para mandar para os leads.`)
+          }
         }
         if (s.estado === 'conectado' && s.sock) {
           const sock = s.sock

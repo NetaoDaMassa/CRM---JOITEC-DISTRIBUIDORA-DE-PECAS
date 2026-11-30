@@ -8,7 +8,7 @@ import { db } from '../db/client.js'
 import { leads, clientes, leadWhatsappMensagens } from '../db/schema.js'
 import { conversaDoCliente, clientesComMensagemNova, marcarMensagensVistas } from '../lib/whatsapp/capturaLeads.js'
 import { distribuicaoWhatsapp, salvarDistribuicaoWhatsapp, vendedoresDaEmpresa, filaDoRodizio, proximoDaVez } from '../lib/whatsapp/rodizioVendedor.js'
-import { capturaAtiva, statusCaptura, iniciarCaptura, ligarDesligarCaptura, desconectarCaptura } from '../lib/whatsapp/captura.js'
+import { capturaAtiva, statusCaptura, iniciarCaptura, ligarDesligarCaptura, desconectarCaptura, recuperarPerdidas } from '../lib/whatsapp/captura.js'
 
 const empresaInput = z.object({ empresaId: z.number().int().min(1) })
 
@@ -39,6 +39,9 @@ export const whatsappCapturaRouter = router({
     await ligarDesligarCaptura(input.empresaId, input.ativa)
     return statusCaptura(input.empresaId)
   }),
+
+  // Botão "Buscar mensagens que chegaram enquanto estava fora".
+  recuperarPerdidas: superAdminProcedure.input(empresaInput).mutation(async ({ input }) => recuperarPerdidas(input.empresaId)),
 
   // Chamado pela tela a cada poucos segundos enquanto mostra o QR.
   qr: superAdminProcedure.input(empresaInput).mutation(async ({ input }) => {

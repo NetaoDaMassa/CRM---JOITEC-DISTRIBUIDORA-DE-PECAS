@@ -104,6 +104,13 @@ export default function WhatsappCaptura() {
     },
     onError: (e) => { pararQr(); toast.error(e.message) },
   })
+  const recuperar = trpc.whatsappCaptura.recuperarPerdidas.useMutation({
+    onSuccess: (r) => {
+      toast.success(`Pronto: ${r.criados} lead(s) novo(s), ${r.anexadas} mensagem(ns) em leads que já existiam, ${r.clientes} de clientes da carteira${r.jaEstavam ? `, ${r.jaEstavam} já estavam no CRM` : ''}.`, { duration: 10000 })
+      recarregar()
+    },
+    onError: (e) => toast.error(e.message),
+  })
   function pararQr() { if (qrTimer.current) clearInterval(qrTimer.current); qrTimer.current = null; setQr(null) }
   function mostrarQr() {
     if (!empresaId) return
@@ -149,6 +156,18 @@ export default function WhatsappCaptura() {
               <p className="text-xs text-dark-500">Últimas quedas: {p.quedas.map((q) => `${quando(q.de)} → ${q.ate ? quando(q.ate) : 'ainda fora'}`).join(' · ')}</p>
             )}
 
+            {p.perdidas?.qtd > 0 && (
+              <div className="rounded-xl border border-emerald-500/50 bg-emerald-500/10 p-3 flex flex-wrap items-center gap-3">
+                <p className="text-sm text-emerald-200 flex-1 min-w-[220px]">
+                  📥 <b>{p.perdidas.recebidas} mensagem(ns)</b> de {p.perdidas.conversas} conversa(s) chegaram enquanto a captura estava fora
+                  {p.perdidas.de && <> ({quando(p.perdidas.de)} → {quando(p.perdidas.ate!)})</>}. Ainda não estão nos leads.
+                </p>
+                <Button loading={recuperar.isPending} disabled={p.estado !== 'conectado'} onClick={() => recuperar.mutate({ empresaId })}>
+                  Buscar mensagens que chegaram enquanto estava fora
+                </Button>
+              </div>
+            )}
+
             <div className="flex flex-wrap gap-2">
               <Button variant={p.ativa ? 'secondary' : 'primary'} loading={ligar.isPending} onClick={() => ligar.mutate({ empresaId, ativa: !p.ativa })}>
                 <Power className="w-4 h-4 mr-1" />{p.ativa ? 'Desligar captura' : 'Ligar captura'}
@@ -168,7 +187,7 @@ export default function WhatsappCaptura() {
                 </ol>
               </div>
             )}
-            <p className="text-xs text-dark-500">Conversas antigas não entram: só mensagens que chegarem depois de ligar a captura (inclusive as que chegarem com ela fora do ar, que entram quando reconecta). Mensagem que o CRM não conseguir abrir vira lead do mesmo jeito, marcada para ver no celular. Grupos, status e canais são ignorados. Contagem desde o último reinício do servidor: {p.contagem.recebidas} recebidas · {p.contagem.enviadas} enviadas · {p.contagem.leadsCriados} leads criados{p.contagem.erros ? ` · ${p.contagem.erros} erros` : ''}.</p>
+            <p className="text-xs text-dark-500">Conversas antigas não entram: só mensagens que chegarem depois de ligar a captura. Se a captura cair, ao conectar de novo o celular manda as conversas recentes e aparece o botão <b>Buscar mensagens que chegaram enquanto estava fora</b> (até 3 dias) — o sininho avisa. Mensagem que o CRM não conseguir abrir vira lead do mesmo jeito, marcada para ver no celular. Grupos, status e canais são ignorados. Contagem desde o último reinício do servidor: {p.contagem.recebidas} recebidas · {p.contagem.enviadas} enviadas · {p.contagem.leadsCriados} leads criados{p.contagem.erros ? ` · ${p.contagem.erros} erros` : ''}.</p>
             {p.ultimoEvento && <p className="text-xs text-dark-500">Último evento: {p.ultimoEvento.slice(25)}</p>}
           </div>
 
