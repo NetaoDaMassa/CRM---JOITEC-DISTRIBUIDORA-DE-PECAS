@@ -5,7 +5,7 @@ import crypto from 'crypto'
 import { and, desc, eq, gte, inArray, lt, lte, sql } from 'drizzle-orm'
 import { db } from '../db/client.js'
 import { mktPlanos, mktPecas, mktPecaEtapas } from '../db/schema.js'
-import { MARCAS } from './marketingIa.js'
+import { MARCAS, ehSocial } from './marketingIa.js'
 import { getConfigNumero, getConfigTexto } from './configuracoes.js'
 
 const TZ = 'America/Sao_Paulo'
@@ -67,6 +67,7 @@ export async function gerarPecasDaSemana(opts: { segunda?: string; userId?: numb
   const out: { empresaId: number; nome: string; videos: number; posts: number }[] = []
   for (const m of MARCAS) {
     if (opts.empresas && !opts.empresas.includes(m.empresaId)) continue
+    if (!ehSocial(m)) continue // marca de site/e-commerce não tem meta semanal de posts
     // Demanda complementar não conta para a meta da semana.
     const ja = (await db.select({ tipo: mktPecas.tipo, data: mktPecas.data, pilar: mktPecas.pilar, origem: mktPecas.origem }).from(mktPecas)
       .where(and(eq(mktPecas.empresaId, m.empresaId), gte(mktPecas.data, seg), lte(mktPecas.data, dom)))).filter((p) => p.origem !== 'complementar')

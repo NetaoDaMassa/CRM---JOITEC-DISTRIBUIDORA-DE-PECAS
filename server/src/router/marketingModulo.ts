@@ -11,7 +11,7 @@ import { router, featureProcedure, superAdminProcedure } from './_base.js'
 import { db } from '../db/client.js'
 import { mktPlanos, mktPecas, mktPecaEtapas, mktIdeias, mktAnalises, mktPerfis, mktIgContas, mktIgMidias, mktIgComentarios, mktIgConversas, mktIgSeguidores, mktConcorrentesFotos, mktConhecimento, mktRedesPosts, mktRedesResumo } from '../db/schema.js'
 import { getConfigNumero, setConfig } from '../lib/configuracoes.js'
-import { MARCAS, marca, montarPedido, chamarClaude, aplicarResposta, separarRoteiroIa, type TipoPedido } from '../lib/marketingIa.js'
+import { MARCAS, ehSocial, marca, montarPedido, chamarClaude, aplicarResposta, separarRoteiroIa, type TipoPedido } from '../lib/marketingIa.js'
 import { PILARES_PADRAO, checklistPadrao, garantirPlano, marcarQuemEtapa, etapaAtualDesde } from '../lib/marketingFluxo.js'
 import { CATEGORIAS, erroTransicao, garantirPasta, registrarAnexo, lerAnexos, conhecimentoTexto } from '../lib/marketingParte3.js'
 import { redesDaEmpresa, importarMlabs, salvarSeguidoresManual } from '../lib/marketingMlabs.js'
@@ -65,7 +65,7 @@ export const marketingModuloRouter = router({
     const contas = await db.select().from(mktIgContas)
     return MARCAS.map((m) => {
       const c = contas.find((x) => x.empresaId === m.empresaId)
-      return { empresaId: m.empresaId, nome: m.nome, instagram: c ? { username: c.username, ultimoSync: c.ultimoSync, ultimoErro: c.ultimoErro } : null }
+      return { empresaId: m.empresaId, nome: m.nome, social: ehSocial(m), instagram: c ? { username: c.username, ultimoSync: c.ultimoSync, ultimoErro: c.ultimoErro } : null }
     })
   }),
 
@@ -143,7 +143,8 @@ export const marketingModuloRouter = router({
     if (!pl) throw new TRPCError({ code: 'NOT_FOUND', message: 'Plano não encontrado.' })
     const id = crypto.randomUUID()
     const { canais, checklist, planoId: _p, ...resto } = input
-    await db.insert(mktPecas).values({ id, empresaId: pl.empresaId, planoId: pl.id, ...resto, canais: JSON.stringify(canais || []), checklist: JSON.stringify(checklist || checklistPadrao(input.tipo || 'Vídeo')) })
+    const canaisIniciais = canais?.length ? canais : ehSocial(marca(pl.empresaId)) ? [] : ['Site / E-commerce']
+    await db.insert(mktPecas).values({ id, empresaId: pl.empresaId, planoId: pl.id, ...resto, canais: JSON.stringify(canaisIniciais), checklist: JSON.stringify(checklist || checklistPadrao(input.tipo || 'Vídeo')) })
     await marcarQuemEtapa(id, ctx.user.name)
     const p = await db.query.mktPecas.findFirst({ where: eq(mktPecas.id, id) })
     return pecaSaida(p!)

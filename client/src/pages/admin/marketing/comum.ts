@@ -7,7 +7,17 @@ export const DIAS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb']
 export const STATUS = ['Ideia', 'Roteiro', 'Aprovação do roteiro', 'Produção', 'Aprovação final', 'Agendado na mLabs'] as const
 export const CANAIS_V = ['Reels Instagram', 'Reels Facebook', 'TikTok', 'YouTube Shorts']
 export const CANAIS_P = ['Instagram', 'Facebook', 'Pinterest']
-export const CANAIS = [...CANAIS_V, ...CANAIS_P, 'LinkedIn', 'Google Meu Negócio']
+export const CANAIS_SOCIAIS = [...CANAIS_V, ...CANAIS_P, 'LinkedIn', 'Google Meu Negócio']
+// Peças que não vão para rede social (João, 2026-11-27): vídeo de produto para
+// o site/loja virtual ou material interno (treinamento, vendedores). Ficam
+// salvas no Quadro e em Arquivos/Mídia, mas não contam na meta de posts.
+export const CANAL_SITE = 'Site / E-commerce'
+export const CANAL_INTERNO = 'Interno (não publica)'
+export const CANAIS = [...CANAIS_SOCIAIS, CANAL_SITE, CANAL_INTERNO]
+/** A peça vai para alguma rede social? (sem canal marcado conta como rede social, como sempre foi) */
+export const vaiParaRede = (p: { canais?: string[] }) => !(p.canais || []).length || (p.canais || []).some((c) => CANAIS_SOCIAIS.includes(c))
+/** Peça finalizada: passou pela aprovação final (ou já está na última etapa). */
+export const pecaPronta = (p: { status: string; finalAprovadoEm?: string | null }) => p.status === 'Agendado na mLabs' || !!p.finalAprovadoEm
 export const MODELO_V = 'GANCHO (0–3 s)\nFala: \nNa tela: \n\nDESENVOLVIMENTO\n1. Fala:  | Cena: \n2. Fala:  | Cena: \n3. Fala:  | Cena: \n\nTEXTO NA TELA\n- \n\nCTA FINAL\n\n\nDURAÇÃO ALVO: 30 s\nÁUDIO SUGERIDO: '
 export const MODELO_P = 'TEXTO DA ARTE / LÂMINAS\n1. \n2. \n3. \n\nOBSERVAÇÕES DE DESIGN\n'
 

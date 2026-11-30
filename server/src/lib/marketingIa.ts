@@ -17,7 +17,15 @@ export const MARCAS = [
   { empresaId: 3, nome: 'Odin Automação Pneumática', desc: 'componentes de automação pneumática para indústrias' },
   { empresaId: 1, nome: 'Joitec Distribuidora', desc: 'distribuidora de peças para compressores e ferramentas, atende assistências técnicas e revendas' },
   { empresaId: 6, nome: 'Compretec', desc: 'loja de compressores e ferramentas, balcão e e-commerce, público final e pequenos profissionais' },
+  // Marca só de conteúdo para o SITE / loja virtual (vídeo de produto, como
+  // usar, demonstração) — não vai para rede social, não tem meta semanal de
+  // posts nem peças automáticas (João, 2026-11-27). Atenção: usa o id da
+  // empresa 7 ("Compretec Loja Física") porque a marca "Compretec" acima já
+  // ocupa o id 6 com o Instagram, planos e pedidos desde o começo do módulo.
+  { empresaId: 7, nome: 'Compretec E-commerce', desc: 'vídeos e roteiros para o site e a loja virtual da Compretec (páginas de produto, demonstração, como usar, comparativos); não vão para as redes sociais', social: false },
 ] as const
+/** Marca que publica em rede social (tem meta semanal e peças automáticas). */
+export const ehSocial = (m: object | undefined) => !!m && (m as { social?: boolean }).social !== false
 export function marca(empresaId: number) {
   return MARCAS.find((m) => m.empresaId === empresaId)
 }

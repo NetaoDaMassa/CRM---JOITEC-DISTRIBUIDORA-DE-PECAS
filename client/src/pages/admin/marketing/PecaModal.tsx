@@ -6,7 +6,7 @@ import Modal from '../../../components/ui/Modal'
 import Button from '../../../components/ui/Button'
 import IaAcao, { useIa } from './IaAcao'
 import Anexos from './Anexos'
-import { CANAIS, CANAIS_P, CANAIS_V, MODELO_P, MODELO_V, STATUS, cls, dataHora, rotHash, tempoDesde, type Anexo } from './comum'
+import { CANAIS, CANAIS_P, CANAIS_V, MODELO_P, MODELO_V, STATUS, cls, dataHora, rotHash, tempoDesde, type Anexo, vaiParaRede, CANAL_SITE, CANAL_INTERNO } from './comum'
 
 export type Peca = {
   id: string; empresaId: number; planoId: string; data: string | null; hora: string | null; tipo: string; pilar: string | null
@@ -257,6 +257,17 @@ export default function PecaModal({ peca, pilares, personaResumo, onClose }: { p
           </div>
         </div>
         <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2 pb-1">
+            <span className={cls.rotulo}>Para onde vai</span>
+            {([
+              ['Redes sociais', () => mudar({ canais: p.tipo === 'Post' ? [...CANAIS_P] : [...CANAIS_V] }), vaiParaRede(p)],
+              ['Site / e-commerce', () => mudar({ canais: [CANAL_SITE] }), !vaiParaRede(p) && p.canais.includes(CANAL_SITE)],
+              ['Interno (não publica)', () => mudar({ canais: [CANAL_INTERNO] }), !vaiParaRede(p) && p.canais.includes(CANAL_INTERNO) && !p.canais.includes(CANAL_SITE)],
+            ] as const).map(([rot, fn, ativo]) => (
+              <button key={rot} onClick={fn} className={`text-xs px-3 py-1 rounded-lg border ${ativo ? 'border-gold-500 bg-gold-900/40 text-gold-100' : 'border-dark-600 text-dark-300 hover:border-dark-500'}`}>{rot}</button>
+            ))}
+          </div>
+          {!vaiParaRede(p) && <p className="text-xs text-dark-400">Não vai para rede social: não conta na meta de posts. Anexe o arquivo final na peça — ele fica salvo aqui e em Arquivos/Mídia. A última etapa ("Agendado na mLabs") vale como <b>pronto/salvo</b>.</p>}
           <div className="flex items-center justify-between"><span className={cls.rotulo}>Canais</span><button className="text-xs text-gold-400 hover:underline" onClick={() => mudar({ canais: p.tipo === 'Post' ? [...CANAIS_P] : [...CANAIS_V] })}>Canais padrão do tipo</button></div>
           <div className="flex flex-wrap gap-2">{CANAIS.map((c) => (
             <label key={c} className={`text-xs px-2.5 py-1 rounded-full border cursor-pointer ${p.canais.includes(c) ? 'bg-gold-900/40 border-gold-600 text-gold-200' : 'border-dark-600 text-dark-300'}`}>
