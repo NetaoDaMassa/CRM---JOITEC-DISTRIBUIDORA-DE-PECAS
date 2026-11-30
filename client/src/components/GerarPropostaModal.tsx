@@ -237,7 +237,7 @@ export default function GerarPropostaModal({ propostaId, open, onClose }: { prop
             <div className={sec}>
               <div className="flex items-end gap-2">
                 <div className="flex-1">
-                  <Input label="CNPJ" value={cliente.cnpj} onChange={(e) => setCliente({ ...cliente, cnpj: e.target.value })} placeholder="00.000.000/0000-00" />
+                  <Input label="CNPJ (ou RUC do Paraguai: RUC 80012345-6)" value={cliente.cnpj} onChange={(e) => setCliente({ ...cliente, cnpj: e.target.value })} placeholder="00.000.000/0000-00" />
                 </div>
                 <Button size="sm" variant="secondary" loading={cnpjQuery.isFetching} onClick={() => (cliente.cnpj.replace(/\D/g, '').length === 14 ? setCnpjBusca(cliente.cnpj) : toast.error('Digite o CNPJ completo'))}>
                   <Search size={13} className="mr-1" /> Buscar dados

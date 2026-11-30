@@ -28,7 +28,7 @@ import {
 import { Esqueleto } from '../components/ui/Visual'
 import CampoCnpjProposta from '../components/propostas/CampoCnpjProposta'
 import PropostasPorCliente from '../components/propostas/PropostasPorCliente'
-import { documentoValido, soDigitos } from '../lib/documentoCliente'
+import { documentoValido, soDigitos, normalizarDocumento } from '../lib/documentoCliente'
 
 // Atalho "Mês" — preenche De/Até com o mês inteiro de uma vez, igual ao
 // filtro de data do Propostas.tsx no odincrm original.
@@ -415,7 +415,7 @@ export default function PropostasKanban() {
             loading={criarMut.isPending || enviandoArquivos}
             onClick={() => criarMut.mutate({
               clienteNome,
-              cnpj: soDigitos(cnpj),
+              cnpj: normalizarDocumento(cnpj),
               clienteWhatsapp: clienteWhatsapp || undefined,
               produtosDescricao: produtosDescricao || undefined,
               produtosItens: produtosItens || undefined,

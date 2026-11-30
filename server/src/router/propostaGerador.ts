@@ -13,7 +13,7 @@ import { db } from '../db/client.js'
 import { empresas, propostas, propostaArquivos, propostaHistorico, users } from '../db/schema.js'
 import { agoraSqlite } from '../lib/dataBr.js'
 import { assertDonoOuGestor } from '../lib/propostasGates.js'
-import { documentoValido } from '../lib/documentoCliente.js'
+import { documentoValido, normalizarDocumento } from '../lib/documentoCliente.js'
 import { carregarBiblioteca, montarPptx, converterPdf, type DadosGeracao } from '../lib/propostaModelo/gerar.js'
 
 const UPLOADS_DIR = process.env.UPLOADS_DIR ?? './uploads'
@@ -153,7 +153,7 @@ export const propostaGeradorRouter = router({
       const conjunto = bib.catalogo.conjuntos.find((c) => c.id === d.conjunto)
       if (!conjunto) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Conjunto não encontrado nos modelos' })
       // CNPJ digitado aqui completa a proposta que ainda não tinha.
-      const docGerado = d.cliente.cnpj.replace(/\D/g, '')
+      const docGerado = normalizarDocumento(d.cliente.cnpj)
       const completaCnpj = !p.cnpj && documentoValido(docGerado) ? { cnpj: docGerado } : {}
       await db.update(propostas).set({ geracaoDados: JSON.stringify(d), ...completaCnpj }).where(eq(propostas.id, p.id))
 

@@ -11,7 +11,7 @@ import { PROPOSTA_STAGE_LABELS, PROPOSTA_STAGE_NEXT, PROPOSTA_STAGE_PREV, type P
 import ProductSelector from '../components/ProductSelector'
 import GerarPropostaModal from '../components/GerarPropostaModal'
 import CampoCnpjProposta from '../components/propostas/CampoCnpjProposta'
-import { documentoValido, soDigitos, formatarDocumento } from '../lib/documentoCliente'
+import { documentoValido, formatarDocumento, normalizarDocumento } from '../lib/documentoCliente'
 import { formatDateTime } from '../lib/utils'
 
 export default function PropostaDetail({ propostaId, onClose }: { propostaId: number; onClose: () => void }) {
@@ -305,7 +305,7 @@ function PropostaForm({
       toast.error('Informe o CNPJ (ou CPF) do cliente — campo obrigatório')
       return
     }
-    salvarMut.mutate({ id: propostaId, clienteNome, cnpj: soDigitos(cnpj), clienteWhatsapp, produtosDescricao, produtosItens, comissao, revenda, formaPagamento, codSap: codSap.trim() || undefined, observacoes, prioridade: prioridade as 'normal' | 'urgente', motivoUrgencia })
+    salvarMut.mutate({ id: propostaId, clienteNome, cnpj: normalizarDocumento(cnpj), clienteWhatsapp, produtosDescricao, produtosItens, comissao, revenda, formaPagamento, codSap: codSap.trim() || undefined, observacoes, prioridade: prioridade as 'normal' | 'urgente', motivoUrgencia })
   }
 
   function compartilharWhatsapp() {

@@ -15,6 +15,7 @@ import { promisify } from 'util'
 import { lerZip, escreverZip, type ArquivosZip } from './zip.js'
 import { lerTexto, lerRels, relsDe, acharElemento, trocar, rPrDoRun, reescreverTexto, linhasTabela, celulas, preencherLinha, textoDe } from './pptx.js'
 import { tiposDeConteudo, type CatalogoPropostas } from './biblioteca.js'
+import { ehDocumentoExterior } from '../documentoCliente.js'
 
 const execFileP = promisify(execFile)
 
@@ -73,7 +74,8 @@ function preencherCapa(xml: string, d: DadosGeracao): string {
         { texto: 'À', rPr: rA },
         { texto: c.razao.trim() || '(não informado)', rPr: rRazao },
         { texto: '', rPr: rDados },
-        { texto: `CNPJ: ${nd(c.cnpj)}`, rPr: rDados },
+        // Cliente do exterior (Paraguai): sai "RUC: 80012345-6" no lugar do CNPJ.
+        ehDocumentoExterior(c.cnpj) ? { texto: `RUC: ${nd(c.cnpj.replace(/^\s*RUC\b[\s:.-]*/i, ''))}`, rPr: rDados } : { texto: `CNPJ: ${nd(c.cnpj)}`, rPr: rDados },
         { texto: `I.E: ${nd(c.ie)}`, rPr: rDados },
         { texto: `Endereço: ${nd(c.endereco)}`, rPr: rDados },
         { texto: `Bairro: ${nd(c.bairro)}`, rPr: rDados },

@@ -11,7 +11,7 @@ import { agoraSqlite } from '../lib/dataBr.js'
 import { registrarAuditoria } from '../lib/auditoria.js'
 import { assertDonoOuGestor, mudarEtapaProposta, notificarGestores } from '../lib/propostasGates.js'
 import { propostaGeradorRouter } from './propostaGerador.js'
-import { documentoValido, soDigitos } from '../lib/documentoCliente.js'
+import { documentoValido, normalizarDocumento } from '../lib/documentoCliente.js'
 
 export const SLUG_PROPOSTAS = 'odin-compressores'
 
@@ -52,7 +52,7 @@ export const propostasRouter = router({
     .input(z.object({ cnpj: z.string() }))
     .query(async ({ ctx, input }) => {
       await assertEmpresaPropostas(ctx.empresaId)
-      const doc = soDigitos(input.cnpj)
+      const doc = normalizarDocumento(input.cnpj)
       if (doc.length !== 11 && doc.length !== 14) return []
       const rows = await db.query.propostas.findMany({
         where: and(eq(propostas.empresaId, ctx.empresaId), eq(propostas.cnpj, doc)),
@@ -79,7 +79,7 @@ export const propostasRouter = router({
         clienteNome: z.string().min(1),
         // Obrigatório (CNPJ ou CPF) desde 2026-11-17 — liga as propostas do
         // mesmo cliente e evita card duplicado. Pedido da Agatta/João.
-        cnpj: z.string().refine(documentoValido, 'Informe um CNPJ (ou CPF) válido do cliente'),
+        cnpj: z.string().refine(documentoValido, 'Informe um CNPJ (ou CPF, ou RUC do exterior) válido do cliente'),
         clienteWhatsapp: z.string().optional(),
         produtosDescricao: z.string().optional(),
         produtosItens: z.string().optional(),
@@ -101,7 +101,7 @@ export const propostasRouter = router({
         empresaId: ctx.empresaId,
         vendedorId: ctx.user.id,
         ...rest,
-        cnpj: soDigitos(cnpj),
+        cnpj: normalizarDocumento(cnpj),
         stage: stage === 'fechado' ? 'fechado' : 'proposta',
       })
       const propostaId = Number(result.lastInsertRowid)
@@ -143,7 +143,7 @@ export const propostasRouter = router({
       const proposta = await assertPropostaAlcancavel(id, ctx.empresaId)
       assertDonoOuGestor(proposta, ctx.user.id, ctx.user.role)
       // CNPJ/CPF: se veio, tem que ser válido; não dá pra apagar um já salvo.
-      const cnpjNovo = cnpj !== undefined && soDigitos(cnpj) ? soDigitos(cnpj) : undefined
+      const cnpjNovo = cnpj !== undefined && normalizarDocumento(cnpj) ? normalizarDocumento(cnpj) : undefined
       if (cnpjNovo !== undefined && !documentoValido(cnpjNovo)) throw new TRPCError({ code: 'BAD_REQUEST', message: 'CNPJ (ou CPF) inválido' })
       // Só cobra no salvar do formulário (que manda clienteNome) — ações
       // pequenas como "Chamar depois" (só dataRetorno) seguem valendo em
