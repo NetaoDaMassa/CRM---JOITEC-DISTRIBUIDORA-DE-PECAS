@@ -46,6 +46,7 @@ import {
   leadTelefoneFormatado,
   labelOrigemLead,
   telefoneEstrangeiro,
+  empresaSemSap,
 } from '../../lib/leadsShared'
 
 const HISTORY_ACTION_LABELS: Record<string, string> = {
@@ -834,7 +835,7 @@ export default function LeadDetail() {
         codSapSugerido={lead.codSap}
         cnpjSugerido={lead.cnpj}
       />
-      <SaleValuesModal lead={lead} open={saleValuesOpen} onClose={() => setSaleValuesOpen(false)} />
+      <SaleValuesModal lead={lead} open={saleValuesOpen} onClose={() => setSaleValuesOpen(false)} semSap={empresaSemSap(empresaSlug)} />
       <EditarInfoModal lead={lead} open={editarInfoOpen} onClose={() => setEditarInfoOpen(false)} />
     </div>
   )
@@ -919,7 +920,7 @@ function EditarInfoModal({ lead, open, onClose }: { lead: any; open: boolean; on
   )
 }
 
-function SaleValuesModal({ lead, open, onClose }: { lead: any; open: boolean; onClose: () => void }) {
+function SaleValuesModal({ lead, open, onClose, semSap }: { lead: any; open: boolean; onClose: () => void; semSap?: boolean }) {
   const utils = trpc.useUtils()
   const [codSap, setCodSap] = useState(lead.codSap ?? '')
   const [orderValue, setOrderValue] = useState(lead.orderValue?.toString() ?? '')
@@ -952,7 +953,7 @@ function SaleValuesModal({ lead, open, onClose }: { lead: any; open: boolean; on
         }}
         className="space-y-4"
       >
-        <Input label="Código SAP" value={codSap} onChange={(e) => setCodSap(e.target.value)} />
+        {!semSap && <Input label="Código SAP" value={codSap} onChange={(e) => setCodSap(e.target.value)} />}
         <Input label="Valor do pedido" type="number" step="0.01" value={orderValue} onChange={(e) => setOrderValue(e.target.value)} />
         <Input label="Valor final do pedido" type="number" step="0.01" value={finalOrderValue} onChange={(e) => setFinalOrderValue(e.target.value)} />
         <Select

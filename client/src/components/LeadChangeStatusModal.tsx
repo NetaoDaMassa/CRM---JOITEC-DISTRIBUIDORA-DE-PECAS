@@ -10,6 +10,7 @@ import {
   LEAD_STATUS_VALUES,
   LEAD_STATUS_LABELS,
   LEAD_REQUIRED_FIELDS_BY_STATUS,
+  empresaSemSap,
   LEAD_PAYMENT_METHOD_VALUES,
   LEAD_PAYMENT_METHOD_LABELS,
   isLeadTerminalStatus,
@@ -92,7 +93,7 @@ export default function LeadChangeStatusModal({
     },
   })
 
-  const required = new Set(LEAD_REQUIRED_FIELDS_BY_STATUS[status])
+  const required = new Set(LEAD_REQUIRED_FIELDS_BY_STATUS[status].filter((k) => !(k === 'codSap' && empresaSemSap(empresaSlug))))
   const terminal = isLeadTerminalStatus(status)
 
   function submit(e: React.FormEvent) {

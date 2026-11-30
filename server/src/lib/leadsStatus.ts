@@ -89,6 +89,12 @@ export const STATUS_FIELD_LABELS: Record<StatusFieldKey, string> = {
   finalConsumerReason: 'Motivo (Consumidor Final / Repassado)',
 }
 
+// Compretec (Loja Física, E-commerce) e Comprefer não usam o SAP — o ERP
+// delas é outro (João, 2026-11-30). Nelas o CRM não pede código SAP.
+export function empresaSemSap(slug: string | null | undefined): boolean {
+  return !!slug && (slug.startsWith('compretec') || slug === 'comprefer')
+}
+
 export const REQUIRED_FIELDS_BY_STATUS: Record<LeadStatus, StatusFieldKey[]> = {
   novo: [],
   novo_consumidor_final: [],

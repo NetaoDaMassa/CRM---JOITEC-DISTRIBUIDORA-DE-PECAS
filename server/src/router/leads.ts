@@ -45,6 +45,7 @@ import {
   isStatusAllowedForCompany,
   getMissingRequiredFields,
   getLeadEffectiveDate,
+  empresaSemSap,
 } from '../lib/leadsStatus.js'
 import { travarDuplicado } from '../lib/clienteDuplicado.js'
 
@@ -785,7 +786,8 @@ export const leadsRouter = router({
           repasseVendedorId: z.number().optional(),
         })
         .superRefine((input, ctx) => {
-          const missing = getMissingRequiredFields(input.status, input)
+          // Código SAP é conferido no corpo (depende da empresa: Compretec não usa SAP).
+          const missing = getMissingRequiredFields(input.status, input).filter((k) => k !== 'codSap')
           for (const key of missing) {
             ctx.addIssue({ code: z.ZodIssueCode.custom, path: [key], message: `${STATUS_FIELD_LABELS[key]} é obrigatório para essa etapa` })
           }
@@ -841,6 +843,9 @@ export const leadsRouter = router({
       const slug = await empresaSlug(ctx.empresaId)
       if (!isStatusAllowedForCompany(input.status, slug)) {
         throw new Error('Essa etapa não está disponível para a sua empresa')
+      }
+      if (getMissingRequiredFields(input.status, input).includes('codSap') && !empresaSemSap(slug)) {
+        throw new Error(`${STATUS_FIELD_LABELS.codSap} é obrigatório para essa etapa`)
       }
 
       if (input.status === 'abordagem' && input.nextContactAt) {

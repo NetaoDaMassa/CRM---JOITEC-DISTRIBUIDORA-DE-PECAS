@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import toast from 'react-hot-toast'
 import { trpc } from '../lib/trpc'
+import { empresaSemSap } from '../lib/leadsShared'
 import { useAuth } from '../contexts/AuthContext'
 import Modal from './ui/Modal'
 import Button from './ui/Button'
@@ -43,6 +44,8 @@ export default function CadastroRapidoClienteModal({
   const { empresaAtivaId } = useAuth()
   const { data: empresas } = trpc.empresas.list.useQuery(undefined, { enabled: open })
   const { data: vendedores } = trpc.users.vendors.useQuery(undefined, { enabled: open })
+  // Compretec/Comprefer não usam o SAP: o código fica opcional (o CRM cria um).
+  const semSap = empresaSemSap(empresas?.find((e) => e.id === empresaAtivaId)?.slug)
 
   const [razaoSocial, setRazaoSocial] = useState('')
   const [codigoSap, setCodigoSap] = useState('')
@@ -83,11 +86,11 @@ export default function CadastroRapidoClienteModal({
 
   function salvar() {
     if (!razaoSocial.trim()) return toast.error('Informe o nome/razão social.')
-    if (!codigoSap.trim()) return toast.error('Informe o Código SAP.')
+    if (!codigoSap.trim() && !semSap) return toast.error('Informe o Código SAP.')
     if (!vendedorId) return toast.error('Escolha o vendedor que vai ficar com esse cliente.')
     criarMut.mutate({
       razaoSocial: razaoSocial.trim(),
-      codigo: codigoSap.trim(),
+      codigo: codigoSap.trim() || `M${Date.now()}`,
       cnpj: cnpj.trim() || undefined,
       telefoneWhatsapp: telefoneWhatsapp.trim() || undefined,
       regiao: (regiao || undefined) as any,
@@ -112,7 +115,7 @@ export default function CadastroRapidoClienteModal({
           carteira e no Kanban do vendedor escolhido abaixo.
         </p>
         <Input label="Razão social / nome *" value={razaoSocial} onChange={(e) => setRazaoSocial(e.target.value)} autoFocus />
-        <Input label="Código SAP *" value={codigoSap} onChange={(e) => setCodigoSap(e.target.value)} />
+        <Input label={semSap ? 'Código do cliente (opcional)' : 'Código SAP *'} value={codigoSap} onChange={(e) => setCodigoSap(e.target.value)} />
         <Input label="CNPJ (opcional)" value={cnpj} onChange={(e) => setCnpj(e.target.value)} placeholder="Só números" />
         <Input
           label="Telefone/WhatsApp (opcional)"

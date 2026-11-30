@@ -109,6 +109,12 @@ export const LEAD_PAYMENT_METHOD_LABELS: Record<string, string> = {
 export type LeadStatusFieldKey =
   | 'codSap' | 'orderValue' | 'finalOrderValue' | 'paymentMethod' | 'lossReason' | 'disqualifyReason' | 'finalConsumerReason'
 
+// Compretec (Loja Física, E-commerce) e Comprefer não usam o SAP — mesmo
+// teste de empresaSemSap em server/src/lib/leadsStatus.ts.
+export function empresaSemSap(slug: string | null | undefined): boolean {
+  return !!slug && (slug.startsWith('compretec') || slug === 'comprefer')
+}
+
 export const LEAD_REQUIRED_FIELDS_BY_STATUS: Record<LeadStatus, LeadStatusFieldKey[]> = {
   novo: [],
   novo_consumidor_final: [],
