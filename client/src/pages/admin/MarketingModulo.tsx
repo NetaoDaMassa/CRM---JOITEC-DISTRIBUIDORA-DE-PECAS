@@ -178,7 +178,7 @@ export default function MarketingModulo() {
       {aba === 'relatorios' && <AbaRelatorios mes={mes} marcas={listaMarcas} />}
       {aba === 'conexoes' && superAdmin && <AbaConexoes marcas={listaMarcas} />}
 
-      <PecaModal peca={aberta} pilares={aberta ? pilaresDe(aberta.planoId) : []} personaResumo={personaResumo} onClose={() => setAberta(null)} />
+      <PecaModal peca={aberta} pilares={aberta ? pilaresDe(aberta.planoId) : []} pilaresDe={pilaresDe} personaResumo={personaResumo} onClose={() => setAberta(null)} />
     </div>
   )
 }

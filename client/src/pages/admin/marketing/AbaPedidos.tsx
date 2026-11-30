@@ -11,7 +11,7 @@ import Anexos from './Anexos'
 import { STATUS_DEMANDA, cls, dataHora, diaLabel, hojeBR, iniciais, type Anexo } from './comum'
 
 type Demanda = {
-  id: number; titulo: string; descricao: string; tipo: string; prioridade: string; prazo: string | null; status: string; responsavelId: number | null
+  id: number; empresaId: number | null; titulo: string; descricao: string; tipo: string; prioridade: string; prazo: string | null; status: string; responsavelId: number | null
   linkEntrega: string; resposta: string; solicitante: string; marca: string; createdAt: string; anexos: Anexo[]
 }
 const corPrio: Record<string, string> = { Urgente: 'text-red-400', Normal: 'text-dark-300', Baixa: 'text-dark-500' }
@@ -19,6 +19,7 @@ const corPrio: Record<string, string> = { Urgente: 'text-red-400', Normal: 'text
 function DemandaModal({ d, onClose }: { d: Demanda | null; onClose: () => void }) {
   const utils = trpc.useUtils()
   const equipe = trpc.marketingFluxo.equipe.useQuery()
+  const opcoes = trpc.marketingFluxo.opcoesPedido.useQuery()
   const [f, setF] = useState<Demanda | null>(d)
   const salvar = trpc.marketingFluxo.salvarDemanda.useMutation({ onSuccess: () => { utils.marketingFluxo.demandas.invalidate(); toast.success('Salvo'); onClose() }, onError: (e) => toast.error(e.message, { duration: 8000 }) })
   const anexar = trpc.marketingFluxo.anexarDemanda.useMutation()
@@ -27,8 +28,13 @@ function DemandaModal({ d, onClose }: { d: Demanda | null; onClose: () => void }
   return (
     <Modal open={!!d} onClose={onClose} title={`Pedido #${d.id}`} size="lg">
       <div className="space-y-3 text-sm">
-        <div><div className="text-lg font-bold text-dark-100">{d.titulo}</div><div className="text-xs text-dark-400">{d.tipo}{d.marca && ` · ${d.marca}`} · pedido por {d.solicitante} em {dataHora(d.createdAt)}</div></div>
-        <p className="whitespace-pre-wrap text-dark-200 bg-dark-900 rounded-lg p-3">{d.descricao}</p>
+        <div className="text-xs text-dark-400">Pedido por {d.solicitante} em {dataHora(d.createdAt)}</div>
+        <label className="block space-y-1"><span className={cls.rotulo}>Título</span><input className={cls.input + ' font-semibold'} value={f.titulo} onChange={(e) => setF({ ...f, titulo: e.target.value })} /></label>
+        <div className="grid grid-cols-2 gap-3">
+          <label className="block space-y-1"><span className={cls.rotulo}>Marca</span><select className={cls.input} value={f.empresaId ?? ''} onChange={(e) => setF({ ...f, empresaId: e.target.value ? Number(e.target.value) : null })}><option value="">— sem marca —</option>{(opcoes.data?.marcas || []).map((m) => <option key={m.empresaId} value={m.empresaId}>{m.nome}</option>)}</select></label>
+          <label className="block space-y-1"><span className={cls.rotulo}>Tipo</span><select className={cls.input} value={f.tipo} onChange={(e) => setF({ ...f, tipo: e.target.value })}>{(opcoes.data?.tipos || [f.tipo]).map((t) => <option key={t}>{t}</option>)}</select></label>
+        </div>
+        <label className="block space-y-1"><span className={cls.rotulo}>Descrição</span><textarea rows={4} className={cls.input} value={f.descricao} onChange={(e) => setF({ ...f, descricao: e.target.value })} /></label>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           <label className="block space-y-1"><span className={cls.rotulo}>Etapa</span><select className={cls.input} value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}>{STATUS_DEMANDA.map((s) => <option key={s}>{s}</option>)}</select></label>
           <label className="block space-y-1"><span className={cls.rotulo}>Responsável</span><select className={cls.input} value={f.responsavelId ?? ''} onChange={(e) => setF({ ...f, responsavelId: e.target.value ? Number(e.target.value) : null })}><option value="">—</option>{(equipe.data || []).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></label>
@@ -42,7 +48,7 @@ function DemandaModal({ d, onClose }: { d: Demanda | null; onClose: () => void }
         </div>
         <label className="block space-y-1"><span className={cls.rotulo}>Link extra (opcional)</span><input className={cls.input} value={f.linkEntrega} onChange={(e) => setF({ ...f, linkEntrega: e.target.value })} /></label>
         <label className="block space-y-1"><span className={cls.rotulo}>Resposta para quem pediu</span><textarea rows={3} className={cls.input} value={f.resposta} onChange={(e) => setF({ ...f, resposta: e.target.value })} /></label>
-        <Button onClick={() => salvar.mutate({ id: f.id, status: f.status as any, responsavelId: f.responsavelId, prazo: f.prazo, prioridade: f.prioridade as any, linkEntrega: f.linkEntrega, resposta: f.resposta })} loading={salvar.isPending}>Salvar</Button>
+        <Button onClick={() => salvar.mutate({ id: f.id, titulo: f.titulo, descricao: f.descricao, tipo: f.tipo as any, empresaId: f.empresaId, status: f.status as any, responsavelId: f.responsavelId, prazo: f.prazo, prioridade: f.prioridade as any, linkEntrega: f.linkEntrega, resposta: f.resposta })} loading={salvar.isPending}>Salvar</Button>
       </div>
     </Modal>
   )

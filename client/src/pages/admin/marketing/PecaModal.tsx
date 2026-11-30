@@ -162,8 +162,10 @@ function ColarRoteiro({ open, tipo, onClose, aplicar }: { open: boolean; tipo: s
   )
 }
 
-export default function PecaModal({ peca, pilares, personaResumo, onClose }: { peca: Peca | null; pilares: Pilar[]; personaResumo?: string; onClose: () => void }) {
+export default function PecaModal({ peca, pilares, pilaresDe, personaResumo, onClose }: { peca: Peca | null; pilares: Pilar[]; pilaresDe?: (planoId: string) => Pilar[]; personaResumo?: string; onClose: () => void }) {
   const utils = trpc.useUtils()
+  const marcas = trpc.marketingModulo.marcas.useQuery()
+  const mudarMarca = trpc.marketingModulo.mudarMarcaPeca.useMutation({ onError: (e) => toast.error(e.message, { duration: 8000 }) })
   const [p, setP] = useState<Peca | null>(peca)
   const [salvo, setSalvo] = useState(true)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -206,11 +208,21 @@ export default function PecaModal({ peca, pilares, personaResumo, onClose }: { p
     <Modal open={!!peca} onClose={fechar} title="Editar peça" size="xl">
       <div className="space-y-4">
         {campo('Pauta', <textarea className={cls.input + ' font-semibold'} rows={2} value={p.titulo} onChange={(e) => mudar({ titulo: e.target.value })} />)}
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+        <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
+          {campo('Marca', <select className={cls.input} value={p.empresaId} disabled={mudarMarca.isPending} title="Criou na marca errada? Troque aqui: a peça vai para o plano do mesmo mês da outra marca." onChange={(e) => {
+            const empresaId = Number(e.target.value)
+            const nome = (marcas.data || []).find((m) => m.empresaId === empresaId)?.nome || ''
+            if (!salvo) { clearTimeout(timer.current); salvar.mutate(paraSalvar(p)) }
+            mudarMarca.mutate({ id: p.id, empresaId }, { onSuccess: (r) => {
+              setP((o) => (o ? { ...o, empresaId, planoId: r.planoId, pilar: r.pilar } : o))
+              utils.marketingModulo.pecas.invalidate(); utils.marketingModulo.planos.invalidate(); utils.marketingFluxo.comentarios.invalidate({ pecaId: p.id })
+              toast.success(`Peça passada para ${nome}`)
+            } })
+          }}>{(marcas.data || []).map((m) => <option key={m.empresaId} value={m.empresaId}>{m.nome}</option>)}</select>)}
           {campo('Data', <input type="date" className={cls.input} value={p.data || ''} onChange={(e) => mudar({ data: e.target.value || null })} />)}
           {campo('Hora', <input type="time" className={cls.input} value={p.hora || ''} onChange={(e) => mudar({ hora: e.target.value || null })} />)}
           {campo('Tipo', <select className={cls.input} value={p.tipo} onChange={(e) => mudar({ tipo: e.target.value })}><option>Vídeo</option><option>Post</option></select>)}
-          {campo('Pilar', <select className={cls.input} value={p.pilar || ''} onChange={(e) => mudar({ pilar: e.target.value })}><option value="">—</option>{pilares.map((x) => <option key={x.id} value={x.id}>{x.nome}</option>)}</select>)}
+          {campo('Pilar', <select className={cls.input} value={p.pilar || ''} onChange={(e) => mudar({ pilar: e.target.value })}><option value="">—</option>{(pilaresDe ? pilaresDe(p.planoId) : pilares).map((x) => <option key={x.id} value={x.id}>{x.nome}</option>)}</select>)}
           {campo('Etapa', <select className={cls.input} value={p.status} onChange={(e) => {
             const antes = p.status
             const novo = e.target.value

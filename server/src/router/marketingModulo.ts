@@ -9,7 +9,7 @@ import { and, desc, eq, gte, inArray, isNull, lte, or } from 'drizzle-orm'
 import { TRPCError } from '@trpc/server'
 import { router, featureProcedure, superAdminProcedure } from './_base.js'
 import { db } from '../db/client.js'
-import { mktPlanos, mktPecas, mktPecaEtapas, mktIdeias, mktAnalises, mktPerfis, mktIgContas, mktIgMidias, mktIgComentarios, mktIgConversas, mktIgSeguidores, mktConcorrentesFotos, mktConhecimento, mktRedesPosts, mktRedesResumo } from '../db/schema.js'
+import { mktPlanos, mktPecas, mktPecaEtapas, mktPecaComentarios, mktIdeias, mktAnalises, mktPerfis, mktIgContas, mktIgMidias, mktIgComentarios, mktIgConversas, mktIgSeguidores, mktConcorrentesFotos, mktConhecimento, mktRedesPosts, mktRedesResumo } from '../db/schema.js'
 import { getConfigNumero, setConfig } from '../lib/configuracoes.js'
 import { MARCAS, ehSocial, marca, montarPedido, chamarClaude, aplicarResposta, separarRoteiroIa, type TipoPedido } from '../lib/marketingIa.js'
 import { PILARES_PADRAO, checklistPadrao, garantirPlano, marcarQuemEtapa, etapaAtualDesde } from '../lib/marketingFluxo.js'
@@ -163,6 +163,10 @@ export const marketingModuloRouter = router({
     const set: Record<string, unknown> = { ...resto, updatedAt: agoraSql() }
     if (canais) set.canais = JSON.stringify(canais)
     if (checklist) set.checklist = JSON.stringify(checklist)
+    // Data mudou de mês → a peça vai para o plano daquele mês (mesma marca).
+    if (resto.data && !atual.planoId.endsWith(`-${resto.data.slice(0, 7)}`)) {
+      set.planoId = (await garantirPlano(atual.empresaId, resto.data.slice(0, 7), ctx.user.id)).id
+    }
     const r = await db.update(mktPecas).set(set).where(eq(mktPecas.id, id)).returning({ id: mktPecas.id })
     if (!r.length) throw new TRPCError({ code: 'NOT_FOUND', message: 'Peça não encontrada.' })
     if (resto.status && resto.status !== atual.status) await marcarQuemEtapa(id, ctx.user.name)
@@ -172,6 +176,24 @@ export const marketingModuloRouter = router({
       if (p) await copiarParaProntos(p, ctx.user.id).catch((e) => console.error('[marketing] prontos:', e))
     }
     return { ok: true }
+  }),
+  // Peça criada na marca errada (João, 2026-11-30): leva para a outra marca,
+  // no plano do mesmo mês. Pilar só fica se existir no plano novo. Anexos já
+  // enviados continuam onde estão; os próximos vão para a pasta da marca nova.
+  mudarMarcaPeca: proc.input(z.object({ id: z.string(), empresaId: z.number().int() })).mutation(async ({ ctx, input }) => {
+    const p = await db.query.mktPecas.findFirst({ where: eq(mktPecas.id, input.id) })
+    if (!p) throw new TRPCError({ code: 'NOT_FOUND', message: 'Peça não encontrada.' })
+    const nova = marca(input.empresaId)
+    if (!nova) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Marca inválida.' })
+    if (p.empresaId === input.empresaId) return { planoId: p.planoId, pilar: p.pilar }
+    const planoAntigo = await db.query.mktPlanos.findFirst({ where: eq(mktPlanos.id, p.planoId) })
+    const mes = (p.data || planoAntigo?.mes || hojeBR()).slice(0, 7)
+    const pl = await garantirPlano(input.empresaId, mes, ctx.user.id)
+    const pilares = (j<any>(pl.dados, {}).pilares || []) as { id: string }[]
+    const pilar = p.pilar && pilares.some((x) => x.id === p.pilar) ? p.pilar : null
+    await db.update(mktPecas).set({ empresaId: input.empresaId, planoId: pl.id, pilar, pastaId: null, updatedAt: agoraSql() }).where(eq(mktPecas.id, p.id))
+    await db.insert(mktPecaComentarios).values({ pecaId: p.id, tipo: 'comentario', autorId: ctx.user.id, autorNome: ctx.user.name, texto: `Mudou a marca: ${marca(p.empresaId)?.nome || p.empresaId} → ${nova.nome}.` })
+    return { planoId: pl.id, pilar }
   }),
   excluirPeca: proc.input(z.object({ id: z.string() })).mutation(async ({ input }) => {
     await db.delete(mktPecas).where(eq(mktPecas.id, input.id))

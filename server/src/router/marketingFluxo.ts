@@ -129,14 +129,22 @@ export const marketingFluxoRouter = router({
   salvarDemanda: proc.input(z.object({
     id: z.number().int(), status: z.enum(STATUS_DEMANDA).optional(), responsavelId: z.number().int().nullable().optional(), prazo: z.string().nullable().optional(),
     prioridade: z.enum(PRIORIDADES).optional(), linkEntrega: z.string().max(2000).optional(), resposta: z.string().max(3000).optional(),
+    // Editar o pedido em si (João, 2026-11-30): título, texto, tipo e marca.
+    titulo: z.string().trim().min(3, 'Título muito curto').max(200).optional(), descricao: z.string().max(5000).optional(),
+    tipo: z.enum(TIPOS_DEMANDA).optional(), empresaId: z.number().int().nullable().optional(),
   })).mutation(async ({ input }) => {
     const { id, ...resto } = input
+    if (resto.empresaId !== undefined && resto.empresaId !== null && !marca(resto.empresaId)) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Marca inválida.' })
     if (resto.status === 'Entregue') {
       const d = await db.query.mktDemandas.findFirst({ where: eq(mktDemandas.id, id) })
       if (!d) throw new TRPCError({ code: 'NOT_FOUND', message: 'Pedido não encontrado.' })
       if (!lerAnexos(d.anexos).length) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Para entregar, anexe o arquivo (vídeo, arte ou post) no pedido.' })
     }
     const set: Record<string, unknown> = { ...resto, updatedAt: agoraSql() }
+    if (resto.empresaId !== undefined) {
+      const antes = await db.query.mktDemandas.findFirst({ where: eq(mktDemandas.id, id), columns: { empresaId: true } })
+      if (antes && antes.empresaId !== resto.empresaId) set.pastaId = null // próximos anexos vão para a pasta da marca nova
+    }
     if (resto.status) set.concluidoEm = ['Entregue', 'Recusado'].includes(resto.status) ? agoraSql() : null
     await db.update(mktDemandas).set(set).where(eq(mktDemandas.id, id))
     return { ok: true }
