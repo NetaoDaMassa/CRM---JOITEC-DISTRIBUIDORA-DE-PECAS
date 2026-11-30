@@ -10,7 +10,7 @@ import { and, desc, eq, inArray, ne, or } from 'drizzle-orm'
 import { TRPCError } from '@trpc/server'
 import { router, featureProcedure, protectedProcedure, publicProcedure, superAdminProcedure } from './_base.js'
 import { db } from '../db/client.js'
-import { mktPecas, mktPecaComentarios, mktPecaVersoes, mktAprovLinks, mktDemandas, users, permissoesAdmin, solicitacoesDesign } from '../db/schema.js'
+import { mktPecas, mktPlanos, mktPecaComentarios, mktPecaVersoes, mktAprovLinks, mktDemandas, users, permissoesAdmin, solicitacoesDesign } from '../db/schema.js'
 import { getConfigTexto, setConfig } from '../lib/configuracoes.js'
 import { MARCAS, marca, ehSocial } from '../lib/marketingIa.js'
 import { gerarPecasDaSemana, statusAoAprovar, statusAoPedirAjuste, garantirPlano, checklistPadrao, marcarQuemEtapa } from '../lib/marketingFluxo.js'
@@ -82,11 +82,17 @@ export const marketingFluxoRouter = router({
     const l = await linkValido(input.token)
     const pecas = l.ids.length ? await db.select().from(mktPecas).where(inArray(mktPecas.id, l.ids)) : []
     const coms = l.ids.length ? await db.select().from(mktPecaComentarios).where(inArray(mktPecaComentarios.pecaId, l.ids)).orderBy(desc(mktPecaComentarios.id)) : []
+    // Pilar da peça (nome + descrição do plano) para quem aprova lembrar o objetivo.
+    const planoIds = [...new Set(pecas.map((p) => p.planoId))]
+    const planos = planoIds.length ? await db.select({ id: mktPlanos.id, dados: mktPlanos.dados }).from(mktPlanos).where(inArray(mktPlanos.id, planoIds)) : []
+    const pilarDe = (p: { planoId: string; pilar: string | null }) => {
+      try { const pl = planos.find((x) => x.id === p.planoId); const f = (JSON.parse(pl?.dados || '{}').pilares || []).find((x: any) => x.id === p.pilar); return f ? { nome: String(f.nome || ''), desc: String(f.desc || '') } : null } catch { return null }
+    }
     return {
       titulo: l.titulo,
       pecas: pecas.sort((a, b) => (a.data || '').localeCompare(b.data || '')).map((p) => ({
         id: p.id, marca: nomeMarca(p.empresaId), tipo: p.tipo, data: p.data, hora: p.hora, status: p.status, titulo: p.titulo, gancho: p.gancho,
-        roteiro: p.roteiro, legenda: p.legenda, cta: p.cta, linkMidia: p.linkMidia,
+        roteiro: p.roteiro, legenda: p.legenda, cta: p.cta, linkMidia: p.linkMidia, pilar: pilarDe(p),
         historico: coms.filter((c) => c.pecaId === p.id && c.tipo !== 'comentario').slice(0, 5).map((c) => ({ tipo: c.tipo, texto: c.texto, autorNome: c.autorNome, createdAt: c.createdAt })),
       })),
     }

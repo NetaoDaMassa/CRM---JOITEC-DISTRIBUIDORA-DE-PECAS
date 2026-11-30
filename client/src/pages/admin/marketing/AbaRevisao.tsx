@@ -10,7 +10,7 @@ import Modal from '../../../components/ui/Modal'
 import IaAcao, { useIa } from './IaAcao'
 import { AnaliseBox, type Peca } from './PecaModal'
 import { PreviaAnexo } from './Anexos'
-import { CORES_REVISOR, autoria, cls, dataHora, diaLabel, mesLongo, nomeCurtoMarca, precisaAnalise } from './comum'
+import { CORES_REVISOR, autoria, cls, dataHora, diaLabel, mesLongo, nomeCurtoMarca, precisaAnalise, resumoPilar } from './comum'
 
 type Marca = { empresaId: number; nome: string }
 type Revisor = { userId: number; nome: string; video: boolean; post: boolean; ordem: number }
@@ -34,7 +34,7 @@ function Legenda({ lista }: { lista: Revisor[] }) {
   )
 }
 
-function RevisarModal({ peca, modo, lista, posso, onClose }: { peca: Peca | null; modo: 'roteiro' | 'final'; lista: Revisor[]; posso: boolean; onClose: () => void }) {
+function RevisarModal({ peca, modo, lista, posso, onClose, pilaresDe }: { peca: Peca | null; modo: 'roteiro' | 'final'; lista: Revisor[]; posso: boolean; onClose: () => void; pilaresDe: (planoId: string) => PilarInfo[] }) {
   const utils = trpc.useUtils()
   const versoes = trpc.marketingFluxo.versoes.useQuery({ pecaId: peca?.id || '' }, { enabled: !!peca })
   const [texto, setTexto] = useState(peca?.roteiro || '')
@@ -55,6 +55,7 @@ function RevisarModal({ peca, modo, lista, posso, onClose }: { peca: Peca | null
           <div className="text-lg font-bold text-dark-100">{peca.titulo || 'Sem título'}</div>
           <div className="text-xs text-dark-400">{peca.tipo} · {diaLabel(peca.data)}{peca.gancho ? ` · Gancho: ${peca.gancho}` : ''}</div>
         </div>
+        <BlocoPilar p={peca} pilaresDe={pilaresDe} />
 
         {modo === 'final' && (
           <div className="space-y-2">
@@ -107,7 +108,22 @@ function RevisarModal({ peca, modo, lista, posso, onClose }: { peca: Peca | null
   )
 }
 
-export default function AbaRevisao({ mes, marcas, pecas, abrirPeca }: { mes: string; marcas: Marca[]; pecas: Peca[]; abrirPeca: (p: Peca) => void }) {
+type PilarInfo = { id: string; nome: string; cor?: string; desc?: string }
+/** Pilar da peça com o resumo do que buscamos nele. */
+function BlocoPilar({ p, pilaresDe, compacto }: { p: Peca; pilaresDe: (planoId: string) => PilarInfo[]; compacto?: boolean }) {
+  const r = resumoPilar(pilaresDe(p.planoId).find((x) => x.id === p.pilar))
+  if (!r) return compacto ? null : <div className="text-xs text-dark-500">Sem pilar definido</div>
+  if (compacto) return <span className="text-[11px] px-2 py-0.5 rounded-full bg-gold-900/40 text-gold-200 border border-gold-700/50" title={r.busca}>Pilar: {r.nome}</span>
+  return (
+    <div className="rounded-xl border border-gold-700/40 bg-gold-900/15 px-3 py-2 text-sm">
+      <div className="font-semibold text-gold-200">Pilar: {r.nome}</div>
+      {r.busca && <div className="text-dark-200"><b className="text-dark-300">O que buscamos:</b> {r.busca}</div>}
+      {r.medir && <div className="text-xs text-dark-400">Para saber se deu certo, olhe: {r.medir}</div>}
+    </div>
+  )
+}
+
+export default function AbaRevisao({ mes, marcas, pecas, abrirPeca, pilaresDe = () => [] }: { mes: string; marcas: Marca[]; pecas: Peca[]; abrirPeca: (p: Peca) => void; pilaresDe?: (planoId: string) => PilarInfo[] }) {
   const utils = trpc.useUtils()
   const { temChave, executar } = useIa()
   const rev = trpc.marketingFluxo.revisores.useQuery()
@@ -146,6 +162,7 @@ export default function AbaRevisao({ mes, marcas, pecas, abrirPeca }: { mes: str
         <div className="flex-1 min-w-[220px]">
           <div className="font-semibold text-dark-100">{p.titulo || 'Sem título'}</div>
           <div className="text-xs text-dark-400">{nome(p.empresaId)} · {p.tipo} · {diaLabel(p.data)}{modo === 'final' ? ` · ${(p.anexos || []).length} anexo(s)` : ''}</div>
+          <div className="mt-1"><BlocoPilar p={p} pilaresDe={pilaresDe} compacto /></div>
         </div>
         {modo === 'roteiro' && a && <span className={`text-sm font-bold ${a.veredito === 'aprovar' ? 'text-green-400' : a.veredito === 'ajustar' ? 'text-yellow-400' : 'text-red-400'}`} title={a.resumo}>IA {a.nota}/10</span>}
         {!meu && <span className="text-xs text-dark-500">{p.tipo === 'Post' ? 'post' : 'vídeo'} — não é seu</span>}
@@ -200,7 +217,7 @@ export default function AbaRevisao({ mes, marcas, pecas, abrirPeca }: { mes: str
         </div>
       </section>
 
-      <RevisarModal key={aberta ? aberta.p.id + aberta.modo : 'x'} peca={aberta?.p || null} modo={aberta?.modo || 'roteiro'} lista={lista} posso={!!aberta && posso(aberta.p)} onClose={() => setAberta(null)} />
+      <RevisarModal key={aberta ? aberta.p.id + aberta.modo : 'x'} peca={aberta?.p || null} modo={aberta?.modo || 'roteiro'} lista={lista} posso={!!aberta && posso(aberta.p)} onClose={() => setAberta(null)} pilaresDe={pilaresDe} />
     </div>
   )
 }

@@ -172,7 +172,7 @@ export default function MarketingModulo() {
       {aba === 'stories' && <AbaStories mes={mes} marcas={listaMarcas} />}
       {aba === 'quadro' && <AbaQuadro mes={mes} marcas={listaMarcas} pecas={mesF} abrirPeca={setAberta} />}
       {aba === 'pedidos' && <AbaPedidos />}
-      {aba === 'revisao' && <AbaRevisao mes={mes} marcas={listaMarcas} pecas={mesF} abrirPeca={setAberta} />}
+      {aba === 'revisao' && <AbaRevisao mes={mes} marcas={listaMarcas} pecas={mesF} abrirPeca={setAberta} pilaresDe={pilaresDe} />}
       {aba === 'radar' && <AbaRadar empresaId={empresaId} nomeMarca={nomeMarca} mes={mes} plano={plano} />}
       {aba === 'empresa' && <AbaEmpresa empresaId={empresaId} nomeMarca={nomeMarca} mes={mes} />}
       {aba === 'calendario' && (plano ? <AbaCalendario plano={plano} pecas={planoF} abrirPeca={setAberta} salvarDados={(d) => salvarPlano.mutate({ id: plano.id, dados: d })} /> : semPlano)}

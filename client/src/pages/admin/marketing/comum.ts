@@ -249,3 +249,21 @@ export const VISUAL_MARCA: Record<number, { borda: string; fundo: string; texto:
   7: { borda: 'border-l-pink-500', fundo: 'bg-pink-500/[0.07]', texto: 'text-pink-300', sigla: 'CE' },
 }
 export const visualMarca = (empresaId: number) => VISUAL_MARCA[empresaId] || { borda: 'border-l-dark-500', fundo: '', texto: 'text-dark-300', sigla: '?' }
+
+// Resumo do que cada pilar busca, para lembrar na hora de aprovar (João,
+// 2026-11-30). Se o pilar tem descrição no Plano do mês, ela vale; senão, este padrão.
+const RESUMO_PILAR: Record<string, { busca: string; medir: string }> = {
+  engajamento: { busca: 'Fazer o público interagir e lembrar da marca: comentar, salvar, compartilhar. Conteúdo leve, útil ou que puxa conversa.', medir: 'comentários, salvamentos e compartilhamentos' },
+  conversao: { busca: 'Levar a pessoa a agir: pedir orçamento, chamar no WhatsApp ou comprar. Oferta clara e chamada para ação forte.', medir: 'directs, orçamentos, cliques no link e vendas' },
+  produto: { busca: 'Mostrar o produto: o que é, como funciona, diferenciais e onde usar. Quem vê precisa entender por que escolher o nosso.', medir: 'visualizações até o fim e perguntas sobre o produto' },
+  resolver: { busca: 'Partir de uma dor real do cliente e mostrar o produto como a solução.', medir: 'comentários com dúvidas e directs' },
+  provar: { busca: 'Mostrar que funciona de verdade: teste, cliente usando, antes e depois.', medir: 'salvamentos, compartilhamentos e confiança (directs)' },
+  conectar: { busca: 'Mostrar as pessoas e a cultura do grupo para gerar confiança e proximidade.', medir: 'comentários e novos seguidores' },
+  leveza: { busca: 'Humor de chão de fábrica para aproximar e alcançar gente nova.', medir: 'compartilhamentos e alcance' },
+}
+const chavePilar = (nome: string) => nome.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z]/g, '')
+export function resumoPilar(p?: { nome: string; desc?: string } | null): { nome: string; busca: string; medir: string } | null {
+  if (!p?.nome) return null
+  const padrao = RESUMO_PILAR[chavePilar(p.nome)] || Object.entries(RESUMO_PILAR).find(([k]) => chavePilar(p.nome).includes(k))?.[1]
+  return { nome: p.nome, busca: p.desc?.trim() || padrao?.busca || '', medir: padrao?.medir || '' }
+}

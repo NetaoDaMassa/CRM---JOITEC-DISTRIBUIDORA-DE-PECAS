@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { CheckCircle2, PencilLine, ExternalLink } from 'lucide-react'
 import { trpc } from '../lib/trpc'
+import { resumoPilar } from './admin/marketing/comum'
 
 function lerNome() { try { return localStorage.getItem('aprov_nome') || '' } catch { return '' } }
 function dia(iso?: string | null) {
@@ -53,6 +54,13 @@ export default function AprovarPecas() {
           <div key={p.id} className={`bg-white rounded-2xl border p-5 space-y-3 ${feito[p.id] === 'aprovar' ? 'border-green-400' : feito[p.id] === 'ajuste' ? 'border-amber-400' : 'border-slate-200'}`}>
             <div className="text-xs text-slate-500">{p.marca} · {p.tipo} · {dia(p.data)}{p.hora ? ` ${p.hora}` : ''} · etapa: {p.status}</div>
             <h2 className="text-lg font-bold text-slate-900">{p.titulo || 'Sem título'}</h2>
+            {(() => { const r = resumoPilar(p.pilar); return r ? (
+              <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-sm">
+                <div className="font-semibold text-amber-900">Pilar: {r.nome}</div>
+                {r.busca && <div className="text-slate-700"><b>O que buscamos:</b> {r.busca}</div>}
+                {r.medir && <div className="text-xs text-slate-500">Para saber se deu certo: {r.medir}</div>}
+              </div>
+            ) : null })()}
             {p.gancho && <p className="text-slate-800"><b>Gancho:</b> {p.gancho}</p>}
             {p.linkMidia && <a href={p.linkMidia} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-blue-700 font-semibold"><ExternalLink size={16} /> Ver o vídeo / arte</a>}
             {p.roteiro && <details open={!p.linkMidia}><summary className="cursor-pointer text-sm font-semibold text-slate-700">Roteiro</summary><pre className="whitespace-pre-wrap text-sm text-slate-800 bg-slate-50 rounded-lg p-3 mt-2 font-sans">{p.roteiro}</pre></details>}
