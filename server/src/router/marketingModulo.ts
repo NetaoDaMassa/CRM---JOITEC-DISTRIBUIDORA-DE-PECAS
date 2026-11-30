@@ -9,13 +9,13 @@ import { and, desc, eq, gte, inArray, isNull, lte, or } from 'drizzle-orm'
 import { TRPCError } from '@trpc/server'
 import { router, featureProcedure, superAdminProcedure } from './_base.js'
 import { db } from '../db/client.js'
-import { mktPlanos, mktPecas, mktPecaEtapas, mktPecaComentarios, mktIdeias, mktAnalises, mktPerfis, mktIgContas, mktIgMidias, mktIgComentarios, mktIgConversas, mktIgSeguidores, mktConcorrentesFotos, mktConhecimento, mktRedesPosts, mktRedesResumo } from '../db/schema.js'
+import { mktPlanos, mktPecas, mktPecaEtapas, mktPecaComentarios, mktIdeias, mktAnalises, mktPerfis, mktIgContas, mktIgMidias, mktIgComentarios, mktIgConversas, mktIgSeguidores, mktConcorrentesFotos, mktConhecimento, mktRedesPosts, mktRedesResumo, mktIgStories } from '../db/schema.js'
 import { getConfigNumero, setConfig } from '../lib/configuracoes.js'
 import { MARCAS, ehSocial, marca, montarPedido, chamarClaude, aplicarResposta, separarRoteiroIa, type TipoPedido } from '../lib/marketingIa.js'
 import { PILARES_PADRAO, checklistPadrao, garantirPlano, marcarQuemEtapa, etapaAtualDesde } from '../lib/marketingFluxo.js'
 import { CATEGORIAS, erroTransicao, garantirPasta, registrarAnexo, lerAnexos, conhecimentoTexto, copiarParaProntos } from '../lib/marketingParte3.js'
 import { redesDaEmpresa, importarMlabs, salvarSeguidoresManual } from '../lib/marketingMlabs.js'
-import { listarContasDoToken, vincularConta, desvincularConta, salvarTokenSistema, tokenSistema, temTokenProprio, sincronizarEmpresa, sincronizarConcorrentes, hojeBR } from '../lib/marketingMeta.js'
+import { listarContasDoToken, vincularConta, desvincularConta, salvarTokenSistema, tokenSistema, temTokenProprio, sincronizarEmpresa, sincronizarConcorrentes, sincronizarStories, hojeBR } from '../lib/marketingMeta.js'
 
 const FEATURE = 'marketing'
 const proc = featureProcedure(FEATURE)
@@ -206,6 +206,25 @@ export const marketingModuloRouter = router({
 
   // ---------- metas ----------
   metas: proc.query(async () => ({ videos: await getConfigNumero('mkt_meta_videos_semana', 3), posts: await getConfigNumero('mkt_meta_posts_semana', 2) })),
+  // ---------- stories (João, 2026-11-30) ----------
+  stories: proc.input(z.object({ mes: mesStr })).query(async ({ input }) => {
+    const rows = await db.select().from(mktIgStories).where(and(gte(mktIgStories.data, `${input.mes}-01`), lte(mktIgStories.data, `${input.mes}-31`))).orderBy(mktIgStories.publicadoEm)
+    const contas = await db.select({ empresaId: mktIgContas.empresaId, username: mktIgContas.username }).from(mktIgContas)
+    return { stories: rows, contas, meta: await getConfigNumero('mkt_meta_stories_dia', 4) }
+  }),
+  salvarMetaStories: proc.input(z.object({ n: z.number().int().min(0).max(30) })).mutation(async ({ input }) => {
+    await setConfig('mkt_meta_stories_dia', input.n)
+    return { ok: true }
+  }),
+  sincronizarStoriesAgora: proc.mutation(async () => {
+    const contas = await db.select({ empresaId: mktIgContas.empresaId }).from(mktIgContas)
+    let total = 0
+    const erros: string[] = []
+    for (const c of contas) {
+      try { total += await sincronizarStories(c.empresaId) } catch (e) { erros.push(`${marca(c.empresaId)?.nome || c.empresaId}: ${(e as Error).message}`) }
+    }
+    return { total, erros }
+  }),
   salvarMetas: proc.input(z.object({ videos: z.number().int().min(0).max(30), posts: z.number().int().min(0).max(30) })).mutation(async ({ input }) => {
     await setConfig('mkt_meta_videos_semana', input.videos)
     await setConfig('mkt_meta_posts_semana', input.posts)

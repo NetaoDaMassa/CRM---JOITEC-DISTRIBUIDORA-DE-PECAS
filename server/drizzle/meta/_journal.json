@@ -1387,6 +1387,13 @@
       "when": 1795850380000,
       "tag": "0197_servicos_loja",
       "breakpoints": true
+    },
+    {
+      "idx": 198,
+      "version": "6",
+      "when": 1795860380000,
+      "tag": "0198_mkt_ig_stories",
+      "breakpoints": true
     }
   ]
 }

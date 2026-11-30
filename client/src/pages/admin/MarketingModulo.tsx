@@ -4,7 +4,7 @@
 // persona/SWOT, calendário, plano do mês e brainstorm).
 import { useMemo, useState } from 'react'
 import toast from 'react-hot-toast'
-import { Target, ClipboardCheck, Radar, Building2, CalendarDays, Map, Lightbulb, Plug, KanbanSquare, Inbox, BarChart3, Sun } from 'lucide-react'
+import { CircleDot, Target, ClipboardCheck, Radar, Building2, CalendarDays, Map, Lightbulb, Plug, KanbanSquare, Inbox, BarChart3, Sun } from 'lucide-react'
 import { trpc } from '../../lib/trpc'
 import { useAuth } from '../../contexts/AuthContext'
 import Button from '../../components/ui/Button'
@@ -20,12 +20,13 @@ import AbaQuadro from './marketing/AbaQuadro'
 import AbaPedidos from './marketing/AbaPedidos'
 import AbaRelatorios from './marketing/AbaRelatorios'
 import AbaHoje from './marketing/AbaHoje'
+import AbaStories from './marketing/AbaStories'
 import GuiaMarketing, { DICA_ABA } from './marketing/Guia'
 import PecaModal, { type Peca } from './marketing/PecaModal'
 import FiltrosPecas, { useFiltrosPecas, aplicarFiltros } from './marketing/FiltrosPecas'
 import { mesAtual, mesLongo, mesSomar, nomeCurtoMarca } from './marketing/comum'
 
-type Aba = 'hoje' | 'metas' | 'quadro' | 'pedidos' | 'revisao' | 'radar' | 'empresa' | 'calendario' | 'plano' | 'brainstorm' | 'conexoes' | 'relatorios'
+type Aba = 'hoje' | 'metas' | 'stories' | 'quadro' | 'pedidos' | 'revisao' | 'radar' | 'empresa' | 'calendario' | 'plano' | 'brainstorm' | 'conexoes' | 'relatorios'
 const ABAS: { id: Aba; rotulo: string; icone: typeof Target; porMarca?: boolean }[] = [
   { id: 'hoje', rotulo: 'Hoje', icone: Sun, porMarca: true },
   { id: 'plano', rotulo: 'Plano do mês', icone: Map, porMarca: true },
@@ -35,6 +36,7 @@ const ABAS: { id: Aba; rotulo: string; icone: typeof Target; porMarca?: boolean 
   { id: 'pedidos', rotulo: 'Pedidos', icone: Inbox },
   { id: 'revisao', rotulo: 'Revisão', icone: ClipboardCheck },
   { id: 'metas', rotulo: 'Metas', icone: Target },
+  { id: 'stories', rotulo: 'Stories', icone: CircleDot },
   { id: 'relatorios', rotulo: 'Relatórios', icone: BarChart3 },
   { id: 'radar', rotulo: 'Radar', icone: Radar, porMarca: true },
   { id: 'empresa', rotulo: 'Empresa', icone: Building2, porMarca: true },
@@ -46,7 +48,7 @@ const SECOES: { id: string; rotulo: string; sub: string; icone: typeof Target; a
   { id: 'planejar', rotulo: 'Planejar', sub: 'plano, calendário, ideias', icone: Map, abas: ['plano', 'calendario', 'brainstorm'] },
   { id: 'produzir', rotulo: 'Produzir', sub: 'quadro e pedidos', icone: KanbanSquare, abas: ['quadro', 'pedidos'] },
   { id: 'aprovar', rotulo: 'Aprovar', sub: 'roteiros e peças prontas', icone: ClipboardCheck, abas: ['revisao'] },
-  { id: 'resultados', rotulo: 'Resultados', sub: 'metas, redes, radar', icone: BarChart3, abas: ['metas', 'relatorios', 'radar'] },
+  { id: 'resultados', rotulo: 'Resultados', sub: 'metas, redes, radar', icone: BarChart3, abas: ['metas', 'stories', 'relatorios', 'radar'] },
   { id: 'empresa', rotulo: 'Empresa', sub: 'documentos e persona', icone: Building2, abas: ['empresa'], canto: true },
   { id: 'ajustes', rotulo: 'Ajustes', sub: 'revisores e conexões', icone: Plug, abas: ['conexoes'], soSuper: true, canto: true },
 ]
@@ -167,6 +169,7 @@ export default function MarketingModulo() {
 
       {aba === 'hoje' && <AbaHoje mes={mes} marcas={listaMarcas} pecas={mesF} empresaId={empresaId} irPara={(a: Aba) => setAba(a)} abrirPeca={setAberta} pilaresDe={pilaresDe} />}
       {aba === 'metas' && <AbaMetas mes={mes} marcas={listaMarcas} pecas={(pecasMes.data || []) as Peca[]} temPlano={(id) => (planos.data || []).some((p) => p.empresaId === id && p.mes === mes)} abrirPeca={setAberta} />}
+      {aba === 'stories' && <AbaStories mes={mes} marcas={listaMarcas} />}
       {aba === 'quadro' && <AbaQuadro mes={mes} marcas={listaMarcas} pecas={mesF} abrirPeca={setAberta} />}
       {aba === 'pedidos' && <AbaPedidos />}
       {aba === 'revisao' && <AbaRevisao mes={mes} marcas={listaMarcas} pecas={mesF} abrirPeca={setAberta} />}

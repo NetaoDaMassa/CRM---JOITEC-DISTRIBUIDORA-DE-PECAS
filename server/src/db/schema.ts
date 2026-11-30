@@ -6000,6 +6000,34 @@ export const mktIgMidias = sqliteTable('mkt_ig_midias', {
   updatedAt: text('updated_at').notNull().default(sql`(datetime('now'))`),
 }, (t) => ({ empresaData: index('idx_mkt_ig_midias_empresa_data').on(t.empresaId, t.data) }))
 
+// Stories das marcas (João, 2026-11-30): o Instagram apaga em 24h e a Meta só
+// deixa ler os números enquanto está no ar, então o sync de hora em hora guarda
+// cada story aqui (com miniatura salva em /uploads) e vai atualizando os números.
+export const mktIgStories = sqliteTable('mkt_ig_stories', {
+  id: text('id').primaryKey(),
+  empresaId: integer('empresa_id').notNull().references(() => empresas.id),
+  publicadoEm: text('publicado_em').notNull(),
+  data: text('data').notNull(),
+  mediaType: text('media_type'),
+  permalink: text('permalink'),
+  legenda: text('legenda').notNull().default(''),
+  miniatura: text('miniatura'),
+  alcance: integer('alcance').notNull().default(0),
+  views: integer('views').notNull().default(0),
+  respostas: integer('respostas').notNull().default(0),
+  saidas: integer('saidas').notNull().default(0),
+  avancos: integer('avancos').notNull().default(0),
+  voltas: integer('voltas').notNull().default(0),
+  proximos: integer('proximos').notNull().default(0),
+  compartilhamentos: integer('compartilhamentos').notNull().default(0),
+  interacoes: integer('interacoes').notNull().default(0),
+  seguidores: integer('seguidores').notNull().default(0),
+  visitasPerfil: integer('visitas_perfil').notNull().default(0),
+  cliquesLink: integer('cliques_link').notNull().default(0),
+  capturas: integer('capturas').notNull().default(0),
+  updatedAt: text('updated_at').notNull().default(sql`(datetime('now'))`),
+}, (t) => ({ empresaData: index('idx_mkt_ig_stories_empresa_data').on(t.empresaId, t.data) }))
+
 export const mktIgComentarios = sqliteTable('mkt_ig_comentarios', {
   id: text('id').primaryKey(),
   empresaId: integer('empresa_id').notNull().references(() => empresas.id),

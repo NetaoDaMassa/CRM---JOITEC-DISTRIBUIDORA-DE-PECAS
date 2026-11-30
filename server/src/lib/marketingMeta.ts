@@ -12,7 +12,9 @@
 //   pages_manage_metadata, business_management
 import { and, eq } from 'drizzle-orm'
 import { db } from '../db/client.js'
-import { mktIgContas, mktIgMidias, mktIgComentarios, mktIgConversas, mktIgSeguidores, mktConcorrentesFotos, mktPerfis } from '../db/schema.js'
+import { mktIgContas, mktIgMidias, mktIgComentarios, mktIgConversas, mktIgSeguidores, mktConcorrentesFotos, mktPerfis, mktIgStories } from '../db/schema.js'
+import fs from 'fs'
+import path from 'path'
 import { getConfigTexto, setConfig } from './configuracoes.js'
 
 const VERSAO = process.env.META_GRAPH_VERSION || 'v23.0'
@@ -243,6 +245,82 @@ export async function sincronizarConcorrentes(empresaId: number, forcar = false)
   return n
 }
 
+// ---------- stories (João, 2026-11-30) ----------
+// A Meta só mostra o story (e os números dele) nas 24h em que está no ar. O sync
+// de hora em hora chama isto: grava cada story, salva a miniatura em /uploads
+// (o link da Meta expira) e atualiza os números a cada passada.
+const UPLOADS_DIR = process.env.UPLOADS_DIR ?? './uploads'
+async function insightsStory(id: string, token: string): Promise<Record<string, number>> {
+  const out: Record<string, number> = {}
+  const tentativas = ['reach,views,replies,shares,total_interactions,follows,profile_visits', 'reach,replies,shares,total_interactions', 'reach,replies', 'reach']
+  for (const metric of tentativas) {
+    try {
+      const r = await graph<any>(`${id}/insights`, { metric }, token)
+      for (const m of r.data || []) out[m.name] = Math.max(0, num(m.values?.[0]?.value ?? m.total_value?.value))
+      break
+    } catch (e) {
+      if (e instanceof MetaErro && e.code === 190) throw e
+    }
+  }
+  // Navegação: saídas, avançar, voltar, próximo perfil.
+  try {
+    const r = await graph<any>(`${id}/insights`, { metric: 'navigation', breakdown: 'story_navigation_action_type' }, token)
+    for (const res of r.data?.[0]?.total_value?.breakdowns?.[0]?.results || []) out[`nav_${String(res.dimension_values?.[0] || '').toLowerCase()}`] = Math.max(0, num(res.value))
+  } catch (e) {
+    if (e instanceof MetaErro && e.code === 190) throw e
+  }
+  try {
+    const r = await graph<any>(`${id}/insights`, { metric: 'link_clicks' }, token)
+    for (const m of r.data || []) out.link_clicks = Math.max(0, num(m.values?.[0]?.value ?? m.total_value?.value))
+  } catch { /* nem toda conta/versão tem */ }
+  return out
+}
+async function salvarMiniatura(id: string, url?: string): Promise<string | null> {
+  if (!url) return null
+  try {
+    const nome = `marketing-story-${id.replace(/\D/g, '')}.jpg`
+    const destino = path.resolve(UPLOADS_DIR, nome)
+    if (!fs.existsSync(destino)) {
+      const r = await fetch(url, { signal: AbortSignal.timeout(20000) })
+      if (!r.ok) return null
+      fs.mkdirSync(path.dirname(destino), { recursive: true })
+      fs.writeFileSync(destino, Buffer.from(await r.arrayBuffer()))
+    }
+    return `/uploads/${nome}`
+  } catch { return null }
+}
+export async function sincronizarStories(empresaId: number): Promise<number> {
+  const conta = await db.query.mktIgContas.findFirst({ where: eq(mktIgContas.empresaId, empresaId) })
+  if (!conta) return 0
+  const token = conta.pageToken || (await tokenSistema(empresaId))
+  if (!token) return 0
+  const lista = await todasPaginas<any>(`${conta.igUserId}/stories`, { fields: 'id,media_type,media_url,thumbnail_url,permalink,timestamp,caption', limit: '50' }, token, undefined, 3)
+  let n = 0
+  for (const st of lista) {
+    const ins = await insightsStory(st.id, token)
+    const ja = await db.query.mktIgStories.findFirst({ where: eq(mktIgStories.id, st.id), columns: { miniatura: true, capturas: true } })
+    const miniatura = ja?.miniatura || (await salvarMiniatura(st.id, st.media_type === 'VIDEO' ? st.thumbnail_url : st.media_url || st.thumbnail_url))
+    const v = {
+      empresaId, publicadoEm: isoSql(new Date(st.timestamp)), data: dataBR(st.timestamp), mediaType: st.media_type ?? null, permalink: st.permalink ?? null,
+      legenda: String(st.caption || ''), miniatura,
+      alcance: num(ins.reach), views: num(ins.views), respostas: num(ins.replies), compartilhamentos: num(ins.shares), interacoes: num(ins.total_interactions),
+      seguidores: num(ins.follows), visitasPerfil: num(ins.profile_visits), cliquesLink: num(ins.link_clicks),
+      saidas: num(ins.nav_tap_exit), avancos: num(ins.nav_tap_forward), voltas: num(ins.nav_tap_back), proximos: num(ins.nav_swipe_forward),
+      capturas: (ja?.capturas || 0) + 1, updatedAt: isoSql(new Date()),
+    }
+    // Número que a Meta não mandou nesta passada não apaga o que já tinha (fica o maior).
+    if (ja) {
+      const atual = await db.query.mktIgStories.findFirst({ where: eq(mktIgStories.id, st.id) })
+      for (const k of ['alcance', 'views', 'respostas', 'compartilhamentos', 'interacoes', 'seguidores', 'visitasPerfil', 'cliquesLink', 'saidas', 'avancos', 'voltas', 'proximos'] as const) {
+        ;(v as any)[k] = Math.max((v as any)[k], (atual as any)?.[k] || 0)
+      }
+    }
+    await db.insert(mktIgStories).values({ id: st.id, ...v }).onConflictDoUpdate({ target: mktIgStories.id, set: v })
+    n++
+  }
+  return n
+}
+
 // Roda de hora em hora pelo scheduler. Sem token configurado não faz nada.
 export async function sincronizarTodasMarcas(): Promise<string> {
   const contas = await db.select().from(mktIgContas)
@@ -252,7 +330,8 @@ export async function sincronizarTodasMarcas(): Promise<string> {
     try {
       const r = await sincronizarEmpresa(c.empresaId, { diasMidias: 60 })
       await sincronizarConcorrentes(c.empresaId)
-      partes.push(`empresa ${c.empresaId}: ${r.midias} mídias, ${r.comentarios} comentários, ${r.conversas} conversas`)
+      const st = await sincronizarStories(c.empresaId).catch((e) => { partes.push(`empresa ${c.empresaId} stories: ${(e as Error).message}`); return 0 })
+      partes.push(`empresa ${c.empresaId}: ${r.midias} mídias, ${r.comentarios} comentários, ${r.conversas} conversas, ${st} stories no ar`)
     } catch (e) {
       partes.push(`empresa ${c.empresaId}: ${(e as Error).message}`)
     }
