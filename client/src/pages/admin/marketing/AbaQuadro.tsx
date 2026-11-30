@@ -11,6 +11,23 @@ import Button from '../../../components/ui/Button'
 import Modal from '../../../components/ui/Modal'
 import { STATUS, atrasada, cls, dataHora, diaLabel, diasParada, hojeBR, iniciais, nomeCurtoMarca, semanasDoMes, faixaSemana, tempoDesde } from './comum'
 import type { Peca } from './PecaModal'
+import { PreviaAnexo } from './Anexos'
+import type { Anexo } from './comum'
+
+// Prévia do que foi construído no fim do processo (João, 2026-11-30): o último
+// vídeo/imagem anexado aparece no próprio cartão; clicando abre em tamanho grande.
+const ETAPAS_COM_PREVIA = ['Aprovação final', 'Agendado na mLabs']
+const midiaFinal = (p: Peca): Anexo | undefined => [...(p.anexos || [])].reverse().find((a) => a.tipo.startsWith('video/') || a.tipo.startsWith('image/'))
+function Miniatura({ a, abrir }: { a: Anexo; abrir: () => void }) {
+  return (
+    <button type="button" onClick={(e) => { e.stopPropagation(); abrir() }} className="relative block w-full rounded-md overflow-hidden bg-black group" title="Ver prévia">
+      {a.tipo.startsWith('video/')
+        ? <video src={`${a.path}#t=0.5`} muted playsInline preload="metadata" className="w-full h-32 object-cover pointer-events-none" />
+        : <img src={a.path} alt={a.nome} loading="lazy" className="w-full h-32 object-cover" />}
+      <span className="absolute inset-0 flex items-center justify-center bg-black/20 group-hover:bg-black/40 text-white text-xs font-semibold">{a.tipo.startsWith('video/') ? '▶ ver vídeo' : '🔍 ver arte'}</span>
+    </button>
+  )
+}
 
 type Marca = { empresaId: number; nome: string }
 const DICA_COL: Record<string, string> = { Ideia: 'só a pauta', Roteiro: 'escrevendo', 'Aprovação do roteiro': 'esperando revisor', Produção: 'gravar, editar e anexar', 'Aprovação final': 'vídeo/arte pronto', 'Agendado na mLabs': 'pronto' }
@@ -50,6 +67,7 @@ export default function AbaQuadro({ mes, marcas, pecas, abrirPeca }: { mes: stri
   const [fSemana, setFSemana] = useState(0)
   const [arrastando, setArrastando] = useState<string | null>(null)
   const [novaComp, setNovaComp] = useState(false)
+  const [previa, setPrevia] = useState<Peca | null>(null)
   const equipe = trpc.marketingFluxo.equipe.useQuery()
   const auto = trpc.marketingFluxo.autoSemana.useQuery()
   const salvarAuto = trpc.marketingFluxo.salvarAutoSemana.useMutation({ onSuccess: () => utils.marketingFluxo.autoSemana.invalidate() })
@@ -137,6 +155,7 @@ export default function AbaQuadro({ mes, marcas, pecas, abrirPeca }: { mes: stri
                       className={`cursor-pointer rounded-lg p-2.5 space-y-1.5 border bg-dark-800 hover:border-dark-500 ${atr ? 'border-red-600' : 'border-dark-700'}`}>
                       <div className="flex justify-between text-[11px] text-dark-400"><span>{nomeMarca(p.empresaId)} · {p.tipo}</span><span className={atr ? 'text-red-400 font-semibold' : ''}>{diaLabel(p.data)}</span></div>
                       <div className="text-sm font-semibold text-dark-100 leading-snug">{p.titulo || 'Sem título'}</div>
+                      {ETAPAS_COM_PREVIA.includes(p.status) && midiaFinal(p) && <Miniatura a={midiaFinal(p)!} abrir={() => setPrevia(p)} />}
                       {p.roteiroAprovadoEm && p.status === 'Produção' && <div className="text-[11px] font-semibold px-2 py-0.5 rounded bg-green-900/50 text-green-200 inline-block">✅ Liberado para gravação</div>}
                       {p.finalAprovadoEm && p.status === 'Aprovação final' && <div className="text-[11px] font-semibold px-2 py-0.5 rounded bg-green-900/50 text-green-200 inline-block">✅ Aprovado — agendar na mLabs</div>}
                       {p.etapaDesde && <div className="text-[11px] text-dark-400" title={p.etapaDesdeEstimado ? 'Data aproximada: peça criada antes do registro de etapas' : 'Quando a peça entrou nesta etapa'}>nesta etapa desde {p.etapaDesdeEstimado ? '≈ ' : ''}{dataHora(p.etapaDesde)} · {tempoDesde(p.etapaDesde)}</div>}
@@ -160,6 +179,22 @@ export default function AbaQuadro({ mes, marcas, pecas, abrirPeca }: { mes: stri
         })}
       </div>
 
+      {previa && (
+        <Modal open={!!previa} onClose={() => setPrevia(null)} title={`Prévia — ${previa.titulo || 'sem título'}`} size="lg">
+          <div className="space-y-3">
+            <div className="text-xs text-dark-400">{nomeMarca(previa.empresaId)} · {previa.tipo} · {diaLabel(previa.data)} · {previa.status}</div>
+            {midiaFinal(previa) && <PreviaAnexo a={midiaFinal(previa)!} grande />}
+            {(previa.anexos || []).filter((a) => a !== midiaFinal(previa)).length > 0 && (
+              <div className="flex flex-wrap gap-2 text-xs">Outros anexos: {(previa.anexos || []).filter((a) => a !== midiaFinal(previa)).map((a) => <a key={a.arquivoId} href={a.path} target="_blank" rel="noopener noreferrer" className="text-gold-400 hover:underline">{a.nome}</a>)}</div>
+            )}
+            {previa.legenda && <div><div className={cls.rotulo}>Legenda</div><p className="whitespace-pre-wrap text-sm text-dark-200 bg-dark-900 rounded-lg p-3 mt-1">{previa.legenda}</p></div>}
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setPrevia(null)}>Fechar</Button>
+              <Button onClick={() => { const p = previa; setPrevia(null); abrirPeca(p) }}>Abrir a peça</Button>
+            </div>
+          </div>
+        </Modal>
+      )}
       {novaComp && <NovaComplementar open={novaComp} marcas={marcas} marcaPadrao={fMarca} onClose={() => setNovaComp(false)} />}
     </div>
   )
