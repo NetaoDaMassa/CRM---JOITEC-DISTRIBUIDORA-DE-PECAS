@@ -237,3 +237,15 @@ export function autoria(versoes: { roteiro: string; autorNome: string; revisor: 
   })
   return out
 }
+
+// Cor e logo de cada marca nos cartões do marketing (João, 2026-11-30).
+// Classes escritas por extenso para o Tailwind enxergar.
+export const VISUAL_MARCA: Record<number, { borda: string; fundo: string; texto: string; logo?: string; sigla: string }> = {
+  4: { borda: 'border-l-orange-500', fundo: 'bg-orange-500/[0.07]', texto: 'text-orange-300', logo: '/logos/mkt-odin-compressores.png', sigla: 'OC' },
+  2: { borda: 'border-l-sky-500', fundo: 'bg-sky-500/[0.07]', texto: 'text-sky-300', logo: '/logos/mkt-odin-tubos.png', sigla: 'OT' },
+  3: { borda: 'border-l-violet-500', fundo: 'bg-violet-500/[0.07]', texto: 'text-violet-300', logo: '/logos/mkt-joitec.png', sigla: 'OA' },
+  1: { borda: 'border-l-blue-500', fundo: 'bg-blue-500/[0.07]', texto: 'text-blue-300', logo: '/logos/mkt-joitec.png', sigla: 'JT' },
+  6: { borda: 'border-l-red-500', fundo: 'bg-red-500/[0.07]', texto: 'text-red-300', sigla: 'CT' },
+  7: { borda: 'border-l-pink-500', fundo: 'bg-pink-500/[0.07]', texto: 'text-pink-300', sigla: 'CE' },
+}
+export const visualMarca = (empresaId: number) => VISUAL_MARCA[empresaId] || { borda: 'border-l-dark-500', fundo: '', texto: 'text-dark-300', sigla: '?' }

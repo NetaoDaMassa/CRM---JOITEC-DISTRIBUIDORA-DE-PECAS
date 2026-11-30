@@ -12,7 +12,7 @@ import { router, featureProcedure, protectedProcedure, publicProcedure, superAdm
 import { db } from '../db/client.js'
 import { mktPecas, mktPecaComentarios, mktPecaVersoes, mktAprovLinks, mktDemandas, users, permissoesAdmin, solicitacoesDesign } from '../db/schema.js'
 import { getConfigTexto, setConfig } from '../lib/configuracoes.js'
-import { MARCAS, marca } from '../lib/marketingIa.js'
+import { MARCAS, marca, ehSocial } from '../lib/marketingIa.js'
 import { gerarPecasDaSemana, statusAoAprovar, statusAoPedirAjuste, garantirPlano, checklistPadrao, marcarQuemEtapa } from '../lib/marketingFluxo.js'
 import { ETAPAS, erroTransicao, garantirPasta, registrarAnexo, lerAnexos, empresaDosArquivos, copiarParaProntos, lerRevisores, salvarRevisores, podeRevisar } from '../lib/marketingParte3.js'
 
@@ -199,14 +199,17 @@ export const marketingFluxoRouter = router({
   criarComplementar: proc.input(z.object({
     empresaId: z.number().int(), tipo: z.enum(['Vídeo', 'Post']), titulo: z.string().trim().min(3, 'Escreva o que é a demanda').max(300),
     data: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), responsavelId: z.number().int().nullable(), obs: z.string().max(3000), status: z.enum(ETAPAS),
+    // false = vídeo/post NORMAL (conta na meta e passa pela aprovação do roteiro). João, 2026-11-30.
+    complementar: z.boolean().default(true),
   })).mutation(async ({ ctx, input }) => {
     if (!marca(input.empresaId)) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Marca inválida.' })
     if (['Aprovação final', 'Agendado na mLabs'].includes(input.status)) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Comece a demanda até a etapa Produção — o anexo vem depois.' })
+    if (!input.complementar && !['Ideia', 'Roteiro'].includes(input.status)) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Peça normal começa em Ideia ou Roteiro (o roteiro precisa ser aprovado antes da produção).' })
     const pl = await garantirPlano(input.empresaId, input.data.slice(0, 7), ctx.user.id)
     const id = crypto.randomUUID()
     await db.insert(mktPecas).values({
-      id, empresaId: input.empresaId, planoId: pl.id, data: input.data, hora: '11:00', tipo: input.tipo, titulo: input.titulo, obs: input.obs, status: input.status, origem: 'complementar',
-      responsavelId: input.responsavelId, canais: JSON.stringify([]), checklist: JSON.stringify(checklistPadrao(input.tipo)), updatedAt: agoraSql(),
+      id, empresaId: input.empresaId, planoId: pl.id, data: input.data, hora: '11:00', tipo: input.tipo, titulo: input.titulo, obs: input.obs, status: input.status, origem: input.complementar ? 'complementar' : 'manual',
+      responsavelId: input.responsavelId, canais: JSON.stringify(ehSocial(marca(input.empresaId)) ? [] : ['Site / E-commerce']), checklist: JSON.stringify(checklistPadrao(input.tipo)), updatedAt: agoraSql(),
     })
     await marcarQuemEtapa(id, ctx.user.name)
     return { id }

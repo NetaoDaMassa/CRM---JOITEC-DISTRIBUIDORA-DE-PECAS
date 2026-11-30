@@ -9,7 +9,7 @@ import { trpc } from '../../../lib/trpc'
 import { useAuth } from '../../../contexts/AuthContext'
 import Button from '../../../components/ui/Button'
 import Modal from '../../../components/ui/Modal'
-import { STATUS, atrasada, cls, dataHora, diaLabel, diasParada, hojeBR, iniciais, nomeCurtoMarca, semanasDoMes, faixaSemana, tempoDesde } from './comum'
+import { STATUS, atrasada, cls, dataHora, diaLabel, diasParada, hojeBR, iniciais, nomeCurtoMarca, semanasDoMes, faixaSemana, tempoDesde, visualMarca } from './comum'
 import type { Peca } from './PecaModal'
 import { PreviaAnexo } from './Anexos'
 import type { Anexo } from './comum'
@@ -30,30 +30,48 @@ function Miniatura({ a, abrir }: { a: Anexo; abrir: () => void }) {
 }
 
 type Marca = { empresaId: number; nome: string }
+
+/** Logo da marca numa etiqueta branca (os logos são azuis, somem no fundo escuro). Sem logo: sigla colorida. */
+export function LogoMarca({ empresaId, nome }: { empresaId: number; nome: string }) {
+  const v = visualMarca(empresaId)
+  return v.logo
+    ? <span className="inline-flex items-center bg-white rounded px-1 h-5 shrink-0" title={nome}><img src={v.logo} alt={nome} className="h-4 w-auto max-w-[56px] object-contain" /></span>
+    : <span className={`inline-flex items-center justify-center h-5 px-1.5 rounded text-[10px] font-bold bg-dark-700 ${v.texto}`} title={nome}>{v.sigla}</span>
+}
 const DICA_COL: Record<string, string> = { Ideia: 'só a pauta', Roteiro: 'escrevendo', 'Aprovação do roteiro': 'esperando revisor', Produção: 'gravar, editar e anexar', 'Aprovação final': 'vídeo/arte pronto', 'Agendado na mLabs': 'pronto' }
 
-// Demanda complementar: peça fora do plano (3V+2P), ex.: story, post de
-// feedback, vídeo de evento. Não conta na meta e não passa pela aprovação do roteiro.
-function NovaComplementar({ open, marcas, marcaPadrao, onClose }: { open: boolean; marcas: Marca[]; marcaPadrao: number; onClose: () => void }) {
+// Nova peça pelo Quadro (João, 2026-11-30):
+//  - normal: vídeo/post padrão — conta na meta e passa pela aprovação do roteiro;
+//  - complementar: fora do plano (story, feedback, evento) — não conta na meta e
+//    não passa pela aprovação do roteiro.
+function NovaComplementar({ open, marcas, marcaPadrao, onClose, complementar: compInicial = true }: { open: boolean; marcas: Marca[]; marcaPadrao: number; onClose: () => void; complementar?: boolean }) {
+  const [complementar, setComplementar] = useState(compInicial)
   const utils = trpc.useUtils()
   const equipe = trpc.marketingFluxo.equipe.useQuery()
-  const [f, setF] = useState({ empresaId: marcaPadrao || marcas[0]?.empresaId || 4, tipo: 'Vídeo' as 'Vídeo' | 'Post', titulo: '', data: hojeBR(), responsavelId: null as number | null, obs: '', status: 'Produção' as (typeof STATUS)[number] })
-  const criar = trpc.marketingFluxo.criarComplementar.useMutation({ onSuccess: () => { utils.marketingModulo.pecas.invalidate(); toast.success('Demanda complementar criada'); onClose() }, onError: (e) => toast.error(e.message) })
+  const [f, setF] = useState({ empresaId: marcaPadrao || marcas[0]?.empresaId || 4, tipo: 'Vídeo' as 'Vídeo' | 'Post', titulo: '', data: hojeBR(), responsavelId: null as number | null, obs: '', status: (compInicial ? 'Produção' : 'Roteiro') as (typeof STATUS)[number] })
+  const criar = trpc.marketingFluxo.criarComplementar.useMutation({ onSuccess: () => { utils.marketingModulo.pecas.invalidate(); toast.success(complementar ? 'Demanda complementar criada' : 'Peça criada'); onClose() }, onError: (e) => toast.error(e.message) })
+  const etapasPermitidas = complementar ? STATUS.slice(0, 4) : STATUS.slice(0, 2)
+  const mudarModo = (c: boolean) => { setComplementar(c); if (!c && !['Ideia', 'Roteiro'].includes(f.status)) setF((o) => ({ ...o, status: 'Roteiro' })) }
   const campo = (rot: string, el: React.ReactNode) => <label className="block space-y-1"><span className={cls.rotulo}>{rot}</span>{el}</label>
   return (
-    <Modal open={open} onClose={onClose} title="Nova demanda complementar" size="lg">
+    <Modal open={open} onClose={onClose} title={complementar ? 'Nova demanda complementar' : 'Nova peça (vídeo ou post normal)'} size="lg">
       <div className="space-y-3">
-        <p className="text-sm text-dark-400">Para o que está fora do plano do mês: story, post de feedback de cliente, vídeo de evento, arte avulsa. Não conta na meta de 3 vídeos + 2 posts e não passa pela aprovação do roteiro — mas também precisa do anexo e da aprovação final para ir para Agendado.</p>
+        <div className="flex rounded-lg border border-dark-600 overflow-hidden w-fit">
+          <button onClick={() => mudarModo(false)} className={`px-3 py-1.5 text-sm ${!complementar ? 'bg-dark-100 text-dark-900 font-semibold' : 'text-dark-300'}`}>Normal (conta na meta)</button>
+          <button onClick={() => mudarModo(true)} className={`px-3 py-1.5 text-sm ${complementar ? 'bg-dark-100 text-dark-900 font-semibold' : 'text-dark-300'}`}>Complementar</button>
+        </div>
+        {!complementar && <p className="text-sm text-dark-400">Vídeo ou post padrão da marca: <b>conta na meta da semana</b> e segue o caminho completo (roteiro → aprovação do roteiro → produção → aprovação final).</p>}
+        {complementar && <p className="text-sm text-dark-400">Para o que está fora do plano do mês: story, post de feedback de cliente, vídeo de evento, arte avulsa. Não conta na meta de 3 vídeos + 2 posts e não passa pela aprovação do roteiro — mas também precisa do anexo e da aprovação final para ir para Agendado.</p>}
         {campo('O que é', <input className={cls.input} value={f.titulo} onChange={(e) => setF({ ...f, titulo: e.target.value })} placeholder="Ex.: Story da feira, post de feedback da Metalúrgica X" />)}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           {campo('Marca', <select className={cls.input} value={f.empresaId} onChange={(e) => setF({ ...f, empresaId: Number(e.target.value) })}>{marcas.map((m) => <option key={m.empresaId} value={m.empresaId}>{nomeCurtoMarca(m.nome)}</option>)}</select>)}
           {campo('Tipo', <select className={cls.input} value={f.tipo} onChange={(e) => setF({ ...f, tipo: e.target.value as 'Vídeo' | 'Post' })}><option>Vídeo</option><option>Post</option></select>)}
           {campo('Data', <input type="date" className={cls.input} value={f.data} onChange={(e) => setF({ ...f, data: e.target.value })} />)}
-          {campo('Começa em', <select className={cls.input} value={f.status} onChange={(e) => setF({ ...f, status: e.target.value as (typeof STATUS)[number] })}>{STATUS.slice(0, 4).map((s) => <option key={s}>{s}</option>)}</select>)}
+          {campo('Começa em', <select className={cls.input} value={f.status} onChange={(e) => setF({ ...f, status: e.target.value as (typeof STATUS)[number] })}>{etapasPermitidas.map((s) => <option key={s}>{s}</option>)}</select>)}
         </div>
         {campo('Responsável', <select className={cls.input} value={f.responsavelId ?? ''} onChange={(e) => setF({ ...f, responsavelId: e.target.value ? Number(e.target.value) : null })}><option value="">—</option>{(equipe.data || []).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>)}
         {campo('Detalhes', <textarea rows={3} className={cls.input} value={f.obs} onChange={(e) => setF({ ...f, obs: e.target.value })} />)}
-        <div className="flex justify-end gap-2"><Button variant="secondary" onClick={onClose}>Cancelar</Button><Button onClick={() => criar.mutate(f)} loading={criar.isPending}>Criar</Button></div>
+        <div className="flex justify-end gap-2"><Button variant="secondary" onClick={onClose}>Cancelar</Button><Button onClick={() => criar.mutate({ ...f, complementar })} loading={criar.isPending}>Criar</Button></div>
       </div>
     </Modal>
   )
@@ -66,7 +84,7 @@ export default function AbaQuadro({ mes, marcas, pecas, abrirPeca }: { mes: stri
   const [fResp, setFResp] = useState<'todos' | 'meus' | 'sem'>('todos')
   const [fSemana, setFSemana] = useState(0)
   const [arrastando, setArrastando] = useState<string | null>(null)
-  const [novaComp, setNovaComp] = useState(false)
+  const [novaComp, setNovaComp] = useState<false | 'normal' | 'complementar'>(false)
   const [previa, setPrevia] = useState<Peca | null>(null)
   const equipe = trpc.marketingFluxo.equipe.useQuery()
   const auto = trpc.marketingFluxo.autoSemana.useQuery()
@@ -120,7 +138,8 @@ export default function AbaQuadro({ mes, marcas, pecas, abrirPeca }: { mes: stri
           <select className={cls.input + ' w-auto'} value={fSemana} onChange={(e) => setFSemana(Number(e.target.value))}><option value={0}>Mês inteiro</option>{semanas.map((s) => <option key={s.n} value={s.n}>Semana {s.n} ({s.ini}–{s.fim})</option>)}</select>
           <select className={cls.input + ' w-auto'} value={fResp} onChange={(e) => setFResp(e.target.value as any)}><option value="todos">Todos</option><option value="meus">Só as minhas</option><option value="sem">Sem responsável</option></select>
           <Button size="sm" variant="secondary" onClick={() => gerar.mutate({ empresaId: fMarca || undefined })} loading={gerar.isPending}>Criar peças da semana</Button>
-          <Button size="sm" onClick={() => setNovaComp(true)}>+ Demanda complementar</Button>
+          <Button size="sm" onClick={() => setNovaComp('normal')}>+ Vídeo / post normal</Button>
+          <Button size="sm" variant="secondary" onClick={() => setNovaComp('complementar')}>+ Demanda complementar</Button>
         </div>
       </div>
 
@@ -152,8 +171,8 @@ export default function AbaQuadro({ mes, marcas, pecas, abrirPeca }: { mes: stri
                   const feitos = (p.checklist || []).filter((c) => c.ok).length
                   return (
                     <div key={p.id} draggable onDragStart={(e) => { e.dataTransfer.setData('text/plain', p.id); setArrastando(p.id) }} onDragEnd={() => setArrastando(null)} onClick={() => abrirPeca(p)}
-                      className={`cursor-pointer rounded-lg p-2.5 space-y-1.5 border bg-dark-800 hover:border-dark-500 ${atr ? 'border-red-600' : 'border-dark-700'}`}>
-                      <div className="flex justify-between text-[11px] text-dark-400"><span>{nomeMarca(p.empresaId)} · {p.tipo}</span><span className={atr ? 'text-red-400 font-semibold' : ''}>{diaLabel(p.data)}</span></div>
+                      className={`cursor-pointer rounded-lg p-2.5 space-y-1.5 border border-l-4 bg-dark-800 hover:border-dark-500 ${visualMarca(p.empresaId).borda} ${visualMarca(p.empresaId).fundo} ${atr ? 'border-red-600' : 'border-dark-700'}`}>
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-dark-400"><span className="flex items-center gap-1.5 min-w-0"><LogoMarca empresaId={p.empresaId} nome={nomeMarca(p.empresaId)} /><span className={`truncate font-semibold ${visualMarca(p.empresaId).texto}`}>{nomeMarca(p.empresaId)}</span><span>· {p.tipo}</span></span><span className={`shrink-0 ${atr ? 'text-red-400 font-semibold' : ''}`}>{diaLabel(p.data)}</span></div>
                       <div className="text-sm font-semibold text-dark-100 leading-snug">{p.titulo || 'Sem título'}</div>
                       {ETAPAS_COM_PREVIA.includes(p.status) && midiaFinal(p) && <Miniatura a={midiaFinal(p)!} abrir={() => setPrevia(p)} />}
                       {p.roteiroAprovadoEm && p.status === 'Produção' && <div className="text-[11px] font-semibold px-2 py-0.5 rounded bg-green-900/50 text-green-200 inline-block">✅ Liberado para gravação</div>}
@@ -195,7 +214,7 @@ export default function AbaQuadro({ mes, marcas, pecas, abrirPeca }: { mes: stri
           </div>
         </Modal>
       )}
-      {novaComp && <NovaComplementar open={novaComp} marcas={marcas} marcaPadrao={fMarca} onClose={() => setNovaComp(false)} />}
+      {novaComp && <NovaComplementar key={novaComp} open={!!novaComp} complementar={novaComp === 'complementar'} marcas={marcas} marcaPadrao={fMarca} onClose={() => setNovaComp(false)} />}
     </div>
   )
 }
