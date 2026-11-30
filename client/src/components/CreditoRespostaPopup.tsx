@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import { BadgeDollarSign } from 'lucide-react'
 import { trpc } from '../lib/trpc'
@@ -52,7 +53,10 @@ export default function CreditoRespostaPopup({ items }: { items: Aviso[] | undef
     setAtual(null)
   }
 
-  return (
+  // Portal no <body>: o sino fica dentro da barra do topo, que tem
+  // backdrop-blur — isso prende o `fixed` dentro da barra e o aviso aparecia
+  // cortado só na faixa de cima (print da Katiely, 2026-11-30).
+  return createPortal(
     // Tela baixa (notebook, zoom): o aviso inteiro cabe — rola se precisar,
     // e fica mais compacto em altura pequena (print da Katiely, 2026-11-27).
     <div className="popup-overlay fixed inset-0 z-[60] overflow-y-auto bg-black/75 backdrop-blur-sm" onClick={() => fechar(false)}>
@@ -86,5 +90,7 @@ export default function CreditoRespostaPopup({ items }: { items: Aviso[] | undef
       </div>
       </div>
     </div>
+  ,
+    document.body
   )
 }
