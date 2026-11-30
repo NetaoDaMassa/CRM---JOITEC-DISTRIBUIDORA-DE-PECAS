@@ -22,6 +22,7 @@ import AbaRelatorios from './marketing/AbaRelatorios'
 import AbaHoje from './marketing/AbaHoje'
 import GuiaMarketing, { DICA_ABA } from './marketing/Guia'
 import PecaModal, { type Peca } from './marketing/PecaModal'
+import FiltrosPecas, { useFiltrosPecas, aplicarFiltros } from './marketing/FiltrosPecas'
 import { mesAtual, mesLongo, mesSomar, nomeCurtoMarca } from './marketing/comum'
 
 type Aba = 'hoje' | 'metas' | 'quadro' | 'pedidos' | 'revisao' | 'radar' | 'empresa' | 'calendario' | 'plano' | 'brainstorm' | 'conexoes' | 'relatorios'
@@ -62,6 +63,7 @@ export default function MarketingModulo() {
   const [mes, setMes] = useState(mesAtual())
   const [empresaId, setEmpS] = useState<number>(() => Number(lerLocal('mkt_marca', '4')))
   const [aberta, setAberta] = useState<Peca | null>(null)
+  const [filtros, setFiltros] = useFiltrosPecas()
   // Guia abre sozinho na primeira visita; depois só pelo botão.
   const [guia, setGuiaS] = useState(() => lerLocal('mkt_guia_visto', '') !== '1')
   const setGuia = (v: boolean) => { setGuiaS(v); if (!v) try { localStorage.setItem('mkt_guia_visto', '1') } catch { /* ok */ } }
@@ -102,6 +104,12 @@ export default function MarketingModulo() {
   )
 
   const secaoAtual = SECOES.find((x) => x.abas.includes(aba)) || SECOES[0]
+  // Filtros (tipo, complementar, destino, data) valem para Hoje, Quadro, Revisão e Calendário.
+  const comFiltro = aba === 'hoje' || aba === 'quadro' || aba === 'revisao' || aba === 'calendario'
+  const doMes = (pecasMes.data || []) as Peca[]
+  const doPlano = (pecasPlano.data || []) as Peca[]
+  const mesF = aplicarFiltros(doMes, filtros)
+  const planoF = aplicarFiltros(doPlano, filtros)
   const pecasM = (pecasMes.data || []) as Peca[]
   const aprovarN = pecasM.filter((p) => p.status === 'Aprovação do roteiro' || (p.status === 'Aprovação final' && !p.finalAprovadoEm)).length
   const navBtn = (x: (typeof SECOES)[number]) => {
@@ -155,15 +163,16 @@ export default function MarketingModulo() {
       </div>
 
       {DICA_ABA[aba] && <p className="text-xs text-dark-400 -mt-2">💡 {DICA_ABA[aba]}</p>}
+      {comFiltro && <FiltrosPecas f={filtros} setF={setFiltros} total={aba === 'calendario' ? doPlano.length : doMes.length} mostrando={aba === 'calendario' ? planoF.length : mesF.length} />}
 
-      {aba === 'hoje' && <AbaHoje mes={mes} marcas={listaMarcas} pecas={pecasM} empresaId={empresaId} irPara={(a: Aba) => setAba(a)} abrirPeca={setAberta} pilaresDe={pilaresDe} />}
+      {aba === 'hoje' && <AbaHoje mes={mes} marcas={listaMarcas} pecas={mesF} empresaId={empresaId} irPara={(a: Aba) => setAba(a)} abrirPeca={setAberta} pilaresDe={pilaresDe} />}
       {aba === 'metas' && <AbaMetas mes={mes} marcas={listaMarcas} pecas={(pecasMes.data || []) as Peca[]} temPlano={(id) => (planos.data || []).some((p) => p.empresaId === id && p.mes === mes)} abrirPeca={setAberta} />}
-      {aba === 'quadro' && <AbaQuadro mes={mes} marcas={listaMarcas} pecas={(pecasMes.data || []) as Peca[]} abrirPeca={setAberta} />}
+      {aba === 'quadro' && <AbaQuadro mes={mes} marcas={listaMarcas} pecas={mesF} abrirPeca={setAberta} />}
       {aba === 'pedidos' && <AbaPedidos />}
-      {aba === 'revisao' && <AbaRevisao mes={mes} marcas={listaMarcas} pecas={(pecasMes.data || []) as Peca[]} abrirPeca={setAberta} />}
+      {aba === 'revisao' && <AbaRevisao mes={mes} marcas={listaMarcas} pecas={mesF} abrirPeca={setAberta} />}
       {aba === 'radar' && <AbaRadar empresaId={empresaId} nomeMarca={nomeMarca} mes={mes} plano={plano} />}
       {aba === 'empresa' && <AbaEmpresa empresaId={empresaId} nomeMarca={nomeMarca} mes={mes} />}
-      {aba === 'calendario' && (plano ? <AbaCalendario plano={plano} pecas={(pecasPlano.data || []) as Peca[]} abrirPeca={setAberta} salvarDados={(d) => salvarPlano.mutate({ id: plano.id, dados: d })} /> : semPlano)}
+      {aba === 'calendario' && (plano ? <AbaCalendario plano={plano} pecas={planoF} abrirPeca={setAberta} salvarDados={(d) => salvarPlano.mutate({ id: plano.id, dados: d })} /> : semPlano)}
       {aba === 'plano' && (plano ? <AbaPlano key={plano.id} plano={plano} nomeMarca={nomeMarca} pecas={(pecasPlano.data || []) as Peca[]} salvarDados={(d) => salvarPlano.mutate({ id: plano.id, dados: d })} /> : semPlano)}
       {aba === 'brainstorm' && <AbaBrainstorm empresaId={empresaId} nomeMarca={nomeMarca} mes={mes} />}
       {aba === 'relatorios' && <AbaRelatorios mes={mes} marcas={listaMarcas} />}
