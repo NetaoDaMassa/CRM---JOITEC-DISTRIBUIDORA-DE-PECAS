@@ -1,7 +1,7 @@
 import { useChat } from '../contexts/ChatContext'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Bell } from 'lucide-react'
+import { Bell, BadgeDollarSign } from 'lucide-react'
 import { trpc } from '../lib/trpc'
 import { useAuth } from '../contexts/AuthContext'
 import { timeAgo } from '../lib/utils'
@@ -23,6 +23,13 @@ function playBeep() {
   } catch {
     // Autoplay pode ser bloqueado antes de qualquer interação do usuário; ignora silenciosamente.
   }
+}
+
+// Dentro do sino do Financeiro: separa por assunto.
+function rotuloFinanceiro(tipo: string): string {
+  if (tipo === 'pix_comprovante') return 'PIX'
+  if (tipo === 'link_pagamento') return 'Link de pagamento'
+  return 'Crédito'
 }
 
 function rotuloDoTipo(tipo: string, titulo: string): string {
@@ -51,12 +58,18 @@ function iconeDoTipo(tipo: string, titulo: string): string {
   if (t.includes('compromisso') || t.includes('agenda')) return '🗓️'
   if (t.includes('resumo')) return '📋'
   if (t.includes('design') || t.includes('arte')) return '🎨'
-  if (tipo.startsWith('credito_resposta_')) return '💰'
+  if (tipo.startsWith('credito_resposta_') || tipo === 'credito_cotacao') return '💰'
+  if (tipo === 'pix_comprovante') return '🧾'
+  if (tipo === 'link_pagamento') return '🔗'
   if (t.includes('credito') || t.includes('boleto')) return '💳'
   return '🔔'
 }
 
-export default function NotificationBell() {
+// Dois sinos no topo (João, 2026-11-30): o geral e o do Financeiro (crédito,
+// PIX, link de pagamento). O do Financeiro só aparece pra quem já recebeu
+// algum aviso dele. Os dois usam a mesma lista (uma busca só, cache do tRPC).
+export default function NotificationBell({ categoria = 'geral' }: { categoria?: 'geral' | 'financeiro' }) {
+  const financeiro = categoria === 'financeiro'
   const { user } = useAuth()
   const navigate = useNavigate()
   const { abrirConversaNoPopup } = useChat()
@@ -64,7 +77,8 @@ export default function NotificationBell() {
   const [open, setOpen] = useState(false)
   const seenIds = useRef<Set<number> | null>(null)
 
-  const { data: items } = trpc.notifications.list.useQuery(undefined, { refetchInterval: 30000 })
+  const { data: todos } = trpc.notifications.list.useQuery(undefined, { refetchInterval: 30000 })
+  const items = todos?.filter((n) => n.categoria === categoria)
   const unreadCount = items?.filter((n) => !n.read).length ?? 0
   const [gruposAbertos, setGruposAbertos] = useState<Set<string>>(new Set())
 
@@ -73,7 +87,7 @@ export default function NotificationBell() {
   const grupos = (() => {
     const mapa = new Map<string, { tipo: string; rotulo: string; itens: NonNullable<typeof items>; naoLidas: number; maisRecente: string }>()
     for (const n of items ?? []) {
-      const rotulo = rotuloDoTipo(n.type, n.title)
+      const rotulo = financeiro ? rotuloFinanceiro(n.type) : rotuloDoTipo(n.type, n.title)
       const g = mapa.get(rotulo) ?? { tipo: rotulo, rotulo, itens: [], naoLidas: 0, maisRecente: n.createdAt }
       g.itens.push(n)
       if (!n.read) g.naoLidas++
@@ -118,7 +132,7 @@ export default function NotificationBell() {
       }
     }
     seenIds.current = unreadIds
-  }, [items])
+  }, [todos])
 
   const markReadMut = trpc.notifications.markRead.useMutation({
     onSuccess: () => utils.notifications.list.invalidate(),
@@ -132,19 +146,28 @@ export default function NotificationBell() {
     setOpen(false)
     const basePath = user?.role === 'admin' ? '/admin' : '/vendedor'
     if (n.type.startsWith('credito_resposta_')) navigate('/vendedor/solicitacao-credito')
+    else if (n.type === 'link_pagamento') navigate(user?.role === 'admin' ? '/admin/pedir-link-pagamento' : '/vendedor/link-pagamento')
     else if (n.conversaId) abrirConversaNoPopup(n.conversaId)
     else if (n.clienteId) navigate(`${basePath}/clientes/${n.clienteId}`)
     else if (n.leadId) navigate(`${basePath}/leads/${n.leadId}`)
   }
 
+  if (financeiro && !items?.length) return null
+
   return (
     <div className="relative">
-      <CreditoRespostaPopup items={items} />
+      {financeiro && <CreditoRespostaPopup items={items} />}
       <button
         onClick={() => setOpen((o) => !o)}
-        className="relative p-2 rounded-lg text-dark-300 hover:text-dark-100 hover:bg-dark-800 transition-colors"
+        title={financeiro ? 'Avisos do Financeiro (crédito, PIX, link de pagamento)' : 'Notificações'}
+        aria-label={financeiro ? 'Avisos do Financeiro' : 'Notificações'}
+        className={`relative p-2 rounded-lg hover:bg-dark-800 transition-colors ${financeiro ? 'text-green-400 hover:text-green-300' : 'text-dark-300 hover:text-dark-100'}`}
       >
-        <Bell size={18} className={unreadCount > 0 ? 'origin-top animate-[sino_2.4s_ease-in-out_infinite]' : ''} />
+        {financeiro ? (
+          <BadgeDollarSign size={18} className={unreadCount > 0 ? 'origin-center animate-[sino_2.4s_ease-in-out_infinite]' : ''} />
+        ) : (
+          <Bell size={18} className={unreadCount > 0 ? 'origin-top animate-[sino_2.4s_ease-in-out_infinite]' : ''} />
+        )}
         {unreadCount > 0 && (
           <span className="absolute -top-0.5 -right-0.5 bg-red-500 text-white text-[10px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center">
             {unreadCount > 9 ? '9+' : unreadCount}
@@ -157,10 +180,10 @@ export default function NotificationBell() {
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
           <div className="absolute right-0 mt-2 w-[min(22rem,calc(100vw-2rem))] bg-dark-800 border border-dark-600 rounded-xl shadow-2xl shadow-black/50 z-50 max-h-[70vh] flex flex-col">
             <div className="flex items-center justify-between px-4 py-3 border-b border-dark-600 shrink-0">
-              <span className="text-sm font-medium text-dark-100">Notificações</span>
+              <span className="text-sm font-medium text-dark-100">{financeiro ? 'Avisos do Financeiro' : 'Notificações'}</span>
               {unreadCount > 0 && (
                 <button
-                  onClick={() => markAllReadMut.mutate()}
+                  onClick={() => markAllReadMut.mutate({ categoria })}
                   className="text-xs text-gold-400 hover:text-gold-300 transition-colors"
                 >
                   Marcar todas como lidas

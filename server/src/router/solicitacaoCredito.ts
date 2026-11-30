@@ -890,7 +890,7 @@ export const solicitacaoCreditoRouter = router({
         await db.insert(notifications).values({
           vendedorId: solicitacao.vendedorSolicitanteId,
           clienteId: solicitacao.clienteId,
-          type: 'info',
+          type: 'credito_cotacao',
           title: liberou ? 'Crédito liberado — pode gerar o pedido' : 'Crédito negado pelo financeiro',
           message: liberou
             ? `O financeiro liberou a venda a prazo da cotação nº ${solicitacao.cotacaoId} (${cliente?.razaoSocial ?? ''})${valor}. Abra em Cotações e clique em Gerar pedido no SAP.`
