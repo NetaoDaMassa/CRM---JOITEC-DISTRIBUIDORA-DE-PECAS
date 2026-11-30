@@ -6,7 +6,7 @@ import { trpc } from '../../../lib/trpc'
 import { atrasada, corPilar, diaLabel, hojeBR, nomeCurtoMarca } from './comum'
 import type { Peca } from './PecaModal'
 
-type Marca = { empresaId: number; nome: string }
+type Marca = { empresaId: number; nome: string; social?: boolean }
 const NOME_REDE: Record<string, string> = { instagram: 'Instagram', facebook: 'Facebook', tiktok: 'TikTok', youtube: 'YouTube', linkedin: 'LinkedIn', pinterest: 'Pinterest', google: 'Google Meu Negócio', threads: 'Threads', outro: 'Outra' }
 const COR_REDE: Record<string, string> = { instagram: '#e1306c', facebook: '#1877f2', tiktok: '#25f4ee', youtube: '#ff0000', linkedin: '#0a66c2', pinterest: '#e60023', google: '#34a853', threads: '#a3a3a3', outro: '#94a3b8' }
 const COR_ETAPA: Record<string, string> = { Ideia: '#64748b', Roteiro: '#94a3b8', 'Aprovação do roteiro': '#e0b450', Produção: '#4f8cff', 'Aprovação final': '#a855f7', 'Agendado na mLabs': '#22c55e' }
@@ -63,7 +63,7 @@ export default function AbaHoje({ mes, marcas, pecas, empresaId, irPara, abrirPe
   const pil = (p: Peca) => pilaresDe(p.planoId).find((x) => x.id === p.pilar)
   const metaV = metas.data?.videos ?? 3
   const metaP = metas.data?.posts ?? 2
-  const porMarca = marcas.map((m) => {
+  const porMarca = marcas.filter((m) => m.social !== false).map((m) => {
     const l = daSemana.filter((p) => p.empresaId === m.empresaId && p.origem !== 'complementar')
     const ag = l.filter((p) => p.status === 'Agendado na mLabs')
     return { ...m, v: ag.filter((p) => p.tipo !== 'Post').length, p: ag.filter((p) => p.tipo === 'Post').length, planV: l.filter((p) => p.tipo !== 'Post').length, planP: l.filter((p) => p.tipo === 'Post').length }

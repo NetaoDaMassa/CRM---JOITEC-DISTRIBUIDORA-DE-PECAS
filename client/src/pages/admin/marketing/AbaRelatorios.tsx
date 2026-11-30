@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react'
 import { trpc } from '../../../lib/trpc'
 import { cls, diaLabel, fimMes, hojeBR, mesLongo, nomeCurtoMarca } from './comum'
 
-type Marca = { empresaId: number; nome: string }
+type Marca = { empresaId: number; nome: string; social?: boolean }
 const NOME: Record<string, string> = { instagram: 'Instagram', facebook: 'Facebook', tiktok: 'TikTok', youtube: 'YouTube', linkedin: 'LinkedIn', pinterest: 'Pinterest', google: 'Google Meu Negócio', threads: 'Threads', outro: 'Outra' }
 const COR: Record<string, string> = { instagram: '#e1306c', facebook: '#1877f2', tiktok: '#25f4ee', youtube: '#ff0000', linkedin: '#0a66c2', pinterest: '#e60023', google: '#34a853', threads: '#a3a3a3', outro: '#94a3b8' }
 
@@ -44,7 +44,7 @@ export default function AbaRelatorios({ mes, marcas }: { mes: string; marcas: Ma
       const vv = l.filter((i) => i.video).length
       return { rede, v: vv, p: l.length - vv, t: l.length, sem: l.length / semanas }
     }).sort((a, b) => a.t - b.t)
-    const porMarca = marcas.map((m) => {
+    const porMarca = marcas.filter((m) => m.social !== false).map((m) => {
       const l = itens.filter((i) => i.empresaId === m.empresaId)
       const vv = l.filter((i) => i.video).length
       const redesM: Record<string, number> = {}
@@ -90,7 +90,7 @@ export default function AbaRelatorios({ mes, marcas }: { mes: string; marcas: Ma
         </div>
       </div>
       <div className="flex flex-wrap gap-1.5">
-        {[{ empresaId: 0, nome: 'Todas as marcas' }, ...marcas].map((m) => (
+        {[{ empresaId: 0, nome: 'Todas as marcas' }, ...marcas.filter((m) => m.social !== false)].map((m) => (
           <button key={m.empresaId} onClick={() => setFMarca(m.empresaId)} className={`px-3 py-1 rounded-full text-xs border ${fMarca === m.empresaId ? 'bg-dark-100 text-dark-900 border-dark-100 font-semibold' : 'border-dark-600 text-dark-300'}`}>{nomeCurtoMarca(m.nome)}</button>
         ))}
       </div>

@@ -6,7 +6,7 @@ import { trpc } from '../../../lib/trpc'
 import Button from '../../../components/ui/Button'
 import { CORES_REVISOR, cls, dataHora } from './comum'
 
-type Marca = { empresaId: number; nome: string }
+type Marca = { empresaId: number; nome: string; social?: boolean }
 
 function LinhaMarca({ m, temToken, ligada }: { m: Marca; temToken: boolean; ligada?: { username: string | null; ultimoSync: string | null; ultimoErro: string | null } }) {
   const utils = trpc.useUtils()
@@ -70,7 +70,7 @@ export default function AbaConexoes({ marcas }: { marcas: Marca[] }) {
       <section className={cls.card + ' p-4 space-y-2'}>
         <h3 className="text-lg font-bold text-dark-100">Instagram de cada marca</h3>
         <p className="text-sm text-dark-300">Uma chave por empresa, gerada no portfólio dela na Meta (Usuário do sistema). Ao salvar, o CRM testa e, se achar um Instagram só, já liga sozinho. Depois atualiza de hora em hora: posts, views, comentários, directs e concorrentes.</p>
-        {marcas.map((m) => <LinhaMarca key={m.empresaId} m={m} temToken={!!st.data?.tokens?.[m.empresaId]} ligada={st.data?.contas.find((c) => c.empresaId === m.empresaId)} />)}
+        {marcas.filter((m) => m.social !== false).map((m) => <LinhaMarca key={m.empresaId} m={m} temToken={!!st.data?.tokens?.[m.empresaId]} ligada={st.data?.contas.find((c) => c.empresaId === m.empresaId)} />)}
       </section>
       <SecaoRevisores />
       <SecaoMlabs />
