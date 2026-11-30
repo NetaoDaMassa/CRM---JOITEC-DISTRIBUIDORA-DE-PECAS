@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import toast from 'react-hot-toast'
-import { ArrowRight, Ban, Pause, Play, X } from 'lucide-react'
+import { ArrowRight, Ban, Pause, Play, RotateCcw, X } from 'lucide-react'
 import { trpc } from '../lib/trpc'
 import { useAuth } from '../contexts/AuthContext'
 import Button from '../components/ui/Button'
@@ -35,6 +35,7 @@ export default function OrdensDetail({ ordemId, onClose }: { ordemId: number; on
   const [motivoPausa, setMotivoPausa] = useState('')
   const [modalCancelar, setModalCancelar] = useState(false)
   const [motivoCancelamento, setMotivoCancelamento] = useState('')
+  const [modalReabrir, setModalReabrir] = useState(false)
 
   const utils = trpc.useUtils()
   const { data: ordem, isLoading } = trpc.ordens.core.obterPorId.useQuery({ id: ordemId })
@@ -52,6 +53,10 @@ export default function OrdensDetail({ ordemId, onClose }: { ordemId: number; on
   })
   const cancelarMut = trpc.ordens.core.cancelar.useMutation({
     onSuccess: () => { toast.success('Pedido cancelado'); setModalCancelar(false); setMotivoCancelamento(''); invalidarTudo() },
+    onError: (e) => toast.error(e.message),
+  })
+  const reabrirMut = trpc.ordens.core.reabrir.useMutation({
+    onSuccess: (r) => { toast.success(`Pedido reaberto em "${STAGE_LABELS[r.stage as Stage] ?? r.stage}"`); setModalReabrir(false); invalidarTudo() },
     onError: (e) => toast.error(e.message),
   })
   const pausarMut = trpc.ordens.core.pausar.useMutation({
@@ -195,7 +200,15 @@ export default function OrdensDetail({ ordemId, onClose }: { ordemId: number; on
         <div className="p-6">
           {tab === 'etapa' && (
             ordem.status === 'cancelado' ? (
-              <p className="text-sm text-dark-400 text-center py-6">❌ Pedido cancelado. Motivo: {ordem.cancelMotivo}</p>
+              <div className="text-center py-6 space-y-3">
+                <p className="text-sm text-dark-400">❌ Pedido cancelado. Motivo: {ordem.cancelMotivo || '—'}</p>
+                <p className="text-xs text-dark-500">Estava na etapa <b className="text-dark-300">{STAGE_LABELS[ordem.stage as Stage] ?? ordem.stage}</b>.</p>
+                {isAdmin && (
+                  <Button size="sm" onClick={() => setModalReabrir(true)}>
+                    <RotateCcw size={14} className="mr-1" /> Reabrir pedido
+                  </Button>
+                )}
+              </div>
             ) : (
               renderEtapa(stageAtual, ordem, isAdmin, false)
             )
@@ -212,6 +225,17 @@ export default function OrdensDetail({ ordemId, onClose }: { ordemId: number; on
           <Input label="Motivo da pausa" value={motivoPausa} onChange={(e) => setMotivoPausa(e.target.value)} />
           <Button className="w-full" variant="secondary" disabled={!motivoPausa} loading={pausarMut.isPending} onClick={() => pausarMut.mutate({ id: ordemId, motivo: motivoPausa })}>
             Confirmar pausa
+          </Button>
+        </div>
+      </Modal>
+
+      <Modal open={modalReabrir} onClose={() => setModalReabrir(false)} title="Reabrir pedido" size="sm">
+        <div className="p-5 space-y-4">
+          <p className="text-sm text-dark-300">
+            O pedido volta pra etapa <b className="text-dark-100">{STAGE_LABELS[ordem.stage as Stage] ?? ordem.stage}</b>, com todos os dados que tinha antes de ser cancelado. Fica registrado no histórico.
+          </p>
+          <Button className="w-full" loading={reabrirMut.isPending} onClick={() => reabrirMut.mutate({ id: ordemId })}>
+            <RotateCcw size={14} className="mr-1" /> Confirmar reabertura
           </Button>
         </div>
       </Modal>

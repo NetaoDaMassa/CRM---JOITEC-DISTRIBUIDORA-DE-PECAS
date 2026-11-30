@@ -143,6 +143,10 @@ export async function sincronizarPagamentoDoPedido(ordemId: number, userId: numb
   if ((existente.numeroPedido ?? null) !== novos.numeroPedido) mudancas.push(`nº do pedido «${existente.numeroPedido ?? '—'}» → «${novos.numeroPedido ?? '—'}»`)
   if ((existente.equipamento ?? null) !== novos.equipamento) mudancas.push('equipamento')
   if ((existente.clienteNome ?? null) !== novos.clienteNome) mudancas.push('cliente')
+  // Só volta sozinho o que caiu sozinho (pedido cancelado ou revenda/comissão
+  // tirada). Cancelado à mão pelo Financeiro continua cancelado.
+  const caiuSozinho = /^(Pedido cancelado:|Revenda ou comissão tirada)/.test(existente.cancelMotivo ?? '')
+  if (existente.status === 'cancelado' && !caiuSozinho) return
   const reativar = existente.status === 'cancelado'
   if (!mudancas.length && !reativar) return
 
@@ -152,7 +156,7 @@ export async function sincronizarPagamentoDoPedido(ordemId: number, userId: numb
   }
   await db
     .update(revendaPagamentos)
-    .set({ ...novos, ...(reativar ? { status: 'ativo' as const, cancelMotivo: null, stage: 'comissao_registrada' } : {}), updatedAt: agoraSqlite() })
+    .set({ ...novos, ...(reativar ? { status: 'ativo' as const, cancelMotivo: null } : {}), updatedAt: agoraSqlite() })
     .where(eq(revendaPagamentos.id, existente.id))
   await registrarHistoricoRevenda({
     tipo: 'pagamento',
@@ -160,7 +164,7 @@ export async function sincronizarPagamentoDoPedido(ordemId: number, userId: numb
     revendaId: novos.revendaId,
     userId,
     descricao: `${reativar ? 'Reaberto' : 'Atualizado'} pelo Pedido #${ordemId}${mudancas.length ? `: ${mudancas.join('; ')}` : ''}`,
-    stage: reativar ? 'comissao_registrada' : existente.stage,
+    stage: existente.stage,
   })
 }
 
