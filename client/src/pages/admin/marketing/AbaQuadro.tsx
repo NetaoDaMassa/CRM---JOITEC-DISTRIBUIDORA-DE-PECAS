@@ -144,7 +144,7 @@ export default function AbaQuadro({ mes, marcas, pecas, abrirPeca }: { mes: stri
                   onDragOver={(e) => e.preventDefault()}
                   onDrop={(e) => { e.preventDefault(); const id = e.dataTransfer.getData('text/plain'); setArrastando(null); const p = pecas.find((x) => x.id === id); if (p && p.status !== st) mover.mutate({ id, status: st }, { onError: (err) => toast.error(err.message, { duration: 8000 }) }) }}>
                   <div className="px-3 py-2 border-b border-dark-700"><div className="flex justify-between text-sm"><b className="text-dark-100">{st}</b><span className="text-dark-400">{col.length}</span></div><div className="text-[11px] text-dark-500">{DICA_COL[st]}</div></div>
-                  <div className="p-2 space-y-2 min-h-[120px]">
+                  <div className={`p-2 space-y-2 ${porMarca ? "min-h-[56px]" : "min-h-[120px]"}`}>
                     {col.map((p) => {
                       const atr = atrasada(p)
                       const par = diasParada(p)
