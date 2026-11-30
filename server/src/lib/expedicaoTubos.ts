@@ -9,9 +9,13 @@ import { empresas } from '../db/schema.js'
 export const EMPRESAS_TUBO_NA_NF = ['odin-tubos']
 export const ETAPAS_CONFERE_TUBO = ['nf', 'agendamento', 'coleta'] as const
 
-// "TUBO DE PPR - MEDIDAS: 32 MM X 3 METROS ..." — igual ao SQL `ltrim(descricao) like 'TUBO %'`.
-export const ehTubo = (descricao: string | null | undefined) => /^TUBO\s/i.test((descricao ?? '').trimStart())
-export const SQL_EH_TUBO = `ltrim(descricao) like 'TUBO %'`
+// Só tubo de PPR: "TUBO DE PPR - MEDIDAS: 32 MM X 3 METROS ..." (ou "TUBO PPR ...").
+// Antes era qualquer item começando com "TUBO " e pegava mangueira PU ("TUBO PU
+// AZUL - 6 MM X 100 METROS - PPR", picking 13529), que tem que ser conferida
+// junto com as conexões (João, 2026-11-30: "só ppr").
+export const ehTubo = (descricao: string | null | undefined) => /^TUBO\s+(DE\s+)?PPR\b/i.test((descricao ?? '').trimStart())
+const sqlEhTubo = (col: string) => `(ltrim(${col}) like 'TUBO DE PPR%' or ltrim(${col}) like 'TUBO PPR%')`
+export const SQL_EH_TUBO = sqlEhTubo('descricao')
 
 export async function tuboNaNf(empresaId: number): Promise<boolean> {
   const e = await db.query.empresas.findFirst({ where: eq(empresas.id, empresaId), columns: { slug: true } })
@@ -23,7 +27,7 @@ export async function tuboNaNf(empresaId: number): Promise<boolean> {
 // tubos já são conferidos na etapa da NF —, então da separação vai direto pra
 // embalagem. Vale só onde o tubo é conferido na NF (Odin Tubos).
 export const SQL_PEDIDO_SO_TUBOS = (alias: string) =>
-  `exists (select 1 from expedicao_itens i where i.expedicao_id = ${alias}.id) and not exists (select 1 from expedicao_itens i where i.expedicao_id = ${alias}.id and not (ltrim(i.descricao) like 'TUBO %'))`
+  `exists (select 1 from expedicao_itens i where i.expedicao_id = ${alias}.id) and not exists (select 1 from expedicao_itens i where i.expedicao_id = ${alias}.id and not ${sqlEhTubo('i.descricao')})`
 
 export async function pedidoSoTubos(expedicaoId: number, empresaId: number): Promise<boolean> {
   if (!(await tuboNaNf(empresaId))) return false
