@@ -34,6 +34,7 @@ import HistoricoCotacoesSapCliente from './HistoricoCotacoesSapCliente'
 import GarantiasCliente from './GarantiasCliente'
 import ConversarSobreIssoButton from './chat/ConversarSobreIssoButton'
 import LegendaIcones from './LegendaIcones'
+import { BotaoClientesParados } from './ClientesParados'
 import { AvatarIniciais, dispararConfete } from './ui/Visual'
 import ColunaAgendamentosPecas from './agendamentos/ColunaAgendamentosPecas'
 import GravacaoLigacao from './ui/GravacaoLigacao'
@@ -749,6 +750,7 @@ export default function FunilBoard({
             ✨ Chegaram na carteira ({qtdChegaram}){soChegaram ? ' · mostrando só eles' : ''}
           </button>
         )}
+        {coberturaMes && <BotaoClientesParados vendedorId={coberturaVendedorId} todos={coberturaTodos} />}
         {(dataInicioFiltro || dataFimFiltro) && (
           <button
             onClick={() => {

@@ -12,6 +12,7 @@ import { funilMensal, clientes, registroContato, pabxLigacoesProcessadas, itensP
 import { mesReferenciaAtual, diasDesde, agoraSqlite, hojeBrString, dataFechamentoDoCard } from '../lib/dataBr.js'
 import { registrarAuditoria } from '../lib/auditoria.js'
 import { executarResetMensal } from '../lib/resetMensal.js'
+import { listarClientesParados, voltarClienteParadoParaCarteira } from '../lib/clientesParados.js'
 import { coberturaContatosVendedor, coberturaContatosEmpresa } from '../lib/coberturaContatos.js'
 import { painelDoDia } from '../lib/painelDoDia.js'
 import { validarClienteFaturamento } from './vinculos.js'
@@ -970,6 +971,35 @@ export const funilRouter = router({
   // Roda sozinho todo início de mês (scheduler.ts), mas o admin também pode
   // forçar manualmente — útil pra testar sem esperar o mês virar, ou como
   // rede de segurança se o servidor ficou fora do ar na virada.
+  // Clientes parados em "Consumidor Final / Repassado" (sem card no mês) —
+  // somem do Kanban; aqui dá pra ver e trazer de volta. Vendedor vê os dele;
+  // admin vê de um vendedor ou de todos da empresa.
+  clientesParados: protectedProcedure
+    .input(z.object({ vendedorId: z.number().optional(), clienteId: z.number().optional() }).optional())
+    .query(async ({ ctx, input }) => {
+      const alvo = ctx.user.role === 'admin' ? input?.vendedorId : ctx.user.id
+      return listarClientesParados(ctx.empresaId, alvo, input?.clienteId)
+    }),
+
+  voltarParaCarteira: protectedProcedure
+    .input(z.object({ clienteId: z.number() }))
+    .mutation(async ({ ctx, input }) => {
+      if (ctx.user.role !== 'admin') {
+        const cl = await db.query.clientes.findFirst({ where: eq(clientes.id, input.clienteId), columns: { vendedorAtualId: true } })
+        if (!cl || cl.vendedorAtualId !== ctx.user.id) throw new Error('Só o vendedor do cliente (ou um admin) pode trazer ele de volta')
+      }
+      const r = await voltarClienteParadoParaCarteira(ctx.empresaId, input.clienteId)
+      await registrarAuditoria({
+        tabela: 'funil_mensal',
+        registroId: r.funilMensalId,
+        acao: 'criar',
+        campo: 'voltar_para_carteira',
+        valorNovo: `cliente ${input.clienteId} voltou do Consumidor Final para Novo`,
+        alteradoPor: ctx.user.id,
+      })
+      return r
+    }),
+
   rodarResetMensal: adminProcedure.mutation(async () => {
     return executarResetMensal()
   }),

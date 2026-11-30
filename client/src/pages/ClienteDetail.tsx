@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { AvisoClienteParado } from '../components/ClientesParados'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { trpc } from '../lib/trpc'
@@ -650,6 +651,7 @@ export default function ClienteDetail() {
         </div>
       </div>
 
+      <AvisoClienteParado clienteId={cliente.id} />
       <ResumoCliente clienteId={cliente.id} />
 
       <InadimplenciaCliente clienteId={cliente.id} />
