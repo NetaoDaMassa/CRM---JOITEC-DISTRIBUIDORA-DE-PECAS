@@ -27,7 +27,7 @@ import { validateNextContactLimit, LEADS_MAX_DIAS_PROXIMO_CONTATO_PADRAO, toLoca
 import { getConfigNumero } from '../lib/configuracoes.js'
 import { enviarEventoMeta } from '../lib/metaConversionsApi.js'
 import { cnpjValido, limparCnpj } from '../lib/cnpj.js'
-import { documentoValido } from '../lib/documentoCliente.js'
+import { documentoValido, normalizarDocumento } from '../lib/documentoCliente.js'
 import { cpfValido, limparCpf } from '../lib/cpf.js'
 import { REGIAO_VALUES } from '../lib/regiao.js'
 import { mesReferenciaAtual, hojeBrString } from '../lib/dataBr.js'
@@ -1937,8 +1937,8 @@ export const leadsRouter = router({
       // pode já ter vindo com um de leads.codSap), prevalece o que foi
       // digitado — mas sem apagar um valor já existente por engano.
       const codSap = input.codSap?.trim() || lead.codSap || undefined
-      const docCliente = (input.cnpj?.trim() || lead.cnpj || '').replace(/\D/g, '')
-      if (!documentoValido(docCliente)) throw new Error('Informe um CNPJ (ou CPF) válido do cliente')
+      const docCliente = normalizarDocumento(input.cnpj?.trim() || lead.cnpj || '')
+      if (!documentoValido(docCliente)) throw new Error('Informe um CNPJ (ou CPF, ou RUC do exterior) válido do cliente')
 
       const result = await db.insert(propostas).values({
         empresaId: ctx.empresaId,

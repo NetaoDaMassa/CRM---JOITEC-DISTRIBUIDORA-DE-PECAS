@@ -6,7 +6,7 @@ import Button from './ui/Button'
 import { Input, Textarea } from './ui/Input'
 import ProductSelector from './ProductSelector'
 import CampoCnpjProposta from './propostas/CampoCnpjProposta'
-import { documentoValido, soDigitos, formatarDocumento } from '../lib/documentoCliente'
+import { documentoValido, formatarDocumento, normalizarDocumento } from '../lib/documentoCliente'
 
 // Lead "Ganho" da Odin Compressores vira Proposta (não Carteira — essa
 // empresa não usa) — diferente da "Nova Proposta" comum (só exige nome),
@@ -61,7 +61,7 @@ export default function TransferirParaPropostasModal({
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (!produtosDescricao.trim()) return toast.error('Descreva o que está sendo proposto')
-    if (!documentoValido(cnpj)) return toast.error('Informe o CNPJ (ou CPF) do cliente')
+    if (!documentoValido(cnpj)) return toast.error('Informe o CNPJ (ou CPF, ou RUC do exterior) do cliente')
     mut.mutate({
       leadId,
       produtosDescricao,
@@ -69,7 +69,7 @@ export default function TransferirParaPropostasModal({
       clienteWhatsapp: clienteWhatsapp || undefined,
       formaPagamento: formaPagamento || undefined,
       codSap: codSap.trim() || undefined,
-      cnpj: soDigitos(cnpj),
+      cnpj: normalizarDocumento(cnpj),
       observacoes: observacoes || undefined,
     })
   }
