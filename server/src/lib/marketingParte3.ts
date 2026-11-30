@@ -71,6 +71,43 @@ export async function registrarAnexo(empresaId: number, pastaId: number, f: { pa
   return { arquivoId: r[0].id, nome: f.nome.slice(0, 250), path: f.path, tipo: f.tipo || '', tamanho: f.tamanho || 0, em: new Date().toISOString(), por: user.name }
 }
 
+// A marca "Compretec E-commerce" usa o id 7 no Marketing (ver MARCAS), mas os
+// arquivos dela ficam no Arquivos/Mídia da empresa Compretec E-commerce (id 6),
+// onde a equipe procura (João, 2026-11-30).
+export const empresaDosArquivos = (empresaId: number) => (empresaId === 7 ? 6 : empresaId)
+
+const CANAL_SITE = 'Site / E-commerce'
+const CANAL_INTERNO = 'Interno (não publica)'
+
+/** Peça chegou em "Agendado na mLabs" (pronta): copia os anexos para
+ *  Marketing → Prontos → AAAA-MM → Vídeos | Posts | Site-E-commerce | Interno.
+ *  Só cria a ficha do arquivo na pasta (o arquivo em disco é o mesmo; apagar a
+ *  ficha no Arquivos/Mídia não apaga o arquivo). Não repete se já copiou. */
+export async function copiarParaProntos(p: { empresaId: number; tipo: string; titulo: string; data: string | null; planoId: string; canais: string; anexos: string }, userId: number | null): Promise<number> {
+  const anexos = lerAnexos(p.anexos)
+  if (!anexos.length) return 0
+  let canais: string[] = []
+  try { canais = JSON.parse(p.canais || '[]') } catch { canais = [] }
+  const naoRede = canais.length > 0 && canais.every((c) => c === CANAL_SITE || c === CANAL_INTERNO)
+  const sub = naoRede ? (canais.includes(CANAL_SITE) ? 'Site-E-commerce' : 'Interno') : p.tipo === 'Post' ? 'Posts' : 'Vídeos'
+  const mes = (p.data || p.planoId.split('-').slice(1).join('-')).slice(0, 7)
+  const emp = empresaDosArquivos(p.empresaId)
+  const pasta = await garantirPasta(emp, ['Marketing', 'Prontos', mes, sub], userId)
+  const dia = p.data ? `${p.data.slice(8, 10)}-${p.data.slice(5, 7)} ` : ''
+  let n = 0
+  for (const a of anexos) {
+    const armazenado = a.path.replace('/uploads/', '')
+    const ja = await db.query.marketingArquivos.findFirst({ where: and(eq(marketingArquivos.pastaId, pasta), eq(marketingArquivos.nomeArmazenado, armazenado)), columns: { id: true } })
+    if (ja) continue
+    await db.insert(marketingArquivos).values({
+      empresaId: emp, pastaId: pasta, nomeOriginal: `${dia}${p.titulo || 'sem título'} - ${a.nome}`.slice(0, 250), nomeArmazenado: armazenado,
+      tipoArquivo: a.tipo || null, tamanhoBytes: a.tamanho || null, enviadoPor: userId ?? undefined,
+    })
+    n++
+  }
+  return n
+}
+
 // ---------- base de conhecimento ----------
 export const CATEGORIAS = ['Descrição da empresa', 'Produtos e catálogo', 'Playbook / jeito de falar', 'Informações fiscais', 'Informações gerais', 'Outro'] as const
 

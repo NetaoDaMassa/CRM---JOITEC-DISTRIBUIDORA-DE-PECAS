@@ -14,7 +14,7 @@ import { mktPecas, mktPecaComentarios, mktPecaVersoes, mktAprovLinks, mktDemanda
 import { getConfigTexto, setConfig } from '../lib/configuracoes.js'
 import { MARCAS, marca } from '../lib/marketingIa.js'
 import { gerarPecasDaSemana, statusAoAprovar, statusAoPedirAjuste, garantirPlano, checklistPadrao, marcarQuemEtapa } from '../lib/marketingFluxo.js'
-import { ETAPAS, erroTransicao, garantirPasta, registrarAnexo, lerAnexos, lerRevisores, salvarRevisores, podeRevisar } from '../lib/marketingParte3.js'
+import { ETAPAS, erroTransicao, garantirPasta, registrarAnexo, lerAnexos, empresaDosArquivos, copiarParaProntos, lerRevisores, salvarRevisores, podeRevisar } from '../lib/marketingParte3.js'
 
 const proc = featureProcedure('marketing')
 const TIPOS_DEMANDA = ['Arte', 'Vídeo', 'Post para rede social', 'Post de feedback / depoimento de cliente', 'Material impresso', 'Evento / feira', 'Site / loja virtual', 'Outro'] as const
@@ -152,7 +152,7 @@ export const marketingFluxoRouter = router({
   anexarDemanda: proc.input(z.object({ id: z.number().int(), arquivo: arquivoUp })).mutation(async ({ ctx, input }) => {
     const d = await db.query.mktDemandas.findFirst({ where: eq(mktDemandas.id, input.id) })
     if (!d) throw new TRPCError({ code: 'NOT_FOUND', message: 'Pedido não encontrado.' })
-    let emp = d.empresaId
+    let emp = d.empresaId ? empresaDosArquivos(d.empresaId) : d.empresaId
     if (!emp) emp = (await db.query.users.findFirst({ where: eq(users.id, d.solicitanteId), columns: { empresaId: true } }))?.empresaId ?? 1
     const pasta = d.pastaId || (await garantirPasta(emp, ['Marketing', 'Pedidos ao marketing', `#${d.id} ${d.titulo}`], ctx.user.id))
     try {
@@ -175,10 +175,14 @@ export const marketingFluxoRouter = router({
     const p = await db.query.mktPecas.findFirst({ where: eq(mktPecas.id, input.pecaId) })
     if (!p) throw new TRPCError({ code: 'NOT_FOUND', message: 'Peça não encontrada.' })
     const dia = p.data ? `${p.data.slice(8, 10)}-${p.data.slice(5, 7)} ` : ''
-    const pasta = p.pastaId || (await garantirPasta(p.empresaId, ['Marketing', `Conteúdo ${(p.data || p.planoId.split('-').slice(1).join('-')).slice(0, 7)}`, `${dia}${p.tipo} · ${p.titulo || 'sem título'}`.slice(0, 110)], ctx.user.id))
+    const emp = empresaDosArquivos(p.empresaId)
+    const pasta = p.pastaId || (await garantirPasta(emp, ['Marketing', `Conteúdo ${(p.data || p.planoId.split('-').slice(1).join('-')).slice(0, 7)}`, `${dia}${p.tipo} · ${p.titulo || 'sem título'}`.slice(0, 110)], ctx.user.id))
     try {
-      const a = await registrarAnexo(p.empresaId, pasta, input.arquivo, ctx.user)
-      await db.update(mktPecas).set({ anexos: JSON.stringify([...lerAnexos(p.anexos), a]), pastaId: pasta, updatedAt: agoraSql() }).where(eq(mktPecas.id, p.id))
+      const a = await registrarAnexo(emp, pasta, input.arquivo, ctx.user)
+      const anexos = JSON.stringify([...lerAnexos(p.anexos), a])
+      await db.update(mktPecas).set({ anexos, pastaId: pasta, updatedAt: agoraSql() }).where(eq(mktPecas.id, p.id))
+      // Anexou depois de pronta: vai também para a pasta Prontos.
+      if (p.status === 'Agendado na mLabs') await copiarParaProntos({ ...p, anexos }, ctx.user.id).catch((e) => console.error('[marketing] prontos:', e))
       return a
     } catch (e) { throw new TRPCError({ code: 'BAD_REQUEST', message: (e as Error).message }) }
   }),

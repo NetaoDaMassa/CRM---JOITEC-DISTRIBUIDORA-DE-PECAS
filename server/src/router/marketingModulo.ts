@@ -13,7 +13,7 @@ import { mktPlanos, mktPecas, mktPecaEtapas, mktIdeias, mktAnalises, mktPerfis, 
 import { getConfigNumero, setConfig } from '../lib/configuracoes.js'
 import { MARCAS, ehSocial, marca, montarPedido, chamarClaude, aplicarResposta, separarRoteiroIa, type TipoPedido } from '../lib/marketingIa.js'
 import { PILARES_PADRAO, checklistPadrao, garantirPlano, marcarQuemEtapa, etapaAtualDesde } from '../lib/marketingFluxo.js'
-import { CATEGORIAS, erroTransicao, garantirPasta, registrarAnexo, lerAnexos, conhecimentoTexto } from '../lib/marketingParte3.js'
+import { CATEGORIAS, erroTransicao, garantirPasta, registrarAnexo, lerAnexos, conhecimentoTexto, copiarParaProntos } from '../lib/marketingParte3.js'
 import { redesDaEmpresa, importarMlabs, salvarSeguidoresManual } from '../lib/marketingMlabs.js'
 import { listarContasDoToken, vincularConta, desvincularConta, salvarTokenSistema, tokenSistema, temTokenProprio, sincronizarEmpresa, sincronizarConcorrentes, hojeBR } from '../lib/marketingMeta.js'
 
@@ -166,6 +166,11 @@ export const marketingModuloRouter = router({
     const r = await db.update(mktPecas).set(set).where(eq(mktPecas.id, id)).returning({ id: mktPecas.id })
     if (!r.length) throw new TRPCError({ code: 'NOT_FOUND', message: 'Peça não encontrada.' })
     if (resto.status && resto.status !== atual.status) await marcarQuemEtapa(id, ctx.user.name)
+    // Ficou pronta → cópia do arquivo final em Arquivos/Mídia → Marketing → Prontos.
+    if (resto.status === 'Agendado na mLabs' && atual.status !== 'Agendado na mLabs') {
+      const p = await db.query.mktPecas.findFirst({ where: eq(mktPecas.id, id) })
+      if (p) await copiarParaProntos(p, ctx.user.id).catch((e) => console.error('[marketing] prontos:', e))
+    }
     return { ok: true }
   }),
   excluirPeca: proc.input(z.object({ id: z.string() })).mutation(async ({ input }) => {
