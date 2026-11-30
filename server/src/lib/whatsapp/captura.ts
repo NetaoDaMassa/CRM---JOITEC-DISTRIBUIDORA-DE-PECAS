@@ -15,11 +15,12 @@ import path from 'path'
 import pino from 'pino'
 // Baileys 7 só aqui (a sessão dos avisos continua na 6.7): com a 6.7 o WhatsApp
 // aceitava o QR e derrubava o aparelho logo depois de conectar (2026-11-25).
-import makeWASocket, { useMultiFileAuthState, fetchLatestBaileysVersion, DisconnectReason, Browsers, type WASocket } from 'baileys7'
+import makeWASocket, { fetchLatestBaileysVersion, DisconnectReason, Browsers, type WASocket } from 'baileys7'
 import { and, eq } from 'drizzle-orm'
 import { db } from '../../db/client.js'
 import { users, notifications } from '../../db/schema.js'
 import { getConfigBool, getConfigTexto, setConfig } from '../configuracoes.js'
+import { useAuthAtomico, loginValido } from './authAtomico.js'
 import { extrairMensagem, registrarMensagem, numeroDoJid, consertarLeadsSemNumero } from './capturaLeads.js'
 
 export type EstadoCaptura = 'desligada' | 'desconectado' | 'conectando' | 'aguardando_qr' | 'conectado'
@@ -102,7 +103,7 @@ export function statusCaptura(empresaId: number) {
     quedas: s.quedas.slice(-5).reverse(),
     ultimoEvento: s.ultimoEvento,
     contagem: s.contagem,
-    temLoginSalvo: fs.existsSync(path.join(pastaDa(empresaId), 'creds.json')),
+    temLoginSalvo: loginValido(pastaDa(empresaId)),
   }
 }
 
@@ -120,7 +121,7 @@ async function abrir(s: Sessao): Promise<void> {
   const dir = pastaDa(s.empresaId)
   fs.mkdirSync(dir, { recursive: true })
   s.estado = 'conectando'
-  const { state, saveCreds } = await useMultiFileAuthState(dir)
+  const { state, saveCreds } = await useAuthAtomico(dir, (m) => log(s, m, true))
   let version: [number, number, number] | undefined
   try { version = (await fetchLatestBaileysVersion()).version } catch { version = undefined }
 
@@ -302,7 +303,7 @@ function ligarVigia(empresaIds: number[]) {
       try {
         if (!(await capturaAtiva(id))) continue
         const s = sessao(id)
-        const pareado = fs.existsSync(path.join(pastaDa(id), 'creds.json'))
+        const pareado = loginValido(pastaDa(id))
         if (s.estado === 'desconectado' && pareado && !s.timer && !s.iniciando && !s.precisaParear) {
           log(s, 'vigia: captura fora do ar, reconectando')
           s.estado = 'desligada'
@@ -311,6 +312,12 @@ function ligarVigia(empresaIds: number[]) {
         if (s.estado !== 'conectado' && s.caiuEm && !s.avisouQueda && Date.now() - Date.parse(s.caiuEm) > 10 * 60_000) {
           s.avisouQueda = true
           await avisarAdmins(s, 'WhatsApp → leads fora do ar', `A captura do WhatsApp (${s.numero || 'empresa ' + id}) está fora do ar desde ${new Date(s.caiuEm).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' })}. O CRM está tentando reconectar sozinho; se não voltar, abra Marketing → WhatsApp → leads.`)
+        }
+        // Sem login (perdeu a pareação): avisa uma vez que precisa ler o QR.
+        if (s.estado !== 'conectado' && !pareado && !s.avisouQueda) {
+          s.avisouQueda = true
+          log(s, 'sem login salvo: precisa ler o QR code', true)
+          await avisarAdmins(s, 'WhatsApp → leads PRECISA LER O QR', `A captura do WhatsApp (${s.numero || 'empresa ' + id}) perdeu a pareação. Mensagens novas NÃO estão virando lead. Abra Marketing → WhatsApp → leads, clique em "Mostrar QR" e leia com o celular da empresa (WhatsApp → Aparelhos conectados).`)
         }
         if (s.estado === 'conectado' && s.sock) {
           const sock = s.sock
