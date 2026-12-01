@@ -18,7 +18,6 @@ import { ROTULO_PAUSA, TIPOS_PAUSA, vendedoresComProblemas } from '../lib/expedi
 import { agendamentosPorCard, type AgendamentoColeta } from '../lib/expedicaoAgendamentos.js'
 import { ETAPAS_CONFERE_TUBO, SQL_EH_TUBO, ehTubo, lerCodigoColeta, tuboNaNf, pedidoSoTubos, SQL_PEDIDO_SO_TUBOS } from '../lib/expedicaoTubos.js'
 import { MSG_TRAVA_PIX, entriesDoCard, pedidosAguardandoPix } from '../lib/adiantamentoPix.js'
-import { noPiloto } from '../lib/pilotoFinanceiro.js'
 import { lerComprovantes } from '../lib/comprovantesIsento.js'
 
 // Controle do Estoque / Expedição — ver expedicaoPedidos em schema.ts. Cada
@@ -481,24 +480,14 @@ const EMPRESAS_TRAVA_ISENTO = ['joitec', 'odin-tubos', 'joitec-automacao']
 // Também trava o download da NF na Expedição (João, 2026-12-01): a NF do
 // isento só sai depois que a faturista marca "Pago" com o comprovante.
 export async function isentoAguardandoPagamento(
-  p: Pick<typeof expedicaoPedidos.$inferSelect, 'pagamentoStatus' | 'clienteCodigo' | 'empresaId' | 'orderEntriesSap'>
+  p: Pick<typeof expedicaoPedidos.$inferSelect, 'pagamentoStatus' | 'clienteCodigo' | 'empresaId' | 'etapa'>
 ): Promise<boolean> {
-  if (p.pagamentoStatus === 'pago' || !p.clienteCodigo) return false
+  // Já coletado = já saiu (pedidos antigos): não trava mais nada.
+  if (p.pagamentoStatus === 'pago' || !p.clienteCodigo || p.etapa === 'coletado') return false
   const emp = await db.query.empresas.findFirst({ where: eq(empresas.id, p.empresaId), columns: { slug: true } })
   if (!emp || !EMPRESAS_TRAVA_ISENTO.includes(emp.slug)) return false
-  // Piloto do financeiro: só trava pedido de vendedor que está no piloto
-  // (vendedor da venda ligada ao pedido; sem venda, o dono do cliente).
-  const entries = entriesDoCard(p.orderEntriesSap)
-  const vendaDoPedido = entries.length
-    ? await db.query.vendas.findFirst({ where: and(inArray(vendas.pedidoSapEntry, entries), isNull(vendas.deletedAt)), columns: { vendedorId: true } })
-    : null
-  const donoCliente = vendaDoPedido
-    ? null
-    : await db.query.clientes.findFirst({
-        where: and(eq(clientes.empresaId, p.empresaId), isNull(clientes.deletedAt), or(eq(clientes.codigo, p.clienteCodigo), eq(clientes.codigoAntigo, p.clienteCodigo))),
-        columns: { vendedorAtualId: true },
-      })
-  if (!(await noPiloto(vendaDoPedido?.vendedorId ?? donoCliente?.vendedorAtualId))) return false
+  // Vale para TODOS os vendedores (João, 2026-12-01: "pode liberar para todo
+  // mundo") — antes só travava pedido de vendedor no piloto do financeiro.
   const cads = await db
     .select({ empresaId: clientes.empresaId, statusFiscal: clientes.statusFiscal })
     .from(clientes)

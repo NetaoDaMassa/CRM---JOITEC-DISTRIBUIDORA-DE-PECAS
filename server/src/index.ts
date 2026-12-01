@@ -702,7 +702,7 @@ app.get('/expedicao-nota/:id', async (req, res) => {
   const empresaId = await resolverEmpresaId(user, req.headers['x-empresa-id'])
   const pedido = await db.query.expedicaoPedidos.findFirst({
     where: and(eq(expedicaoPedidos.id, Number(req.params.id)), eq(expedicaoPedidos.empresaId, empresaId ?? -1)),
-    columns: { nfNumero: true, empresaId: true, orderEntriesSap: true, clienteCodigo: true, pagamentoStatus: true },
+    columns: { nfNumero: true, empresaId: true, orderEntriesSap: true, clienteCodigo: true, pagamentoStatus: true, etapa: true },
   })
   if (!pedido) return res.status(404).json({ error: 'Pedido não encontrado' })
   if (!pedido.nfNumero) return res.status(404).json({ error: 'Esse pedido ainda não tem NF' })
