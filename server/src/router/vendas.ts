@@ -1,4 +1,4 @@
-import { avisarVendedorPix } from '../lib/adiantamentoPix.js'
+import { avisarVendedorPix, exigirComprovanteNoFechamento, gravarComprovanteDoFechamento, pixImpedeFaturar } from '../lib/adiantamentoPix.js'
 import { z } from 'zod'
 import { and, eq, sql } from 'drizzle-orm'
 import { router, protectedProcedure, temFeature } from './_base.js'
@@ -35,6 +35,7 @@ export const vendasRouter = router({
         tipoComprovante: z.enum(['cupom_fiscal', 'nota_fiscal']).optional(),
         dataPedido: z.string(),
         pdfPedidoPath: z.string().min(1),
+        comprovantesPix: z.array(z.object({ path: z.string().min(1).max(500), nome: z.string().max(255).nullable() })).max(15).optional(),
         // Só o admin usa isso, pra registrar em nome de um vendedor
         // específico (o board dele mostra o funil de outra pessoa) — se
         // omitido, ou se quem chama não é admin, o crédito vai sempre pro
@@ -51,6 +52,7 @@ export const vendasRouter = router({
     .mutation(async ({ ctx, input }) => {
       const empresa = await db.query.empresas.findFirst({ where: eq(empresas.id, ctx.empresaId) })
       if (empresa?.slug !== SLUG_VENDA_RAPIDA) throw new Error('Recurso disponível só pra Compretec Loja Física')
+      await exigirComprovanteNoFechamento(empresa?.slug, input.condicaoPagamento, input.comprovantesPix)
 
       let vendedorAlvoId = ctx.user.id
       if (input.vendedorId && input.vendedorId !== ctx.user.id) {
@@ -108,6 +110,7 @@ export const vendasRouter = router({
         origemMarketingTipo: input.origemMarketing ? (input.origemMarketingTipo ?? 'padrao') : null,
       })
       const vendaId = Number(vendaResult.lastInsertRowid)
+      await gravarComprovanteDoFechamento(vendaId, input.comprovantesPix, ctx.user.id)
       void avisarVendedorPix(vendaId)
 
       // Só soma no Caixa quando o pagamento foi em Dinheiro de verdade — Pix
@@ -145,6 +148,7 @@ export const vendasRouter = router({
         tipoComprovante: z.enum(['cupom_fiscal', 'nota_fiscal']).optional(),
         pdfPedidoPath: z.string(),
         clienteIdFaturamento: z.number().optional(),
+        comprovantesPix: z.array(z.object({ path: z.string().min(1).max(500), nome: z.string().max(255).nullable() })).max(15).optional(),
         // Só pra card de mês passado (ver dataFechamentoDoCard): YYYY-MM-DD.
         dataPedido: z.string().optional(),
         itens: z
@@ -173,6 +177,7 @@ export const vendasRouter = router({
       if (empresa?.slug === SLUG_VENDA_RAPIDA && !input.numeroPedido) {
         throw new Error('Informe o número do pedido.')
       }
+      await exigirComprovanteNoFechamento(empresa?.slug, input.condicaoPagamento, input.comprovantesPix)
 
       const clienteFaturamentoId = input.clienteIdFaturamento ?? funil.clienteId
       if (clienteFaturamentoId !== funil.clienteId) {
@@ -195,6 +200,7 @@ export const vendasRouter = router({
         pdfPedidoPath: input.pdfPedidoPath,
       })
       const vendaId = Number(vendaResult.lastInsertRowid)
+      await gravarComprovanteDoFechamento(vendaId, input.comprovantesPix, ctx.user.id)
       void avisarVendedorPix(vendaId)
 
       // Odin Compressores (Carteira da Bruna) — mesma regra do fechamento
@@ -298,6 +304,10 @@ export const vendasRouter = router({
       const updates: { tipoComprovante?: 'cupom_fiscal' | 'nota_fiscal'; faturado?: boolean } = {}
       if (input.tipoComprovante !== undefined) updates.tipoComprovante = input.tipoComprovante
       if (input.faturado !== undefined) updates.faturado = input.faturado
+      if (input.faturado === true && !venda.faturado) {
+        const trava = await pixImpedeFaturar(venda.id)
+        if (trava) throw new Error(trava)
+      }
 
       await db.update(vendas).set(updates).where(eq(vendas.id, input.vendaId))
       return { success: true }

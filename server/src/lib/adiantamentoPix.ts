@@ -2,7 +2,7 @@ import { and, eq, inArray, isNull } from 'drizzle-orm'
 import { db } from '../db/client.js'
 import { adiantamentosPix, clientes, empresas, notifications, vendas } from '../db/schema.js'
 import { getConfigTexto, setConfig } from './configuracoes.js'
-import { hojeBrString } from './dataBr.js'
+import { agoraSqlite as agoraSqliteLocal, hojeBrString } from './dataBr.js'
 import { filtroPiloto } from './pilotoFinanceiro.js'
 
 // Adiantamento PIX (financeiro, 2026-11-13): toda venda à vista (PIX) ou
@@ -11,7 +11,10 @@ import { filtroPiloto } from './pilotoFinanceiro.js'
 // "AGUARDANDO COMPROVANTE DO PIX", a expedição não agenda nem fecha a coleta.
 // O financeiro confere na tela Adiantamento PIX (À conferir → Conferido).
 
-export const EMPRESAS_PIX = ['joitec', 'odin-tubos', 'joitec-automacao']
+export const EMPRESAS_PIX = ['joitec', 'odin-tubos', 'joitec-automacao', 'compretec-loja-fisica']
+// Compretec Loja Física (João, 2026-12-01): o comprovante é anexado na hora
+// de registrar a venda (Ganho + forma de pagamento Pix) — sem ele não salva.
+export const EMPRESAS_PIX_NO_FECHAMENTO = ['compretec-loja-fisica']
 
 export type TipoPix = 'avista' | 'entrada_boleto'
 export type RegraPix = { avista: string[]; entrada: string[] }
@@ -54,6 +57,30 @@ export async function lerPixDesde(): Promise<string> {
 
 export async function salvarPixDesde(data: string): Promise<void> {
   await setConfig(CHAVE_DESDE, data)
+}
+
+// Liberado pra todos (João, 2026-12-01: "sim liberar para todos"). Quem não
+// estava no piloto (e a Compretec Loja Física) só entra com venda a partir do
+// dia em que isso subiu — as vendas antigas não travam nada de repente.
+const CHAVE_TODOS_DESDE = 'pix_todos_desde'
+export async function lerPixTodosDesde(): Promise<string> {
+  const v = await getConfigTexto(CHAVE_TODOS_DESDE)
+  if (v && /^\d{4}-\d{2}-\d{2}$/.test(v)) return v
+  const hoje = hojeBrString()
+  await setConfig(CHAVE_TODOS_DESDE, hoje)
+  return hoje
+}
+
+// Regra de data de cada venda: piloto = desde a data configurada; os outros
+// e a Compretec Loja Física = desde o dia em que liberou pra todos.
+export async function regraDataPix(): Promise<(v: { vendedorId: number; dataFechamento: string; empresaSlug?: string | null }) => boolean> {
+  const [desde, todosDesde, piloto] = await Promise.all([lerPixDesde(), lerPixTodosDesde(), filtroPiloto()])
+  const depois = todosDesde > desde ? todosDesde : desde
+  return (v) => {
+    const dia = v.dataFechamento.slice(0, 10)
+    if (EMPRESAS_PIX_NO_FECHAMENTO.includes(v.empresaSlug ?? '')) return dia >= depois
+    return dia >= (piloto(v.vendedorId) ? desde : depois)
+  }
 }
 
 export function tipoPix(condicao: string | null | undefined, regra: RegraPix): TipoPix | null {
@@ -108,9 +135,8 @@ type VendaBase = { id: number; condicaoPagamento: string | null; dataFechamento:
 export async function pixDasVendas(lista: VendaBase[]): Promise<Map<number, PixDaVenda>> {
   const out = new Map<number, PixDaVenda>()
   if (!lista.length) return out
-  const [regra, desde, piloto] = await Promise.all([lerRegraPix(), lerPixDesde(), filtroPiloto()])
-  // Piloto (2026-11-16): só vendas de vendedor que está no piloto do financeiro.
-  const candidatas = lista.filter((v) => piloto(v.vendedorId) && v.dataFechamento.slice(0, 10) >= desde && tipoPix(v.condicaoPagamento, regra))
+  const [regra, desde] = await Promise.all([lerRegraPix(), lerPixDesde()])
+  const candidatas = lista.filter((v) => v.dataFechamento.slice(0, 10) >= desde && tipoPix(v.condicaoPagamento, regra))
   if (!candidatas.length) return out
   // Só as 3 empresas (pela empresa do cliente da venda).
   const clienteIds = [...new Set(candidatas.map((v) => v.clienteId))]
@@ -123,7 +149,8 @@ export async function pixDasVendas(lista: VendaBase[]): Promise<Map<number, PixD
         .where(inArray(clientes.id, clienteIds))
     ).map((c) => [c.id, c.slug])
   )
-  const validas = candidatas.filter((v) => EMPRESAS_PIX.includes(doCliente.get(v.clienteId) ?? ''))
+  const dataOk = await regraDataPix()
+  const validas = candidatas.filter((v) => EMPRESAS_PIX.includes(doCliente.get(v.clienteId) ?? '') && dataOk({ ...v, empresaSlug: doCliente.get(v.clienteId) }))
   if (!validas.length) return out
   const linhas = new Map(
     (await db.select().from(adiantamentosPix).where(inArray(adiantamentosPix.vendaId, validas.map((v) => v.id)))).map((l) => [l.vendaId, l])
@@ -192,4 +219,29 @@ export async function avisarVendedorPix(vendaId: number): Promise<void> {
   } catch (e) {
     console.error('[pix] aviso ao vendedor falhou', e)
   }
+}
+
+// Compretec Loja Física: venda com forma de pagamento Pix só salva com o
+// comprovante (vai direto pra Rubia conferir em Adiantamento PIX).
+export async function exigirComprovanteNoFechamento(empresaSlug: string | null | undefined, condicao: string | null | undefined, arquivos: ArquivoPix[] | undefined): Promise<void> {
+  if (!EMPRESAS_PIX_NO_FECHAMENTO.includes(empresaSlug ?? '')) return
+  if (!tipoPix(condicao, await lerRegraPix())) return
+  if (!arquivos?.length) throw new Error('Venda no PIX: anexe o comprovante do PIX para registrar a venda.')
+}
+
+export async function gravarComprovanteDoFechamento(vendaId: number, arquivos: ArquivoPix[] | undefined, userId: number): Promise<void> {
+  if (!arquivos?.length) return
+  const dados = { ...gravarComprovantes(arquivos.slice(0, MAX_COMPROVANTES_PIX)), anexadoEm: agoraSqliteLocal(), anexadoPor: userId }
+  await db.insert(adiantamentosPix).values({ vendaId, ...dados }).onConflictDoUpdate({ target: adiantamentosPix.vendaId, set: dados })
+}
+
+// Não fatura sem o PIX conferido pela Rubia (João, 2026-12-01).
+export async function pixImpedeFaturar(vendaId: number): Promise<string | null> {
+  const v = await db.query.vendas.findFirst({ where: eq(vendas.id, vendaId) })
+  if (!v) return null
+  const pix = (await pixDasVendas([v])).get(v.id)
+  if (!pix || pix.status === 'conferido') return null
+  return pix.status === 'aguardando'
+    ? 'FALTA O COMPROVANTE DO PIX — sem ele a venda não é faturada. Anexe no card do cliente.'
+    : 'COMPROVANTE DO PIX AGUARDANDO A CONFERÊNCIA DO FINANCEIRO — só fatura depois que a Rubia conferir em Adiantamento PIX.'
 }

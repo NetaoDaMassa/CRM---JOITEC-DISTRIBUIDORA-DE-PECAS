@@ -1,4 +1,4 @@
-import { avisarVendedorPix } from '../lib/adiantamentoPix.js'
+import { avisarVendedorPix, exigirComprovanteNoFechamento, gravarComprovanteDoFechamento } from '../lib/adiantamentoPix.js'
 import { pixDasVendas } from '../lib/adiantamentoPix.js'
 import { chegadasNaCarteira } from '../lib/chegouNaCarteira.js'
 import { ehClienteBalcao } from '../lib/consumidorFinalBalcao.js'
@@ -592,6 +592,7 @@ export const funilRouter = router({
         numeroPedido: z.string().optional(),
         tipoComprovante: z.enum(['cupom_fiscal', 'nota_fiscal']).optional(),
         pdfPedidoPath: z.string().optional(),
+        comprovantesPix: z.array(z.object({ path: z.string().min(1).max(500), nome: z.string().max(255).nullable() })).max(15).optional(),
         pdfPropostaPath: z.string().optional(),
         clienteIdFaturamento: z.number().optional(),
         // Só pra card de mês passado (ver dataFechamentoDoCard): YYYY-MM-DD.
@@ -679,6 +680,7 @@ export const funilRouter = router({
 
         // Compretec Loja Física exige número do pedido em qualquer venda, não
         // só na venda rápida — inclusive pra cliente padrão/negociado normal.
+        await exigirComprovanteNoFechamento(empresa?.slug, input.condicaoPagamento, input.comprovantesPix)
         if (empresa?.slug === SLUG_VENDA_RAPIDA && !input.numeroPedido) {
           throw new Error('Informe o número do pedido.')
         }
@@ -772,6 +774,7 @@ export const funilRouter = router({
           pdfPedidoPath: input.pdfPedidoPath,
         })
         const vendaId = Number(vendaResult.lastInsertRowid)
+        await gravarComprovanteDoFechamento(vendaId, input.comprovantesPix, ctx.user.id)
         void avisarVendedorPix(vendaId)
 
         // Odin Compressores (Carteira da Bruna) — vira Pedido de verdade no

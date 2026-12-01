@@ -6,8 +6,7 @@ import { router, featureProcedure, protectedProcedure } from './_base.js'
 import { db } from '../db/client.js'
 import { adiantamentosPix, clientes, empresas, users, vendas } from '../db/schema.js'
 import { agoraSqlite } from '../lib/dataBr.js'
-import { EMPRESAS_PIX, MAX_COMPROVANTES_PIX, gravarComprovantes, lerComprovantes, lerPixDesde, lerRegraPix, normalizar, pixDasVendas, salvarPixDesde, salvarRegraPix, tipoPix } from '../lib/adiantamentoPix.js'
-import { filtroPiloto } from '../lib/pilotoFinanceiro.js'
+import { EMPRESAS_PIX, MAX_COMPROVANTES_PIX, gravarComprovantes, lerComprovantes, lerPixDesde, lerRegraPix, normalizar, pixDasVendas, regraDataPix, salvarPixDesde, salvarRegraPix, tipoPix } from '../lib/adiantamentoPix.js'
 import { registrarAuditoria } from '../lib/auditoria.js'
 
 // Tela Adiantamento PIX (financeiro, 2026-11-13) — cross-empresa (Joitec,
@@ -40,7 +39,7 @@ export const adiantamentoPixRouter = router({
   listar: featureProcedure(FEATURE)
     .input(z.object({ aba: z.enum(['conferir', 'conferido']) }))
     .query(async ({ input }) => {
-      const [regra, desde, piloto] = await Promise.all([lerRegraPix(), lerPixDesde(), filtroPiloto()])
+      const [regra, desde, dataOk] = await Promise.all([lerRegraPix(), lerPixDesde(), regraDataPix()])
       const linhas = await db
         .select({
           vendaId: vendas.id,
@@ -86,7 +85,7 @@ export const adiantamentoPixRouter = router({
         .limit(input.aba === 'conferido' ? 300 : 1000)
       const lista = linhas
         .map((l) => ({ ...l, tipo: tipoPix(l.condicaoPagamento, regra) }))
-        .filter((l) => l.tipo && piloto(l.vendedorId))
+        .filter((l) => l.tipo && dataOk({ vendedorId: l.vendedorId, dataFechamento: l.dataFechamento, empresaSlug: l.empresaSlug }))
         .map((l) => {
           const comprovantes = lerComprovantes(l.comprovantePath, l.comprovanteNome)
           return {
@@ -105,15 +104,15 @@ export const adiantamentoPixRouter = router({
     }),
 
   contagem: featureProcedure(FEATURE).query(async () => {
-    const [regra, desde, piloto] = await Promise.all([lerRegraPix(), lerPixDesde(), filtroPiloto()])
+    const [regra, desde, dataOk] = await Promise.all([lerRegraPix(), lerPixDesde(), regraDataPix()])
     const linhas = await db
-      .select({ condicao: vendas.condicaoPagamento, path: adiantamentosPix.comprovantePath, motivo: adiantamentosPix.semComprovanteMotivo, vendedorId: vendas.vendedorId })
+      .select({ condicao: vendas.condicaoPagamento, path: adiantamentosPix.comprovantePath, motivo: adiantamentosPix.semComprovanteMotivo, vendedorId: vendas.vendedorId, dataFechamento: vendas.dataFechamento, empresaSlug: empresas.slug })
       .from(vendas)
       .innerJoin(clientes, eq(clientes.id, vendas.clienteId))
       .innerJoin(empresas, eq(empresas.id, clientes.empresaId))
       .leftJoin(adiantamentosPix, eq(adiantamentosPix.vendaId, vendas.id))
       .where(and(isNull(vendas.deletedAt), isNotNull(vendas.condicaoPagamento), inArray(empresas.slug, EMPRESAS_PIX), gte(vendas.dataFechamento, desde), isNull(adiantamentosPix.conferidoEm)))
-    const doPix = linhas.filter((l) => tipoPix(l.condicao, regra) && piloto(l.vendedorId))
+    const doPix = linhas.filter((l) => tipoPix(l.condicao, regra) && dataOk(l))
     return { aConferir: doPix.filter((l) => l.path || l.motivo).length, aguardandoVendedor: doPix.filter((l) => !l.path && !l.motivo).length }
   }),
 
