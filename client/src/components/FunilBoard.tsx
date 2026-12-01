@@ -553,6 +553,19 @@ export default function FunilBoard({
   const [cardAbertoId, setCardAbertoId] = useState<number | null>(null)
   const [extrasPorColuna, setExtrasPorColuna] = useState<Record<string, number>>({})
   const cardAberto = cards.find((c) => c.funilMensalId === cardAbertoId) ?? null
+  // ?abrirCliente=ID (aviso do comprovante do PIX, 2026-12-01): abre o card
+  // desse cliente direto, pra anexar sem procurar.
+  const abriuDoLink = useRef(false)
+  useEffect(() => {
+    if (abriuDoLink.current || !cards.length) return
+    const id = Number(new URLSearchParams(window.location.search).get('abrirCliente'))
+    if (!id) return
+    const c = cards.find((x) => x.clienteId === id)
+    if (c) {
+      abriuDoLink.current = true
+      setCardAbertoId(c.funilMensalId)
+    }
+  }, [cards])
   const [busca, setBusca] = useState(buscaInicial ?? '')
   const [ordenacao, setOrdenacao] = useState('padrao')
   const [dataInicioFiltro, setDataInicioFiltro] = useState('')
@@ -1367,6 +1380,11 @@ function ComprovantePix({ venda, onMudou }: { venda: Card['vendas'][number]; onM
           <input type="file" multiple accept="image/*,application/pdf" className="hidden" disabled={enviando} onChange={(e) => (enviar(e.target.files), (e.target.value = ''))} />
         </label>
         <p className="text-[10px] text-amber-200/70">Dá pra escolher várias imagens de uma vez.</p>
+        {/* João, 2026-12-01: sem conseguir anexar aqui, manda pra Rubia pelo chat — mas fica registrado como erro do processo. */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <ConversarSobreIssoButton tipoOrigem="pix_comprovante" idOrigem={venda.id} rotulo="Mandar o comprovante pra Rubia (chat)" titulo="Comprovante do PIX — conversa com o Financeiro" className="inline-flex items-center gap-1 rounded-lg border border-amber-500/60 px-2 py-1 text-[11px] text-amber-100 hover:bg-amber-900/40" />
+          <span className="text-[10px] text-amber-200/70">— conta como erro do processo; o certo é anexar aqui.</span>
+        </div>
         {/* Garantia não tem PIX (João, 2026-11-24): o vendedor avisa e já sai conferida (2026-11-25). */}
         {confirmaGarantia ? (
           <div className="rounded-lg border border-amber-500/60 bg-dark-900/60 p-2 space-y-1.5">

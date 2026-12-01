@@ -20,6 +20,7 @@ export const TIPO_ORIGEM_LABEL: Record<string, string> = {
   pedido: '📦 Pedido',
   visita: '🚗 Visita',
   consulta_credito: '💳 Crédito',
+  pix_comprovante: '🧾 PIX',
   expedicao: '🚚 Expedição',
   direta: '',
   grupo: '👥 Grupo',
@@ -29,7 +30,7 @@ const FILTROS = [
   { id: 'todas', label: 'Todas' },
   { id: 'nao_lidas', label: 'Não lidas' },
   { id: 'responder', label: '⏳ Falta responder' },
-  { id: 'consulta_credito', label: '💳 Crédito' },
+  { id: 'consulta_credito', label: '💳 Crédito / PIX' },
   { id: 'expedicao', label: '🚚 Expedição' },
   { id: 'clientes', label: '🏢 Clientes/Leads' },
   { id: 'pessoas', label: '👤 Pessoas/Grupos' },
@@ -45,7 +46,7 @@ function passaFiltro(c: Conversa, f: FiltroId): boolean {
     case 'responder':
       return c.faltaResponder
     case 'consulta_credito':
-      return c.tipoOrigem === 'consulta_credito'
+      return c.tipoOrigem === 'consulta_credito' || c.tipoOrigem === 'pix_comprovante'
     case 'expedicao':
       return c.tipoOrigem === 'expedicao' || c.tipoOrigem === 'pedido'
     case 'clientes':

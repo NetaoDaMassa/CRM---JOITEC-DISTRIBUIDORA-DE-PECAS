@@ -147,6 +147,7 @@ export default function NotificationBell({ categoria = 'geral' }: { categoria?: 
     const basePath = user?.role === 'admin' ? '/admin' : '/vendedor'
     if (n.type.startsWith('credito_resposta_')) navigate('/vendedor/solicitacao-credito')
     else if (n.type === 'link_pagamento') navigate(user?.role === 'admin' ? '/admin/pedir-link-pagamento' : '/vendedor/link-pagamento')
+    else if (n.type === 'pix_comprovante') navigate(`${basePath}/kanban${n.clienteId ? `?abrirCliente=${n.clienteId}` : ''}`)
     else if (n.conversaId) abrirConversaNoPopup(n.conversaId)
     else if (n.clienteId) navigate(`${basePath}/clientes/${n.clienteId}`)
     else if (n.leadId) navigate(`${basePath}/leads/${n.leadId}`)

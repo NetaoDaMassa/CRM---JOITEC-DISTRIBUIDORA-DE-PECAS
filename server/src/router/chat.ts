@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { and, asc, desc, eq, inArray, isNull, lt, ne, sql } from 'drizzle-orm'
 import { router, chatProcedure, temFeature } from './_base.js'
 import { db } from '../db/client.js'
-import { chatConversas, chatParticipantes, chatMensagens, users, leads, clientes, ordens, visitas, solicitacoesCredito, empresas } from '../db/schema.js'
+import { chatConversas, chatParticipantes, chatMensagens, users, leads, clientes, ordens, visitas, solicitacoesCredito, empresas, vendas } from '../db/schema.js'
 import { agoraSqlite } from '../lib/dataBr.js'
 import { atrasada, limparAvisosSemResposta, pendenciaDe } from '../lib/chatSemResposta.js'
 import { emitirNovaMensagem, emitirParaUsuario, emitirParaConversa } from '../lib/chatSocket.js'
@@ -11,7 +11,8 @@ import { lerRespostas, salvarRespostas } from '../lib/chatRespostas.js'
 import { sugerirRespostas, sugestaoDisponivel } from '../lib/chatSugestao.js'
 import { cardsDoPedidoSap, contasDoEstoque, podeConversarSobrePedido, processoDoPedido, vendedorDonoDoPedido } from '../lib/expedicaoChat.js'
 
-const TIPO_REGISTRO_VALUES = ['lead', 'cliente', 'pedido', 'visita', 'consulta_credito'] as const
+const TIPO_REGISTRO_VALUES = ['lead', 'cliente', 'pedido', 'visita', 'consulta_credito', 'pix_comprovante'] as const
+// 'pix_comprovante': idOrigem é o id da venda (comprovante do PIX que o vendedor manda pra Rubia).
 // 'expedicao': idOrigem é o DocEntry do pedido no SAP (ver lib/expedicaoChat.ts).
 const TIPO_ORIGEM_VALUES = [...TIPO_REGISTRO_VALUES, 'expedicao'] as const
 
@@ -82,7 +83,31 @@ async function resolverOrigem(
           }
         : null
     }
+    case 'pix_comprovante': {
+      const v = await db.query.vendas.findFirst({
+        where: eq(vendas.id, idOrigem),
+        columns: { vendedorId: true, numeroPedido: true },
+        with: { cliente: { columns: { razaoSocial: true } }, vendedor: { columns: { name: true } } },
+      })
+      return v
+        ? {
+            titulo: `Comprovante PIX — ${v.cliente?.razaoSocial ?? '—'}${v.numeroPedido ? ` · pedido ${v.numeroPedido}` : ''}`,
+            vendedorId: v.vendedorId,
+            vendedorNome: v.vendedor?.name ?? null,
+          }
+        : null
+    }
   }
+}
+
+// Comprovante do PIX (João, 2026-12-01): a conversa já nasce com a Rubia
+// (quem tem Adiantamento PIX e se chama Rubia).
+async function contasFinanceiroDoPix(): Promise<number[]> {
+  const r = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.isActive, true), sql`(lower(${users.name}) like 'rubia%' or lower(${users.name}) like 'rúbia%' or lower(${users.name}) like 'rÚbia%' or lower(${users.username}) like 'rubia%')`, sql`exists (select 1 from permissoes_admin p where p.user_id = ${users.id} and p.feature in ('adiantamento_pix', 'solicitacao_credito'))`))
+  return r.map((x) => x.id)
 }
 
 // Consulta de crédito: a conversa já nasce com a Rubia (financeiro) e com
@@ -133,6 +158,10 @@ async function vendedorPodeVerOrigem(tipoOrigem: (typeof TIPO_REGISTRO_VALUES)[n
     case 'consulta_credito': {
       const s = await db.query.solicitacoesCredito.findFirst({ where: eq(solicitacoesCredito.id, idOrigem), columns: { vendedorSolicitanteId: true } })
       return s?.vendedorSolicitanteId === userId
+    }
+    case 'pix_comprovante': {
+      const v = await db.query.vendas.findFirst({ where: eq(vendas.id, idOrigem), columns: { vendedorId: true } })
+      return v?.vendedorId === userId
     }
   }
 }
@@ -274,8 +303,9 @@ export const chatRouter = router({
           }
         }
 
-        if (input.tipoOrigem === 'consulta_credito') {
-          for (const userId of await contasFinanceiroDaConsulta(input.idOrigem)) {
+        if (input.tipoOrigem === 'consulta_credito' || input.tipoOrigem === 'pix_comprovante') {
+          const contas = input.tipoOrigem === 'consulta_credito' ? await contasFinanceiroDaConsulta(input.idOrigem) : await contasFinanceiroDoPix()
+          for (const userId of contas) {
             if (userId === ctx.user.id) continue
             const ja = await db.query.chatParticipantes.findFirst({ where: and(eq(chatParticipantes.conversaId, conversaId), eq(chatParticipantes.userId, userId)) })
             if (ja) continue

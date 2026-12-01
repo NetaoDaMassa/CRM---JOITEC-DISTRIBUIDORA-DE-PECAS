@@ -17,6 +17,18 @@ const FEATURE = 'adiantamento_pix'
 
 const vendedor = alias(users, 'vendedor')
 const conferente = alias(users, 'conferente')
+const registrouErro = alias(users, 'registrou_erro')
+
+// Erros do processo do PIX (João, 2026-12-01: "pontuar os erros que acontecer
+// para podermos melhorar o processo").
+export const ERROS_PIX = {
+  nao_anexou: 'Não anexou o comprovante no card (mandou pela conversa)',
+  comprovante_errado: 'Comprovante errado ou ilegível',
+  venda_errada: 'Anexou na venda errada',
+  outro: 'Outro',
+} as const
+type ErroPix = keyof typeof ERROS_PIX
+const ERRO_KEYS = Object.keys(ERROS_PIX) as [ErroPix, ...ErroPix[]]
 
 async function acharVenda(vendaId: number) {
   const v = await db.query.vendas.findFirst({ where: and(eq(vendas.id, vendaId), isNull(vendas.deletedAt)) })
@@ -52,6 +64,8 @@ export const adiantamentoPixRouter = router({
           conferidoPor: conferente.name,
           observacao: adiantamentosPix.observacao,
           semComprovanteMotivo: adiantamentosPix.semComprovanteMotivo,
+          erroTipo: adiantamentosPix.erroTipo,
+          erroObs: adiantamentosPix.erroObs,
         })
         .from(vendas)
         .innerJoin(clientes, eq(clientes.id, vendas.clienteId))
@@ -80,6 +94,7 @@ export const adiantamentoPixRouter = router({
             comprovantes,
             comprovantePath: comprovantes[0]?.path ?? null,
             garantia: l.semComprovanteMotivo === 'garantia',
+            erroLabel: l.erroTipo ? ERROS_PIX[l.erroTipo as ErroPix] ?? l.erroTipo : null,
             status: l.conferidoEm ? 'conferido' : comprovantes.length || l.semComprovanteMotivo ? 'anexado' : 'aguardando',
           }
         })
@@ -148,6 +163,74 @@ export const adiantamentoPixRouter = router({
       await salvarRegraPix({ avista: input.avista, entrada: input.entrada })
       await salvarPixDesde(input.desde)
       return { ok: true }
+    }),
+
+  // O vendedor não anexou no card e mandou pela conversa com a Rubia: o
+  // financeiro anexa por ele e o erro fica registrado (aba Erros).
+  anexarPeloFinanceiro: featureProcedure(FEATURE)
+    .input(
+      z.object({
+        vendaId: z.number(),
+        arquivos: z.array(z.object({ path: z.string().min(1).max(500), nome: z.string().max(255).optional() })).min(1).max(MAX_COMPROVANTES_PIX),
+        erroTipo: z.enum(ERRO_KEYS),
+        erroObs: z.string().max(500).optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const v = await acharVenda(input.vendaId)
+      const pix = (await pixDasVendas([v])).get(v.id)
+      if (!pix) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Essa venda não é à vista nem entrada + boleto.' })
+      if (pix.status === 'conferido') throw new TRPCError({ code: 'BAD_REQUEST', message: 'Essa venda já foi conferida.' })
+      const atual = await db.query.adiantamentosPix.findFirst({ where: eq(adiantamentosPix.vendaId, v.id) })
+      const lista = [...lerComprovantes(atual?.comprovantePath, atual?.comprovanteNome), ...input.arquivos.map((a) => ({ path: a.path, nome: a.nome ?? null }))].slice(0, MAX_COMPROVANTES_PIX)
+      const agora = agoraSqlite()
+      const dados = {
+        ...gravarComprovantes(lista),
+        anexadoEm: agora,
+        anexadoPor: ctx.user.id,
+        semComprovanteMotivo: null,
+        erroTipo: input.erroTipo,
+        erroObs: input.erroObs?.trim() || null,
+        erroEm: agora,
+        erroPor: ctx.user.id,
+      }
+      const res = await db.insert(adiantamentosPix).values({ vendaId: v.id, ...dados }).onConflictDoUpdate({ target: adiantamentosPix.vendaId, set: dados }).returning({ id: adiantamentosPix.id })
+      await registrarAuditoria({ tabela: 'adiantamentos_pix', registroId: res[0]?.id ?? v.id, acao: 'editar', campo: 'erro_tipo', valorNovo: `anexado pelo financeiro — ${ERROS_PIX[input.erroTipo]} (venda ${v.id})`, alteradoPor: ctx.user.id })
+      return { ok: true }
+    }),
+
+  // Aba Erros: cada erro + total por vendedor e por tipo.
+  erros: featureProcedure(FEATURE)
+    .input(z.object({ desde: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }))
+    .query(async ({ input }) => {
+      const linhas = await db
+        .select({
+          vendaId: vendas.id,
+          clienteNome: clientes.razaoSocial,
+          numeroPedido: vendas.numeroPedido,
+          valor: vendas.valorFechado,
+          empresaNome: empresas.nome,
+          vendedorNome: vendedor.name,
+          erroTipo: adiantamentosPix.erroTipo,
+          erroObs: adiantamentosPix.erroObs,
+          erroEm: adiantamentosPix.erroEm,
+          registradoPor: registrouErro.name,
+        })
+        .from(adiantamentosPix)
+        .innerJoin(vendas, eq(vendas.id, adiantamentosPix.vendaId))
+        .innerJoin(clientes, eq(clientes.id, vendas.clienteId))
+        .innerJoin(empresas, eq(empresas.id, clientes.empresaId))
+        .innerJoin(vendedor, eq(vendedor.id, vendas.vendedorId))
+        .leftJoin(registrouErro, eq(registrouErro.id, adiantamentosPix.erroPor))
+        .where(and(isNotNull(adiantamentosPix.erroTipo), gte(adiantamentosPix.erroEm, input.desde)))
+        .orderBy(desc(adiantamentosPix.erroEm))
+      const itens = linhas.map((l) => ({ ...l, erroLabel: ERROS_PIX[l.erroTipo as ErroPix] ?? l.erroTipo }))
+      const contar = (k: (x: (typeof itens)[number]) => string) => {
+        const m = new Map<string, number>()
+        for (const i of itens) m.set(k(i), (m.get(k(i)) ?? 0) + 1)
+        return [...m.entries()].map(([nome, n]) => ({ nome, n })).sort((a, b) => b.n - a.n)
+      }
+      return { itens, porVendedor: contar((i) => i.vendedorNome), porTipo: contar((i) => i.erroLabel ?? '—') }
     }),
 
   // Vendedor (dono da venda) ou admin anexa o(s) comprovante(s) no card —

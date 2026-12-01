@@ -32,6 +32,131 @@ function LinksComprovantes({ arquivos, onAbrir }: { arquivos: { path: string; no
   )
 }
 
+// O vendedor não anexou no card e mandou pela conversa com a Rubia: o
+// financeiro anexa por ele e escolhe o erro (João, 2026-12-01: "pontuar os
+// erros que acontecer para podermos melhorar o processo").
+const ERROS = [
+  { v: 'nao_anexou', l: 'Não anexou o comprovante no card (mandou pela conversa)' },
+  { v: 'comprovante_errado', l: 'Comprovante errado ou ilegível' },
+  { v: 'venda_errada', l: 'Anexou na venda errada' },
+  { v: 'outro', l: 'Outro' },
+] as const
+type ErroPix = (typeof ERROS)[number]['v']
+
+function AnexarPeloFinanceiro({ vendaId, onFeito }: { vendaId: number; onFeito: () => void }) {
+  const [aberto, setAberto] = useState(false)
+  const [arquivos, setArquivos] = useState<{ path: string; nome: string }[]>([])
+  const [erro, setErro] = useState<ErroPix>('nao_anexou')
+  const [obs, setObs] = useState('')
+  const [enviando, setEnviando] = useState(false)
+  const salvar = trpc.adiantamentoPix.anexarPeloFinanceiro.useMutation({
+    onSuccess: () => (toast.success('Comprovante anexado e erro registrado — agora é só conferir'), setAberto(false), setArquivos([]), setObs(''), onFeito()),
+    onError: (e) => toast.error(e.message),
+  })
+  const enviar = async (lista: FileList | null) => {
+    const files = lista ? Array.from(lista) : []
+    if (!files.length) return
+    setEnviando(true)
+    try {
+      const novos: { path: string; nome: string }[] = []
+      for (const f of files) {
+        const form = new FormData()
+        form.append('file', f)
+        const r = await fetch('/upload/revenda-financeiro-anexo', { method: 'POST', headers: { Authorization: `Bearer ${localStorage.getItem('odin_token')}` }, body: form })
+        const j = await r.json()
+        if (!r.ok) throw new Error(j.error ?? `Falha ao enviar ${f.name}`)
+        novos.push({ path: j.path, nome: j.nome || f.name })
+      }
+      setArquivos((a) => [...a, ...novos])
+    } catch (e) {
+      toast.error((e as Error).message)
+    } finally {
+      setEnviando(false)
+    }
+  }
+  if (!aberto)
+    return (
+      <button className="text-[11px] text-dark-400 hover:text-dark-100 underline" onClick={() => setAberto(true)}>
+        Vendedor mandou pela conversa? Anexar por ele
+      </button>
+    )
+  return (
+    <div className="rounded-lg border border-dark-600 bg-dark-900 p-2 space-y-1.5 w-[280px] text-left">
+      <p className="text-xs text-dark-100 font-medium">Anexar pelo vendedor (fica registrado como erro)</p>
+      {arquivos.map((a) => (
+        <p key={a.path} className="text-[11px] text-sky-300 truncate">📎 {a.nome}</p>
+      ))}
+      <label className="inline-block cursor-pointer rounded border border-dashed border-dark-500 px-2 py-1 text-[11px] text-dark-200 hover:bg-dark-800">
+        {enviando ? 'Enviando…' : arquivos.length ? '+ outro arquivo' : '📎 Escolher comprovante'}
+        <input type="file" multiple accept="image/*,application/pdf" className="hidden" disabled={enviando} onChange={(e) => (enviar(e.target.files), (e.target.value = ''))} />
+      </label>
+      <select value={erro} onChange={(e) => setErro(e.target.value as ErroPix)} className="w-full rounded border border-dark-600 bg-dark-800 px-2 py-1 text-[11px] text-dark-100">
+        {ERROS.map((x) => (
+          <option key={x.v} value={x.v}>{x.l}</option>
+        ))}
+      </select>
+      <input value={obs} onChange={(e) => setObs(e.target.value)} placeholder="Observação (opcional)" className="w-full rounded border border-dark-600 bg-dark-800 px-2 py-1 text-[11px] text-dark-100" />
+      <div className="flex justify-end gap-1.5">
+        <Button size="sm" variant="secondary" onClick={() => setAberto(false)}>Cancelar</Button>
+        <Button size="sm" disabled={!arquivos.length || enviando || salvar.isPending} onClick={() => salvar.mutate({ vendaId, arquivos, erroTipo: erro, erroObs: obs || undefined })}>
+          Anexar
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+function Erros() {
+  const [desde, setDesde] = useState(() => {
+    const d = new Date()
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`
+  })
+  const { data, isLoading } = trpc.adiantamentoPix.erros.useQuery({ desde })
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-dark-400">
+        Toda vez que o financeiro anexa o comprovante pelo vendedor (porque ele mandou pela conversa em vez de anexar no card), fica registrado aqui, para melhorar o processo.
+      </p>
+      <div className="flex items-center gap-2">
+        <span className="text-sm text-dark-300">Desde</span>
+        <Input type="date" value={desde} onChange={(e) => setDesde(e.target.value)} className="max-w-[12rem]" />
+      </div>
+      {isLoading && <p className="text-sm text-dark-400">Carregando…</p>}
+      {data && (
+        <>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="rounded-xl border border-dark-700 bg-dark-800 p-3">
+              <p className="text-xs font-semibold text-dark-300 mb-1">Por vendedor</p>
+              {data.porVendedor.length === 0 && <p className="text-xs text-dark-500">Nenhum erro 🎉</p>}
+              {data.porVendedor.map((x) => (
+                <div key={x.nome} className="flex justify-between text-sm"><span className="text-dark-100">{x.nome}</span><b className="text-amber-300">{x.n}</b></div>
+              ))}
+            </div>
+            <div className="rounded-xl border border-dark-700 bg-dark-800 p-3">
+              <p className="text-xs font-semibold text-dark-300 mb-1">Por tipo de erro</p>
+              {data.porTipo.length === 0 && <p className="text-xs text-dark-500">—</p>}
+              {data.porTipo.map((x) => (
+                <div key={x.nome} className="flex justify-between text-sm gap-2"><span className="text-dark-100">{x.nome}</span><b className="text-amber-300">{x.n}</b></div>
+              ))}
+            </div>
+          </div>
+          <div className="space-y-1.5">
+            {data.itens.map((i) => (
+              <div key={i.vendaId} className="rounded-lg border border-dark-700 bg-dark-800 px-3 py-2 text-sm">
+                <p className="text-dark-100">
+                  {i.clienteNome}{i.numeroPedido ? ` · pedido ${i.numeroPedido}` : ''} · <span className="text-dark-400">👤 {i.vendedorNome}</span>
+                </p>
+                <p className="text-xs text-amber-300">{i.erroLabel}{i.erroObs ? ` — ${i.erroObs}` : ''}</p>
+                <p className="text-[11px] text-dark-500">{i.empresaNome} · {formatarMoeda(i.valor)} · registrado {i.erroEm ? formatDateTime(i.erroEm) : ''}{i.registradoPor ? ` por ${i.registradoPor}` : ''}</p>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
 function Lista({ aba }: { aba: 'conferir' | 'conferido' }) {
   const utils = trpc.useUtils()
   const { data, isLoading } = trpc.adiantamentoPix.listar.useQuery({ aba })
@@ -83,8 +208,12 @@ function Lista({ aba }: { aba: 'conferir' | 'conferido' }) {
               </div>
               <div className="flex flex-col items-end gap-1.5 shrink-0">
                 {l.status === 'aguardando' && (
-                  <span className="text-[11px] font-bold rounded-lg px-2 py-1 border text-amber-200 bg-amber-900/30 border-amber-600/60">⏳ AGUARDANDO COMPROVANTE DO VENDEDOR</span>
+                  <>
+                    <span className="text-[11px] font-bold rounded-lg px-2 py-1 border text-amber-200 bg-amber-900/30 border-amber-600/60">⏳ AGUARDANDO COMPROVANTE DO VENDEDOR</span>
+                    <AnexarPeloFinanceiro vendaId={l.vendaId} onFeito={recarregar} />
+                  </>
                 )}
+                {l.erroLabel && <span className="text-[11px] text-amber-300 max-w-[260px] text-right">⚠ Erro registrado: {l.erroLabel}{l.erroObs ? ` — ${l.erroObs}` : ''}</span>}
                 {l.status === 'anexado' && (l.comprovantes.length > 0 || l.garantia) && (
                   <>
                     {l.garantia ? (
@@ -224,7 +353,7 @@ function Configuracao() {
 }
 
 export default function AdiantamentoPix() {
-  const [tab, setTab] = useState<'conferir' | 'conferido' | 'config'>('conferir')
+  const [tab, setTab] = useState<'conferir' | 'conferido' | 'erros' | 'config'>('conferir')
   const { data: cont } = trpc.adiantamentoPix.contagem.useQuery()
   return (
     <div className="p-6 space-y-4 max-w-4xl">
@@ -236,13 +365,13 @@ export default function AdiantamentoPix() {
         </p>
       </div>
       <div className="flex gap-1 border-b border-dark-700">
-        {(['conferir', 'conferido', 'config'] as const).map((t) => (
+        {(['conferir', 'conferido', 'erros', 'config'] as const).map((t) => (
           <button
             key={t}
             onClick={() => setTab(t)}
             className={`px-3 py-2 text-sm border-b-2 transition-colors ${tab === t ? 'border-gold-500 text-gold-400 font-medium' : 'border-transparent text-dark-400 hover:text-dark-200'}`}
           >
-            {t === 'conferir' ? 'À conferir' : t === 'conferido' ? 'Conferido' : 'Configuração'}
+            {t === 'conferir' ? 'À conferir' : t === 'conferido' ? 'Conferido' : t === 'erros' ? '⚠ Erros' : 'Configuração'}
             {t === 'conferir' && cont && (cont.aConferir > 0 || cont.aguardandoVendedor > 0) && (
               <span className="ml-1.5 text-[11px] text-dark-400">
                 ({cont.aConferir} com comprovante · {cont.aguardandoVendedor} esperando vendedor)
@@ -253,6 +382,7 @@ export default function AdiantamentoPix() {
       </div>
       {tab === 'conferir' && <Lista aba="conferir" />}
       {tab === 'conferido' && <Lista aba="conferido" />}
+      {tab === 'erros' && <Erros />}
       {tab === 'config' && <Configuracao />}
     </div>
   )

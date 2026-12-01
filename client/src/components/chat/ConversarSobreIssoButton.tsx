@@ -7,7 +7,7 @@ import Modal from '../ui/Modal'
 import ChatJanela from './ChatJanela'
 import PessoaPicker from './PessoaPicker'
 
-type TipoOrigem = 'lead' | 'cliente' | 'pedido' | 'visita' | 'consulta_credito' | 'expedicao'
+type TipoOrigem = 'lead' | 'cliente' | 'pedido' | 'visita' | 'consulta_credito' | 'pix_comprovante' | 'expedicao'
 
 // Botão de zero fricção: clica e já abre a conversa vinculada a ESTE
 // registro (cria na hora se ainda não existir) — sem formulário, sem

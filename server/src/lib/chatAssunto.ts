@@ -1,6 +1,6 @@
 import { and, eq, inArray, or, sql } from 'drizzle-orm'
 import { db } from '../db/client.js'
-import { clientes, expedicaoPedidos, leads, ordens, solicitacoesCredito, visitas } from '../db/schema.js'
+import { clientes, expedicaoPedidos, leads, ordens, solicitacoesCredito, vendas, visitas } from '../db/schema.js'
 
 // "Do que se trata" cada conversa, pra lista e o topo da conversa (João,
 // 2026-11-27: "pro vendedor e pros outros gerentes é difícil entender do que
@@ -35,6 +35,7 @@ export async function assuntosDasConversas(conversas: Conv[]): Promise<Map<numbe
   const idsCliente = porIds<number>(conversas, 'cliente')
   const idsCredito = porIds<number>(conversas, 'consulta_credito')
   const idsPedido = porIds<number>(conversas, 'pedido')
+  const idsPix = porIds<number>(conversas, 'pix_comprovante')
   const idsVisita = porIds<number>(conversas, 'visita')
   const idsLead = porIds<number>(conversas, 'lead')
   const entries = porIds<number>(conversas, 'expedicao')
@@ -43,7 +44,9 @@ export async function assuntosDasConversas(conversas: Conv[]): Promise<Map<numbe
     ? await db.select({ id: solicitacoesCredito.id, clienteId: solicitacoesCredito.clienteId }).from(solicitacoesCredito).where(inArray(solicitacoesCredito.id, idsCredito))
     : []
   const pedidos = idsPedido.length ? await db.select({ id: ordens.id, clienteId: ordens.clienteId }).from(ordens).where(inArray(ordens.id, idsPedido)) : []
-  const todosClientes = [...new Set([...idsCliente, ...creditos.map((c) => c.clienteId).filter((x): x is number => !!x), ...pedidos.map((p) => p.clienteId).filter((x): x is number => !!x)])]
+  const vendasPix = idsPix.length ? await db.select({ id: vendas.id, clienteId: vendas.clienteId }).from(vendas).where(inArray(vendas.id, idsPix)) : []
+  const pixPorId = new Map(vendasPix.map((v) => [v.id, v.clienteId]))
+  const todosClientes = [...new Set([...vendasPix.map((v) => v.clienteId), ...idsCliente, ...creditos.map((c) => c.clienteId).filter((x): x is number => !!x), ...pedidos.map((p) => p.clienteId).filter((x): x is number => !!x)])]
   const cadastros = todosClientes.length
     ? await db.select({ id: clientes.id, razaoSocial: clientes.razaoSocial, codigo: clientes.codigo }).from(clientes).where(inArray(clientes.id, todosClientes))
     : []
@@ -81,6 +84,7 @@ export async function assuntosDasConversas(conversas: Conv[]): Promise<Map<numbe
     let cliId: number | null | undefined = null
     if (c.tipoOrigem === 'cliente') cliId = c.idOrigem
     else if (c.tipoOrigem === 'consulta_credito') cliId = credPorId.get(c.idOrigem)
+    else if (c.tipoOrigem === 'pix_comprovante') cliId = pixPorId.get(c.idOrigem)
     else if (c.tipoOrigem === 'pedido') {
       cliId = pedPorId.get(c.idOrigem)
       a.pedidoSap = `#${c.idOrigem}`

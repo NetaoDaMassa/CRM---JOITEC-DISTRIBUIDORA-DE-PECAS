@@ -186,8 +186,8 @@ export async function avisarVendedorPix(vendaId: number): Promise<void> {
       vendedorId: v.vendedorId,
       clienteId: v.clienteId,
       type: 'pix_comprovante',
-      title: 'Anexe o comprovante do PIX',
-      message: `${cli?.razaoSocial ?? 'Cliente'}${v.numeroPedido ? ` · pedido ${v.numeroPedido}` : ''} é ${pix.tipo === 'entrada_boleto' ? 'entrada + boleto' : 'à vista'}: anexe o comprovante no card, senão NÃO SAI NOTA e a expedição NÃO TERMINA.`,
+      title: `Anexe o comprovante do PIX — ${cli?.razaoSocial ?? 'Cliente'}`,
+      message: `${v.numeroPedido ? `Pedido ${v.numeroPedido} · ` : ''}venda ${pix.tipo === 'entrada_boleto' ? 'com entrada + boleto' : 'à vista'}. Sem o comprovante este pedido NÃO SERÁ FATURADO: fica travado até você anexar no card do cliente.`,
     })
   } catch (e) {
     console.error('[pix] aviso ao vendedor falhou', e)

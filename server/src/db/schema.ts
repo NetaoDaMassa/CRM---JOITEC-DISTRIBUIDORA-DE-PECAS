@@ -4436,7 +4436,7 @@ export const chatConversas = sqliteTable(
   {
     id: integer('id').primaryKey({ autoIncrement: true }),
     tipoOrigem: text('tipo_origem', {
-      enum: ['lead', 'cliente', 'pedido', 'visita', 'consulta_credito', 'expedicao', 'direta', 'grupo'],
+      enum: ['lead', 'cliente', 'pedido', 'visita', 'consulta_credito', 'pix_comprovante', 'expedicao', 'direta', 'grupo'],
     }).notNull(),
     // Null quando tipoOrigem = 'direta' ou 'grupo' (conversas sem vínculo com
     // registro, só entre pessoas). Pra todo o resto é o id do registro de
@@ -5740,6 +5740,13 @@ export const adiantamentosPix = sqliteTable(
     // 'garantia' = vendedor avisou que não vai ter comprovante (venda de
     // garantia). Conta como "enviado": o financeiro ainda confere.
     semComprovanteMotivo: text('sem_comprovante_motivo'),
+    // Erro do processo (João, 2026-12-01): o vendedor não anexou no card e
+    // mandou pela conversa com a Rubia — o financeiro anexa por ele e
+    // registra o erro pra melhorar o processo. null = sem erro.
+    erroTipo: text('erro_tipo'),
+    erroObs: text('erro_obs'),
+    erroEm: text('erro_em'),
+    erroPor: integer('erro_por').references(() => users.id, { onDelete: 'set null' }),
     createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
   },
   (t) => ({
