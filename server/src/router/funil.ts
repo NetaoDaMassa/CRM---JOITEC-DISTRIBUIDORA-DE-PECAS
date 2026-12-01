@@ -108,6 +108,30 @@ async function buscarFunilComFiltro(filtroFunil: SQL, ctxUserId: number, ctxIsAd
   const funilIds = funis.map((f) => f.id)
   // Adiantamento PIX: situação do comprovante de cada venda à vista/entrada.
   const pixPorVenda = await pixDasVendas(funis.flatMap((f) => f.vendas))
+  // PIX que ficou sem comprovante no card do MÊS PASSADO: na virada do mês o
+  // cliente ganha card novo e a venda (e o campo de anexar) ficava presa no
+  // card antigo, que o Kanban não mostra mais. Caso AARCAMPTEC (Sarah),
+  // pedido 9955 de 26/11 → card de dezembro sem o campo (João, 2026-12-01).
+  const pixAnteriorPorCliente = new Map<number, { venda: (typeof vendasAnteriores)[number]; pix: NonNullable<ReturnType<typeof pixPorVenda.get>> }[]>()
+  const clienteIdsCards = [...new Set(funis.map((f) => f.clienteId))]
+  const vendasAnteriores = clienteIdsCards.length
+    ? await db
+        .select()
+        .from(vendas)
+        .innerJoin(funilMensal, eq(funilMensal.id, vendas.funilMensalId))
+        .where(and(inArray(vendas.clienteId, clienteIdsCards), isNull(vendas.deletedAt), sql`${funilMensal.mesReferencia} < ${mes}`))
+        .then((r) => r.map((x) => x.vendas))
+    : []
+  if (vendasAnteriores.length) {
+    const pixAnt = await pixDasVendas(vendasAnteriores)
+    for (const v of vendasAnteriores) {
+      const p = pixAnt.get(v.id)
+      if (!p || p.status !== 'aguardando') continue
+      const l = pixAnteriorPorCliente.get(v.clienteId) ?? []
+      l.push({ venda: v, pix: p })
+      pixAnteriorPorCliente.set(v.clienteId, l)
+    }
+  }
   // Etiqueta "chegou na carteira" (transferido / novo / cadastro aprovado).
   const chegadas = await chegadasNaCarteira(funis.map((f) => ({ clienteId: f.clienteId, vendedorId: f.vendedorId })))
   const contatos = funilIds.length
@@ -364,6 +388,22 @@ async function buscarFunilComFiltro(filtroFunil: SQL, ctxUserId: number, ctxIsAd
       numeroNotaFiscal: v.numeroNotaFiscal,
       pedidoSapEntry: v.pedidoSapEntry,
       pix: pixPorVenda.get(v.id) ?? null,
+    })),
+    // Vendas de meses anteriores ainda esperando o comprovante do PIX (não
+    // entram no valor do mês — só pra dar pra anexar daqui).
+    pixPendentesAnteriores: (pixAnteriorPorCliente.get(f.clienteId) ?? []).map(({ venda: v, pix }) => ({
+      id: v.id,
+      valorFechado: v.valorFechado,
+      condicaoPagamento: v.condicaoPagamento,
+      pdfPedidoPath: v.pdfPedidoPath,
+      dataFechamento: v.dataFechamento,
+      tipoComprovante: v.tipoComprovante,
+      faturado: v.faturado,
+      numeroPedido: v.numeroPedido,
+      convertidoParaOrdemId: v.convertidoParaOrdemId,
+      numeroNotaFiscal: v.numeroNotaFiscal,
+      pedidoSapEntry: v.pedidoSapEntry,
+      pix: pix as typeof pix | null,
     })),
     valorFechadoTotal: f.vendas.reduce((soma, v) => soma + v.valorFechado, 0),
     carregadoMesAnterior: f.carregadoMesAnterior,

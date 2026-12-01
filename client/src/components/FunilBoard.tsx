@@ -975,7 +975,7 @@ export default function FunilBoard({
                       </div>
                       {card.chegouNaCarteira && <EtiquetaChegada chegada={card.chegouNaCarteira} />}
                       {(() => {
-                        const semComprovante = card.vendas.filter((v) => v.pix?.status === 'aguardando')
+                        const semComprovante = [...card.vendas, ...(card.pixPendentesAnteriores ?? [])].filter((v) => v.pix?.status === 'aguardando')
                         if (semComprovante.length)
                           return (
                             <p
@@ -2268,6 +2268,22 @@ function CardModal({
           >
             📄 Ver proposta/orçamento anexado
           </a>
+        )}
+
+        {(card.pixPendentesAnteriores ?? []).length > 0 && (
+          <div className="border-t border-dark-700 pt-4 space-y-2">
+            <h3 className="text-sm font-semibold text-amber-200">🧾 PIX de venda do mês passado esperando comprovante</h3>
+            {card.pixPendentesAnteriores.map((v) => (
+              <div key={v.id} className="bg-dark-900/40 rounded-lg px-3 py-1.5 space-y-1.5">
+                <div className="flex items-center justify-between text-sm gap-2">
+                  <span className="text-dark-100">{formatarMoeda(v.valorFechado)}</span>
+                  <span className="text-xs text-dark-400">{v.numeroPedido ? `pedido ${v.numeroPedido}` : v.condicaoPagamento || '—'}</span>
+                  <span className="text-xs text-dark-500">{new Date(v.dataFechamento.replace(' ', 'T') + 'Z').toLocaleDateString('pt-BR')}</span>
+                </div>
+                <ComprovantePix venda={v} onMudou={invalidarTudo} />
+              </div>
+            ))}
+          </div>
         )}
 
         {(card.etapa === 'fechado' || card.etapa === 'faturamento') && (
