@@ -78,6 +78,7 @@ function duracao(min: number): string {
   return min < 60 ? `${min} min` : `${Math.floor(min / 60)}h${String(min % 60).padStart(2, '0')}`
 }
 function corPrazo(p: Pedido): string {
+  if (p.balcao) return 'bg-sky-900/30 text-sky-300 claro:text-sky-800'
   if (p.etapa === 'coletado') return p.noPrazo ? 'bg-green-900/30 text-green-300' : 'bg-red-900/30 text-red-300'
   if (p.horasRestantes < 0) return 'bg-red-900/40 text-red-200'
   if (p.horasRestantes < 12) return 'bg-amber-900/30 text-amber-200'
@@ -101,11 +102,14 @@ type AlertaColeta = 'agendar' | 'atrasada'
 function alertaColeta(p: Pedido): AlertaColeta | null {
   if (p.pausadoEm) return null
   if ((p.etapa === 'nf' || p.etapa === 'agendamento') && p.nfNumero) return 'agendar'
-  if (coletaAtrasada(p)) return 'atrasada'
+  if (coletaAtrasada(p) && !p.balcao) return 'atrasada'
   return null
 }
 const ADIAR_AVISO_MIN = 15
+// Cliente balcão/retira (João, 2026-12-01): sem prazo de 48h — o cliente vem
+// buscar quando quiser. Reconhecido pela transportadora ou pela observação.
 function textoPrazo(p: Pedido): string {
+  if (p.balcao) return p.etapa === 'coletado' ? 'balcão · retirado' : 'balcão · sem prazo'
   if (p.etapa === 'coletado') return p.noPrazo ? 'no prazo' : 'fora do prazo'
   const h = p.horasRestantes
   return h < 0 ? `atrasado ${Math.round(-h)}h` : `faltam ${Math.round(h)}h`
@@ -783,7 +787,7 @@ function PedidoModal({ pedido: p, colaboradores, onClose }: { pedido: Pedido; co
       : []),
     { nome: 'NF (SAP)', feito: !!p.nfNumero, texto: p.nfNumero ? `NF ${p.nfNumero} · ${hora(p.nfEmissao)}` : 'aguardando' },
     { nome: 'Agendamento', feito: !!p.agendadoEm, texto: p.agendadoEm ? `${agendaBr(p.coletaAgendada)} · ${p.transportadora ?? ''}` : p.nfNumero ? 'pronto p/ agendar' : 'depois da NF' },
-    { nome: 'Coleta', feito: !!p.coletadoEm, texto: p.coletadoEm ? `${hora(p.coletadoEm)} · ${p.noPrazo ? 'no prazo' : 'fora do prazo'}` : `prazo ${hora(p.prazoLimite.replace('T', ' ').slice(0, 19))}` },
+    { nome: 'Coleta', feito: !!p.coletadoEm, texto: p.balcao ? (p.coletadoEm ? `${hora(p.coletadoEm)} · balcão (sem prazo)` : 'balcão · sem prazo (cliente retira)') : p.coletadoEm ? `${hora(p.coletadoEm)} · ${p.noPrazo ? 'no prazo' : 'fora do prazo'}` : `prazo ${hora((p.prazoLimite ?? '').replace('T', ' ').slice(0, 19))}` },
   ]
 
   return (
@@ -1499,7 +1503,7 @@ function ColetadosLista({ onAbrir }: { onAbrir: (p: Pedido) => void }) {
                 {p.finalizadoManual ? (
                   <span className="text-[11px] font-semibold rounded px-1.5 py-0.5 bg-dark-700 text-dark-300">finalizado na mão</span>
                 ) : (
-                  <span className={`text-[11px] font-semibold rounded px-1.5 py-0.5 ${p.noPrazo ? 'bg-green-900/30 text-green-300' : 'bg-red-900/30 text-red-300'}`}>{p.noPrazo ? 'no prazo' : 'fora do prazo'}</span>
+                  <span className={`text-[11px] font-semibold rounded px-1.5 py-0.5 ${corPrazo(p)}`}>{textoPrazo(p)}</span>
                 )}
               </div>
             </button>

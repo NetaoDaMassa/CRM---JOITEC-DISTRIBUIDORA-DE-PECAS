@@ -13,7 +13,7 @@ import { vendedoresAutomacaoSap } from '../lib/sapSyncItens.js'
 import { kitsDosItens, type ComponenteKit } from '../lib/sapKits.js'
 import { fotosDosItens } from '../lib/fotosProdutos.js'
 import { getConfigTexto, setConfig } from '../lib/configuracoes.js'
-import { horasUteisEntre, prazoLimiteExpedicao } from '../lib/expedicaoPrazo.js'
+import { ehRetiraBalcao, horasUteisEntre, prazoLimitePedido } from '../lib/expedicaoPrazo.js'
 import { ROTULO_PAUSA, TIPOS_PAUSA, vendedoresComProblemas } from '../lib/expedicaoVendedores.js'
 import { agendamentosPorCard, type AgendamentoColeta } from '../lib/expedicaoAgendamentos.js'
 import { ETAPAS_CONFERE_TUBO, SQL_EH_TUBO, ehTubo, lerCodigoColeta, tuboNaNf, pedidoSoTubos, SQL_PEDIDO_SO_TUBOS } from '../lib/expedicaoTubos.js'
@@ -51,7 +51,8 @@ const campos = {
 // SQLite "YYYY-MM-DD HH:MM:SS" (UTC) → ms.
 const ms = (s: string | null) => (s ? Date.parse(`${s.replace(' ', 'T')}Z`) : NaN)
 // 48h contando só dia útil (fim de semana e feriado não contam) — ver lib/expedicaoPrazo.ts.
-const prazoLimite = (inicio: string) => prazoLimiteExpedicao(inicio)
+// Cliente balcão/retira não tem prazo (Infinity) — ver ehRetiraBalcao.
+const prazoLimite = prazoLimitePedido
 
 export const TIPOS_ERRO = ['faltou', 'sobrou', 'trocado', 'quantidade', 'avaria', 'outro', 'volume_ficou', 'envio_errado', 'nao_despachado', 'etiqueta_errada', 'embalagem_mal_feita'] as const
 
@@ -213,7 +214,7 @@ async function jornadaPorCodigos(
   const agora = Date.now()
   for (const p of exp) {
     const tentativas = agendamentos.get(p.id) ?? []
-    const atrasado = p.etapa !== 'coletado' && !p.historico && agora > prazoLimite(p.inicioPrazo)
+    const atrasado = p.etapa !== 'coletado' && !p.historico && agora > prazoLimite(p)
     const nf = p.nfNumero ? `NF ${p.nfNumero}` : null
     const [texto, detalhe] = ((): [string, string | null] => {
       // Histórico (picking já fechado no SAP quando entrou, ou "finalizar já
@@ -390,7 +391,7 @@ async function comCalculos(empresaId: number, pedidos: (typeof expedicaoPedidos.
   const naFila = pedidos.filter((p) => p.etapa !== 'coletado' && p.clienteCodigo)
   const agora = Date.now()
   return pedidos.map((p) => {
-    const limite = prazoLimite(p.inicioPrazo)
+    const limite = prazoLimite(p)
     return {
       ...p,
       clienteIsento: clienteIsento(p.clienteCodigo),
@@ -414,9 +415,11 @@ async function comCalculos(empresaId: number, pedidos: (typeof expedicaoPedidos.
       tubosFaltando: tubosFaltando.get(p.id) ?? 0,
       soTubos: soTubos.has(p.id),
       agendamentos: agendamentos.get(p.id) ?? [],
-      prazoLimite: new Date(limite).toISOString(),
-      horasRestantes: Math.round(horasUteisEntre(p.coletadoEm ? ms(p.coletadoEm) : agora, limite) * 10) / 10,
-      noPrazo: p.coletadoEm ? ms(p.coletadoEm) <= limite : null,
+      // Balcão: sem prazo — horasRestantes alto pra nunca virar "atrasado".
+      balcao: !Number.isFinite(limite),
+      prazoLimite: Number.isFinite(limite) ? new Date(limite).toISOString() : null,
+      horasRestantes: Number.isFinite(limite) ? Math.round(horasUteisEntre(p.coletadoEm ? ms(p.coletadoEm) : agora, limite) * 10) / 10 : 9999,
+      noPrazo: p.coletadoEm && Number.isFinite(limite) ? ms(p.coletadoEm) <= limite : null,
     }
   })
 }
@@ -1408,7 +1411,7 @@ export const expedicaoRouter = router({
             return [p.agendadoEm ?? p.nfEmissao ?? p.embalagemFim, null]
         }
       })()
-      const limite = prazoLimite(p.inicioPrazo)
+      const limite = prazoLimite(p)
       return {
         id: p.id,
         coluna: coluna(p.etapa),
@@ -1478,13 +1481,13 @@ export const expedicaoRouter = router({
         liberados: dela.filter((p) => (p.etapa === 'nf' || p.etapa === 'agendamento') && !!p.nfNumero).length,
         coleta: col('coleta').length,
         coletadosHoje: coletadosHoje.length,
-        noPrazoHoje: coletadosHoje.filter((p) => ms(p.coletadoEm) <= prazoLimite(p.inicioPrazo)).length,
-        atrasados: dela.filter((p) => agora > prazoLimite(p.inicioPrazo)).length,
+        noPrazoHoje: coletadosHoje.filter((p) => ms(p.coletadoEm) <= prazoLimite(p)).length,
+        atrasados: dela.filter((p) => agora > prazoLimite(p)).length,
         pausados: dela.filter((p) => !!p.pausadoEm).length,
         emAndamento: dela.length,
         // Notas que o Financeiro precisa emitir: embalado, sem NF ainda.
         notasAguardando: aguardandoNf
-          .map((p) => ({ pedido: p.pedidosSap, cliente: p.clienteNome ?? '', desde: p.embalagemFim, volumes: p.volumes, atrasado: agora > prazoLimite(p.inicioPrazo) }))
+          .map((p) => ({ pedido: p.pedidosSap, cliente: p.clienteNome ?? '', desde: p.embalagemFim, volumes: p.volumes, atrasado: agora > prazoLimite(p) }))
           .sort((a, b) => (a.desde ?? '').localeCompare(b.desde ?? '')),
       }
     })
@@ -1550,7 +1553,7 @@ export const expedicaoRouter = router({
     })
     const semana = dias.map((dia) => {
       const doDia = pedidos.filter((p) => p.etapa === 'coletado' && p.coletadoEm && diaBr(p.coletadoEm) === dia)
-      return { dia, coletados: doDia.length, noPrazo: doDia.filter((p) => ms(p.coletadoEm) <= prazoLimite(p.inicioPrazo)).length }
+      return { dia, coletados: doDia.length, noPrazo: doDia.filter((p) => ms(p.coletadoEm) <= prazoLimite(p)).length }
     })
 
     return {
@@ -1747,8 +1750,9 @@ export const expedicaoRouter = router({
         }
       })
 
-      const coletados = pedidos.filter((p) => dentro(p.coletadoEm))
-      const noPrazo = coletados.filter((p) => ms(p.coletadoEm) <= prazoLimite(p.inicioPrazo)).length
+      // Balcão fica fora do "% no prazo" e do tempo médio (cliente retira quando quer).
+      const coletados = pedidos.filter((p) => dentro(p.coletadoEm) && !ehRetiraBalcao(p))
+      const noPrazo = coletados.filter((p) => ms(p.coletadoEm) <= prazoLimite(p)).length
       const horas = coletados.map((p) => (ms(p.coletadoEm) - ms(p.inicioPrazo)) / 3600_000)
       return {
         linhas: linhas.filter((l) => l.ativo || l.pedidos > 0),

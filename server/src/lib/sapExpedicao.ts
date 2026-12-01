@@ -8,7 +8,7 @@ import { vendedoresAutomacaoSap } from './sapSyncItens.js'
 import { slugDoPedidoSap, vendedoresOdinTubosSap } from './sapVendasAuto.js'
 import { aprenderLocalizacoes } from './sapLocalizacoes.js'
 import { atualizarKits, dadosDaLinha } from './sapKits.js'
-import { prazoLimiteExpedicao } from './expedicaoPrazo.js'
+import { prazoLimitePedido } from './expedicaoPrazo.js'
 import { EMPRESAS_TUBO_NA_NF, SQL_PEDIDO_SO_TUBOS } from './expedicaoTubos.js'
 
 // Fila do Controle do Estoque a partir do SAP (pedido do João, 2026-10-29).
@@ -700,7 +700,7 @@ async function avisarAtrasados(): Promise<number> {
         lte(expedicaoPedidos.inicioPrazo, limite)
       )
     )
-    .then((l) => l.filter((p) => prazoLimiteExpedicao(p.inicioPrazo) <= Date.now()))
+    .then((l) => l.filter((p) => prazoLimitePedido(p) <= Date.now()))
   for (const p of atrasados) {
     const estoque = await db
       .select({ id: users.id })

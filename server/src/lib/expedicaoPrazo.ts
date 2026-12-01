@@ -50,3 +50,28 @@ export function horasUteisEntre(de: number, ate: number): number {
   }
   return (sinal * total) / HORA
 }
+
+// Cliente balcão / cliente retira (João, 2026-12-01): o cliente vem buscar
+// quando quiser — às vezes semanas, meses —, então o pedido NÃO tem prazo de
+// 48h: não fica atrasado, não manda alerta e fica fora do "% no prazo".
+// A transportadora (a digitada no agendamento ou a do SAP) manda: se está
+// preenchida com uma transportadora de verdade, não é balcão. Sem
+// transportadora, vale o que está escrito na observação do SAP/da expedição
+// ("cliente retira", "vem retirar", "balcão"...).
+const RE_BALCAO = /bal[cç][aã]o|\bretir(a|am|ar|ada|ando)\b|vem buscar|vem pegar/i
+export function ehRetiraBalcao(p: {
+  transportadora?: string | null
+  transportadoraSap?: string | null
+  observacaoSap?: string | null
+  observacao?: string | null
+}): boolean {
+  const transp = (p.transportadora || p.transportadoraSap || '').trim()
+  if (transp) return RE_BALCAO.test(transp)
+  return RE_BALCAO.test(`${p.observacaoSap ?? ''} ${p.observacao ?? ''}`)
+}
+
+type PedidoPrazo = Parameters<typeof ehRetiraBalcao>[0] & { inicioPrazo: string }
+// Prazo do pedido: balcão não tem (Infinity = nunca vence).
+export function prazoLimitePedido(p: PedidoPrazo): number {
+  return ehRetiraBalcao(p) ? Infinity : prazoLimiteExpedicao(p.inicioPrazo)
+}

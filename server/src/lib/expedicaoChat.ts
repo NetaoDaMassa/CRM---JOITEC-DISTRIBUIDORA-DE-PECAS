@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 import { db } from '../db/client.js'
 import { clientes, empresas, expedicaoColaboradores, expedicaoErros, expedicaoPedidos, permissoesAdmin, users, vendas } from '../db/schema.js'
-import { prazoLimiteExpedicao } from './expedicaoPrazo.js'
+import { prazoLimitePedido } from './expedicaoPrazo.js'
 import { agendamentosPorCard } from './expedicaoAgendamentos.js'
 
 // "Falar com a expedição" no chat (pedido do João, 2026-11-05): uma conversa
@@ -116,7 +116,7 @@ export async function processoDoPedido(entry: number, verErros: boolean) {
       return i === atual ? 'agora' : 'futuro'
     }
     const nErros = (etapa: string) => errosDoCard.filter((e) => e.etapa === etapa).length
-    const prazoMs = prazoLimiteExpedicao(c.inicioPrazo)
+    const prazoMs = prazoLimitePedido(c)
     return {
       id: c.id,
       pedido: c.pedidosSap,
