@@ -12,8 +12,11 @@ export const metasRouter = router({
     const mesAtual = mesReferenciaAtual()
     // Admin com carteira própria (ex: Pamela na Joitec Automação) também
     // entra na lista de metas — só o superAdmin fica de fora.
+    // Inativo também fica de fora: o diretor (Guilherme Henrique, conta
+    // inativa) aparecia na lista e ganhou meta de outro por engano em
+    // 01/12/2026 (João: "tirar da tela de metas").
     const vendedores = await db.query.users.findMany({
-      where: and(eq(users.empresaId, ctx.empresaId), eq(users.superAdmin, false)),
+      where: and(eq(users.empresaId, ctx.empresaId), eq(users.superAdmin, false), eq(users.isActive, true)),
       orderBy: (u, { asc }) => [asc(u.name)],
     })
 
