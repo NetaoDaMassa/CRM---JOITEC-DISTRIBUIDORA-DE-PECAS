@@ -102,7 +102,12 @@ function feriadosNacionaisDoAno(ano: number): Set<string> {
 // trabalha — não dá pra calcular automático, varia por cidade. Lista curada
 // pelo João (formato "YYYY-MM-DD"); pedido 2026-09-11, vazia até ele passar
 // as datas — atualizar aqui quando chegar a lista.
-const FERIADOS_EXTRAS: string[] = []
+const FERIADOS_EXTRAS: string[] = [
+  // Dezembro/2026: João (01/12) — só 13 dias úteis no mês, trabalha de 01 a
+  // 17/12; o resto do mês (férias coletivas) não conta como dia útil.
+  '2026-12-18', '2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24',
+  '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31',
+]
 
 export function ehDiaNaoUtil(d: Date): boolean {
   const diaSemana = d.getUTCDay()
