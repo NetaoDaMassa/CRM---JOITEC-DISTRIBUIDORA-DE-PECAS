@@ -4970,6 +4970,9 @@ export const expedicaoPedidos = sqliteTable(
     pagamentoStatus: text('pagamento_status', { enum: ['aguardando', 'pago'] }),
     pagamentoAlteradoEm: text('pagamento_alterado_em'),
     pagamentoAlteradoPor: integer('pagamento_alterado_por'),
+    // Comprovante(s) do pagamento anexados pela faturista ao marcar "Pago"
+    // (João, 2026-12-01) — JSON [{path,nome,tipo}]. Vão junto com a NF na Expedição.
+    pagamentoComprovantes: text('pagamento_comprovantes'),
     createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
     updatedAt: text('updated_at').notNull().default(sql`(datetime('now'))`),
   },

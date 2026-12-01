@@ -796,7 +796,7 @@ function PedidoModal({ pedido: p, colaboradores, onClose }: { pedido: Pedido; co
         {p.clienteIsento && <SeloIsento />}
         {p.clienteIsento && p.pagamentoStatus !== 'pago' && (
           <p className="text-sm font-semibold text-amber-100 bg-amber-900/30 border border-amber-500/70 rounded-lg px-3 py-2">
-            💰 CLIENTE ISENTO AGUARDANDO PAGAMENTO — a coleta não agenda nem fecha até o financeiro marcar "Pago" em Faturamento isentos.
+            💰 CLIENTE ISENTO AGUARDANDO PAGAMENTO — a NF não baixa e a coleta não agenda nem fecha até o financeiro marcar "Pago" com o comprovante em Faturamento isentos.
           </p>
         )}
         {p.aguardandoPix && (
@@ -1078,7 +1078,26 @@ function PedidoModal({ pedido: p, colaboradores, onClose }: { pedido: Pedido; co
             <p className="text-xs text-dark-400">
               Nota fiscal <b className="text-green-300">NF {p.nfNumero}</b> — arquivos do SAP
             </p>
-            <NotaSapBotoes endereco={`/expedicao-nota/${p.id}`} />
+            {p.nfBloqueadaIsento ? (
+              // Cliente ISENTO (João, 2026-12-01): NF só baixa depois do "Pago" com comprovante.
+              <p className="text-sm font-semibold rounded-lg border border-amber-600/60 bg-amber-900/30 text-amber-200 px-3 py-2">
+                🔒 NF bloqueada — CLIENTE ISENTO aguardando o financeiro conferir o pagamento e anexar o comprovante.
+              </p>
+            ) : (
+              <NotaSapBotoes endereco={`/expedicao-nota/${p.id}`} />
+            )}
+            {p.clienteIsento && p.pagamentoComprovantes.length > 0 && (
+              <div className="space-y-1">
+                <p className="text-xs text-green-300">✓ Comprovante do pagamento (cliente isento) — vai junto com a NF:</p>
+                <div className="flex flex-wrap gap-2">
+                  {p.pagamentoComprovantes.map((c) => (
+                    <a key={c.path} href={c.path} target="_blank" rel="noreferrer" className="text-sm rounded-lg border border-green-700/50 bg-green-900/20 px-3 py-1.5 text-green-200 hover:bg-green-900/40">
+                      📎 {c.nome}
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
         {p.etapa === 'coletado' && p.agendamentos.length > 0 && (

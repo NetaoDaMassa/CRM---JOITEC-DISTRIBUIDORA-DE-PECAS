@@ -19,6 +19,7 @@ import { agendamentosPorCard, type AgendamentoColeta } from '../lib/expedicaoAge
 import { ETAPAS_CONFERE_TUBO, SQL_EH_TUBO, ehTubo, lerCodigoColeta, tuboNaNf, pedidoSoTubos, SQL_PEDIDO_SO_TUBOS } from '../lib/expedicaoTubos.js'
 import { MSG_TRAVA_PIX, entriesDoCard, pedidosAguardandoPix } from '../lib/adiantamentoPix.js'
 import { noPiloto } from '../lib/pilotoFinanceiro.js'
+import { lerComprovantes } from '../lib/comprovantesIsento.js'
 
 // Controle do Estoque / Expedição — ver expedicaoPedidos em schema.ts. Cada
 // empresa vê só a própria fila e a própria equipe (estoques separados). Os 3
@@ -354,6 +355,9 @@ async function comCalculos(empresaId: number, pedidos: (typeof expedicaoPedidos.
     const daEmpresa = doCodigo.filter((c) => c.empresaId === empresaId)
     return (daEmpresa.length ? daEmpresa : doCodigo).some((c) => c.statusFiscal === 'isento')
   }
+  // NF do isento só baixa depois do "Pago" com comprovante (2026-12-01).
+  const travadosIsento = new Set<number>()
+  for (const p of pedidos) if (p.pagamentoStatus !== 'pago' && clienteIsento(p.clienteCodigo) && p.nfNumero && (await isentoAguardandoPagamento(p))) travadosIsento.add(p.id)
   // Pedido da Odin Tubos tirado pela filial Joitec (sai do estoque 2-REV,
   // nota da Joitec) — selo no card pra equipe saber de onde vem a peça.
   const daJoitec = ids.length
@@ -395,6 +399,8 @@ async function comCalculos(empresaId: number, pedidos: (typeof expedicaoPedidos.
     return {
       ...p,
       clienteIsento: clienteIsento(p.clienteCodigo),
+      nfBloqueadaIsento: travadosIsento.has(p.id),
+      pagamentoComprovantes: lerComprovantes(p.pagamentoComprovantes),
       // 'aguardando' = falta o comprovante; 'anexado' = falta o financeiro conferir.
       aguardandoPix: (p.etapa === 'coletado'
         ? null
@@ -472,10 +478,14 @@ async function travaPix(p: typeof expedicaoPedidos.$inferSelect) {
 // faturista em Faturamento isentos a coleta não agenda nem fecha (João,
 // 2026-11-16 — antes só avisava). Mesma regra do selo CLIENTE ISENTO.
 const EMPRESAS_TRAVA_ISENTO = ['joitec', 'odin-tubos', 'joitec-automacao']
-async function travaIsento(p: typeof expedicaoPedidos.$inferSelect) {
-  if (p.pagamentoStatus === 'pago' || !p.clienteCodigo) return
+// Também trava o download da NF na Expedição (João, 2026-12-01): a NF do
+// isento só sai depois que a faturista marca "Pago" com o comprovante.
+export async function isentoAguardandoPagamento(
+  p: Pick<typeof expedicaoPedidos.$inferSelect, 'pagamentoStatus' | 'clienteCodigo' | 'empresaId' | 'orderEntriesSap'>
+): Promise<boolean> {
+  if (p.pagamentoStatus === 'pago' || !p.clienteCodigo) return false
   const emp = await db.query.empresas.findFirst({ where: eq(empresas.id, p.empresaId), columns: { slug: true } })
-  if (!emp || !EMPRESAS_TRAVA_ISENTO.includes(emp.slug)) return
+  if (!emp || !EMPRESAS_TRAVA_ISENTO.includes(emp.slug)) return false
   // Piloto do financeiro: só trava pedido de vendedor que está no piloto
   // (vendedor da venda ligada ao pedido; sem venda, o dono do cliente).
   const entries = entriesDoCard(p.orderEntriesSap)
@@ -488,13 +498,16 @@ async function travaIsento(p: typeof expedicaoPedidos.$inferSelect) {
         where: and(eq(clientes.empresaId, p.empresaId), isNull(clientes.deletedAt), or(eq(clientes.codigo, p.clienteCodigo), eq(clientes.codigoAntigo, p.clienteCodigo))),
         columns: { vendedorAtualId: true },
       })
-  if (!(await noPiloto(vendaDoPedido?.vendedorId ?? donoCliente?.vendedorAtualId))) return
+  if (!(await noPiloto(vendaDoPedido?.vendedorId ?? donoCliente?.vendedorAtualId))) return false
   const cads = await db
     .select({ empresaId: clientes.empresaId, statusFiscal: clientes.statusFiscal })
     .from(clientes)
     .where(and(isNull(clientes.deletedAt), isNotNull(clientes.statusFiscal), or(eq(clientes.codigo, p.clienteCodigo), eq(clientes.codigoAntigo, p.clienteCodigo))))
   const daEmpresa = cads.filter((c) => c.empresaId === p.empresaId)
-  if ((daEmpresa.length ? daEmpresa : cads).some((c) => c.statusFiscal === 'isento'))
+  return (daEmpresa.length ? daEmpresa : cads).some((c) => c.statusFiscal === 'isento')
+}
+async function travaIsento(p: typeof expedicaoPedidos.$inferSelect) {
+  if (await isentoAguardandoPagamento(p))
     throw new TRPCError({ code: 'BAD_REQUEST', message: 'CLIENTE ISENTO AGUARDANDO PAGAMENTO — a coleta só agenda/fecha depois que o financeiro marcar "Pago" em Faturamento isentos.' })
 }
 

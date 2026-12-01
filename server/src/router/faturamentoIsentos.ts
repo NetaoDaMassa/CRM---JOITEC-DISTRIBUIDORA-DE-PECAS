@@ -6,6 +6,7 @@ import { db } from '../db/client.js'
 import { clientes, empresas, expedicaoPedidos, users, vendas } from '../db/schema.js'
 import { agoraSqlite } from '../lib/dataBr.js'
 import { entriesDoCard } from '../lib/adiantamentoPix.js'
+import { lerComprovantes } from '../lib/comprovantesIsento.js'
 
 // Faturista (Dani, financeiro 2026-11-13): a parte da expedição dos clientes
 // ISENTOS — pedido a pedido, "Aguardando pagamento" ou "Pago". Cross-empresa
@@ -84,6 +85,7 @@ async function pedidosIsentos() {
       pagamentoStatus: p.pagamentoStatus === 'pago' ? ('pago' as const) : ('aguardando' as const),
       pagamentoAlteradoEm: p.pagamentoAlteradoEm,
       pagamentoAlteradoPor: p.pagamentoAlteradoPor ? quem.get(p.pagamentoAlteradoPor) ?? null : null,
+      comprovantes: lerComprovantes(p.pagamentoComprovantes),
     }
   })
 }
@@ -100,14 +102,33 @@ export const faturamentoIsentosRouter = router({
       return { lista, total: { aguardando: todos.filter((p) => p.pagamentoStatus === 'aguardando').length, pago: todos.filter((p) => p.pagamentoStatus === 'pago').length } }
     }),
 
+  // "Pago" = conferido/pago: exige o comprovante (João, 2026-12-01) — é ele
+  // que libera a NF pra baixar na Expedição e vai junto com ela lá.
   marcar: featureProcedure(FEATURE)
-    .input(z.object({ id: z.number(), status: z.enum(['aguardando', 'pago']) }))
+    .input(
+      z.object({
+        id: z.number(),
+        status: z.enum(['aguardando', 'pago']),
+        comprovantes: z
+          .array(z.object({ path: z.string().startsWith('/uploads/'), nome: z.string().max(300), tipo: z.string().max(100).nullish() }))
+          .max(10)
+          .optional(),
+      })
+    )
     .mutation(async ({ ctx, input }) => {
       const p = await db.query.expedicaoPedidos.findFirst({ where: eq(expedicaoPedidos.id, input.id) })
       if (!p) throw new TRPCError({ code: 'NOT_FOUND', message: 'Pedido não encontrado' })
+      const comprovantes = input.comprovantes ?? lerComprovantes(p.pagamentoComprovantes)
+      if (input.status === 'pago' && !comprovantes.length)
+        throw new TRPCError({ code: 'BAD_REQUEST', message: 'Anexe o comprovante do pagamento para marcar como pago.' })
       await db
         .update(expedicaoPedidos)
-        .set({ pagamentoStatus: input.status, pagamentoAlteradoEm: agoraSqlite(), pagamentoAlteradoPor: ctx.user.id })
+        .set({
+          pagamentoStatus: input.status,
+          pagamentoAlteradoEm: agoraSqlite(),
+          pagamentoAlteradoPor: ctx.user.id,
+          pagamentoComprovantes: comprovantes.length ? JSON.stringify(comprovantes) : null,
+        })
         .where(eq(expedicaoPedidos.id, p.id))
       return { ok: true }
     }),

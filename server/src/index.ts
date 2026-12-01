@@ -15,6 +15,7 @@ import { and, eq, isNull, sql } from 'drizzle-orm'
 import { podeOuvirLigacao } from './router/pabx.js'
 import { contabilidadeArquivos, adminEmpresasExtras, pabxLigacoesProcessadas, marketingArquivos, propostaArquivos, instagramAccounts, googleDriveConexao, users as usersTabela, expedicaoPedidos, expedicaoFotos, empresas, vendas, clientes, funilMensal, itemFotos, ordens, ordemFaturamento } from './db/schema.js'
 import { temFeature } from './router/_base.js'
+import { isentoAguardandoPagamento } from './router/expedicao.js'
 import { podeTrocarFotoProduto } from './router/fotosProdutos.js'
 import { semearFotosCatalogo } from './lib/fotosProdutos.js'
 import { baixarArquivoNotaSap, baixarArquivoNotaDoPedidoSap, FILIAL_SAP_POR_SLUG, type ArquivoNota } from './lib/sapDanfe.js'
@@ -701,10 +702,15 @@ app.get('/expedicao-nota/:id', async (req, res) => {
   const empresaId = await resolverEmpresaId(user, req.headers['x-empresa-id'])
   const pedido = await db.query.expedicaoPedidos.findFirst({
     where: and(eq(expedicaoPedidos.id, Number(req.params.id)), eq(expedicaoPedidos.empresaId, empresaId ?? -1)),
-    columns: { nfNumero: true, empresaId: true, orderEntriesSap: true },
+    columns: { nfNumero: true, empresaId: true, orderEntriesSap: true, clienteCodigo: true, pagamentoStatus: true },
   })
   if (!pedido) return res.status(404).json({ error: 'Pedido não encontrado' })
   if (!pedido.nfNumero) return res.status(404).json({ error: 'Esse pedido ainda não tem NF' })
+  // Cliente ISENTO: a NF só sai depois que o financeiro marca "Pago" com o
+  // comprovante em Faturamento isentos (João, 2026-12-01).
+  if (await isentoAguardandoPagamento(pedido)) {
+    return res.status(403).json({ error: 'CLIENTE ISENTO AGUARDANDO PAGAMENTO — a NF libera quando o financeiro marcar "Pago" com o comprovante em Faturamento isentos.' })
+  }
   // A filial vem do pedido do SAP (2026-11-16): Odin Automação fatura pela
   // filial da Joitec e pedido da Odin Tubos às vezes sai pela Joitec — a
   // empresa do card não diz de qual filial é a nota.
