@@ -15,12 +15,13 @@ import path from 'path'
 import pino from 'pino'
 // Baileys 7 só aqui (a sessão dos avisos continua na 6.7): com a 6.7 o WhatsApp
 // aceitava o QR e derrubava o aparelho logo depois de conectar (2026-11-25).
-import makeWASocket, { BufferJSON, fetchLatestBaileysVersion, DisconnectReason, Browsers, type WASocket } from 'baileys7'
+import makeWASocket, { BufferJSON, DisconnectReason, Browsers, type WASocket } from 'baileys7'
 import { and, eq, inArray } from 'drizzle-orm'
 import { db } from '../../db/client.js'
 import { users, notifications, leadWhatsappMensagens } from '../../db/schema.js'
 import { getConfigBool, getConfigTexto, setConfig } from '../configuracoes.js'
 import { useAuthAtomico, loginValido } from './authAtomico.js'
+import { versaoWhatsapp, esquecerVersao } from './versaoWhatsapp.js'
 import { extrairMensagem, registrarMensagem, numeroDoJid, consertarLeadsSemNumero } from './capturaLeads.js'
 
 export type EstadoCaptura = 'desligada' | 'desconectado' | 'conectando' | 'aguardando_qr' | 'conectado'
@@ -125,7 +126,7 @@ async function abrir(s: Sessao): Promise<void> {
   s.estado = 'conectando'
   const { state, saveCreds } = await useAuthAtomico(dir, (m) => log(s, m, true))
   let version: [number, number, number] | undefined
-  try { version = (await fetchLatestBaileysVersion()).version } catch { version = undefined }
+  version = await versaoWhatsapp()
 
   const sock = makeWASocket({
     auth: state,
@@ -176,6 +177,7 @@ async function abrir(s: Sessao): Promise<void> {
         if (s.quedas.length > 20) s.quedas.shift()
       }
       const codigo = (u.lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)?.output?.statusCode
+      if (codigo === 405) esquecerVersao()
       const erro = u.lastDisconnect?.error as { message?: string; data?: unknown } | undefined
       const detalhe = `${erro?.message || ''} ${erro?.data ? JSON.stringify(erro.data).slice(0, 300) : ''}`.trim()
       if (s.parando) { s.estado = 'desligada'; return }

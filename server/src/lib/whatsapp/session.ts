@@ -18,11 +18,11 @@ import path from 'path'
 import pino from 'pino'
 import makeWASocket, {
   useMultiFileAuthState,
-  fetchLatestBaileysVersion,
   DisconnectReason,
   type WASocket,
 } from 'baileys'
 import qrcode from 'qrcode-terminal'
+import { versaoWhatsapp } from './versaoWhatsapp.js'
 import { variantesBr } from './telefone.js'
 
 type Estado = 'desconectado' | 'conectando' | 'conectado'
@@ -73,13 +73,8 @@ async function iniciar(): Promise<void> {
   const { state, saveCreds } = await useMultiFileAuthState(dir)
 
   let version: [number, number, number] | undefined
-  try {
-    version = (await fetchLatestBaileysVersion()).version
-  } catch {
-    // sem internet pra checar a versão do WhatsApp Web — o Baileys usa a
-    // versão embutida dele. Não é erro fatal.
-    version = undefined
-  }
+  // Mesma versão que o web.whatsapp.com publica (ver versaoWhatsapp.ts).
+  version = await versaoWhatsapp()
 
   sock = makeWASocket({
     auth: state,
