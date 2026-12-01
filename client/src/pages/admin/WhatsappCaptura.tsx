@@ -156,13 +156,14 @@ export default function WhatsappCaptura() {
               <p className="text-xs text-dark-500">Últimas quedas: {p.quedas.map((q) => `${quando(q.de)} → ${q.ate ? quando(q.ate) : 'ainda fora'}`).join(' · ')}</p>
             )}
 
-            {p.perdidas?.qtd > 0 && (
-              <div className="rounded-xl border border-emerald-500/50 bg-emerald-500/10 p-3 flex flex-wrap items-center gap-3">
-                <p className="text-sm text-emerald-200 flex-1 min-w-[220px]">
-                  📥 <b>{p.perdidas.recebidas} mensagem(ns)</b> de {p.perdidas.conversas} conversa(s) chegaram enquanto a captura estava fora
-                  {p.perdidas.de && <> ({quando(p.perdidas.de)} → {quando(p.perdidas.ate!)})</>}. Ainda não estão nos leads.
+            {p.ativa && (
+              <div className={`rounded-xl border p-3 flex flex-wrap items-center gap-3 ${p.perdidas?.recebidas > 0 ? 'border-emerald-500/50 bg-emerald-500/10' : 'border-dark-600 bg-dark-900/40'}`}>
+                <p className={`text-sm flex-1 min-w-[220px] ${p.perdidas?.recebidas > 0 ? 'text-emerald-200' : 'text-dark-400'}`}>
+                  {p.perdidas?.recebidas > 0
+                    ? <>📥 <b>{p.perdidas.recebidas} mensagem(ns)</b> de {p.perdidas.conversas} conversa(s) chegaram enquanto a captura estava fora{p.perdidas.de && <> ({quando(p.perdidas.de)} → {quando(p.perdidas.ate!)})</>}. Ainda não estão nos leads.</>
+                    : <>📥 Nenhuma mensagem perdida para buscar. Se a captura cair e vocês lerem o QR de novo, as mensagens que chegaram enquanto estava fora aparecem aqui (até 3 dias).</>}
                 </p>
-                <Button loading={recuperar.isPending} disabled={p.estado !== 'conectado'} onClick={() => recuperar.mutate({ empresaId })}>
+                <Button variant={p.perdidas?.recebidas > 0 ? 'primary' : 'secondary'} loading={recuperar.isPending} disabled={p.estado !== 'conectado' || !(p.perdidas?.qtd > 0)} onClick={() => recuperar.mutate({ empresaId })}>
                   Buscar mensagens que chegaram enquanto estava fora
                 </Button>
               </div>
