@@ -30,6 +30,12 @@ const normalizar = (t: string) =>
     .split(/\s+/)
     .filter((p) => p.length > 2)
 
+const semAcento = (t: string) =>
+  t
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+
 const classeSelect = 'h-9 bg-dark-800 border border-dark-600 rounded-lg text-sm text-dark-100 px-2 max-w-60 focus:outline-none focus:border-gold-500'
 
 export default function ClientesSap() {
@@ -42,6 +48,8 @@ export default function ClientesSap() {
   // "Ligar a outro cadastro": código do SAP escolhido + texto da busca.
   const [ligarOutro, setLigarOutro] = useState<{ codigo: string; nome: string } | null>(null)
   const [buscaCadastro, setBuscaCadastro] = useState('')
+  // Busca nas listas (pedido do João, 2026-12-02: muitos cadastros novos do SAP).
+  const [busca, setBusca] = useState('')
 
   const utils = trpc.useUtils()
   const comVenda = trpc.clientesSap.comVenda.useQuery(undefined, { staleTime: 5 * 60_000, retry: false })
@@ -64,8 +72,24 @@ export default function ClientesSap() {
   const achados = trpc.clientesSap.buscarCadastro.useQuery({ busca: buscaCadastro }, { enabled: !!ligarOutro && buscaCadastro.trim().length >= 2, staleTime: 30_000 })
   const ocupado = cadastrar.isPending || ligarCodigo.isPending || ignorar.isPending
 
-  const listaVenda = (comVenda.data?.lista ?? []).filter((c) => verIgnorados || !c.ignorado)
-  const listaNovos = (novos.data?.lista ?? []).filter((c) => verIgnorados || !c.ignorado)
+  const casaBusca = useMemo(() => {
+    const termo = semAcento(busca.trim())
+    const digitos = busca.replace(/\D/g, '')
+    if (!termo) return () => true
+    return (c: { codigo: string; nome: string; cnpj: string | null; cidade: string | null; vendedorSapNome: string; pedidos?: string[] }) => {
+      const texto = semAcento([c.codigo, c.nome, c.cnpj ?? '', c.cidade ?? '', c.vendedorSapNome, ...(c.pedidos ?? [])].join(' '))
+      if (texto.includes(termo)) return true
+      // Só números: acha "12488" em "C012488" e CNPJ digitado sem pontuação.
+      if (digitos.length >= 3 && digitos === busca.trim().replace(/[.\-/\s]/g, '')) {
+        return c.codigo.replace(/\D/g, '').replace(/^0+/, '').includes(digitos.replace(/^0+/, '')) || (c.cnpj ?? '').replace(/\D/g, '').includes(digitos) || (c.pedidos ?? []).some((p) => p.includes(digitos))
+      }
+      return false
+    }
+  }, [busca])
+  const listaVendaTodos = (comVenda.data?.lista ?? []).filter((c) => verIgnorados || !c.ignorado)
+  const listaNovosTodos = (novos.data?.lista ?? []).filter((c) => verIgnorados || !c.ignorado)
+  const listaVenda = listaVendaTodos.filter(casaBusca)
+  const listaNovos = listaNovosTodos.filter(casaBusca)
   const pendVenda = (comVenda.data?.lista ?? []).filter((c) => !c.ignorado)
   const pendNovos = (novos.data?.lista ?? []).filter((c) => !c.ignorado)
   const opcoesVendedor = (vendedores ?? []).filter((v) => (v as { canalVenda?: string }).canalVenda !== 'nenhum')
@@ -253,6 +277,31 @@ export default function ClientesSap() {
         )}
       </div>
 
+      {(aba === 'comVenda' || aba === 'novos') && (
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative flex-1 min-w-60 max-w-xl">
+            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-dark-500" />
+            <input
+              value={busca}
+              onChange={(e) => setBusca(e.target.value)}
+              placeholder="Buscar por nome, código, CNPJ, cidade, vendedor ou pedido"
+              className="w-full h-10 bg-dark-800 border border-dark-600 rounded-lg pl-9 pr-9 text-sm text-dark-100 focus:outline-none focus:border-gold-500"
+              aria-label="Buscar cliente na lista"
+            />
+            {busca && (
+              <button type="button" onClick={() => setBusca('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-dark-400 hover:text-dark-100" aria-label="Limpar busca">
+                ✕
+              </button>
+            )}
+          </div>
+          {busca.trim() && (
+            <span className="text-xs text-dark-400">
+              {aba === 'comVenda' ? listaVenda.length : listaNovos.length} de {aba === 'comVenda' ? listaVendaTodos.length : listaNovosTodos.length}
+            </span>
+          )}
+        </div>
+      )}
+
       {aba === 'comVenda' &&
         (comVenda.error ? (
           <p className="text-sm text-red-300 bg-dark-800 border border-dark-600 rounded-2xl p-5">{comVenda.error.message}</p>
@@ -260,6 +309,8 @@ export default function ClientesSap() {
           <div className="h-40 rounded-2xl bg-dark-800 animate-pulse" />
         ) : !comVenda.data?.suportada ? (
           <p className="text-sm text-dark-400 bg-dark-800 border border-dark-600 rounded-2xl p-5">Esta empresa ainda não puxa clientes do SAP.</p>
+        ) : listaVenda.length === 0 && busca.trim() ? (
+          <p className="text-sm text-dark-400 bg-dark-800 border border-dark-600 rounded-2xl p-5">Nenhum cliente desta lista bate com "{busca.trim()}".</p>
         ) : listaVenda.length === 0 ? (
           <p className="text-sm text-dark-400 bg-dark-800 border border-dark-600 rounded-2xl p-5">Todo cliente com venda no SAP já está no CRM. 👍</p>
         ) : (
@@ -277,6 +328,8 @@ export default function ClientesSap() {
           <div className="h-40 rounded-2xl bg-dark-800 animate-pulse" />
         ) : !novos.data?.ligado ? (
           <p className="text-sm text-dark-400 bg-dark-800 border border-dark-600 rounded-2xl p-5">O cadastro automático de clientes novos do SAP ainda não foi ligado.</p>
+        ) : listaNovos.length === 0 && busca.trim() ? (
+          <p className="text-sm text-dark-400 bg-dark-800 border border-dark-600 rounded-2xl p-5">Nenhum cadastro novo bate com "{busca.trim()}".</p>
         ) : listaNovos.length === 0 ? (
           <p className="text-sm text-dark-400 bg-dark-800 border border-dark-600 rounded-2xl p-5">Nenhum cadastro novo esperando (desde {dataBr(novos.data.desde)}). 👍</p>
         ) : (
