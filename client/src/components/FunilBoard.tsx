@@ -96,6 +96,11 @@ const ETAPAS = [
   { value: 'outras_linhas_ppr_verde', label: 'Outras Linhas / PPR Verde' },
 ] as const
 
+// Compretec Loja Física não usa "Sem contato" nem "Consumidor Final /
+// Repassado" (João, 2026-12-02). Card que já estiver numa delas continua
+// aparecendo (coluna só some vazia) pra dar pra tirar de lá.
+const ETAPAS_FORA_LOJA_FISICA: string[] = ['sem_contato', 'consumidor_final']
+
 const ETAPA_LABEL: Record<string, string> = Object.fromEntries(ETAPAS.map((e) => [e.value, e.label]))
 
 const FORMAS_PAGAMENTO = [
@@ -937,6 +942,7 @@ export default function FunilBoard({
         {etapasVisiveis.map((etapa) => {
           const ehBalcao = etapa.value === ETAPA_VENDA_BALCAO
           const colCards = cardsOrdenados.filter((c) => c.etapa === etapa.value && !(mostrarPedidosCarteira && c.pedidoCarteira))
+          if (mostrarConsumidorFinalLoja && ETAPAS_FORA_LOJA_FISICA.includes(etapa.value) && !colCards.length) return null
           if (ehBalcao && ordenacao === 'padrao') colCards.sort((a, b) => dataVendaCard(b).localeCompare(dataVendaCard(a)))
           // Abordagem: quem acabou de sair de Novo fica em cima (João, 2026-11-09).
           if (etapa.value === 'abordagem' && ordenacao === 'padrao') colCards.sort((a, b) => b.dataEntradaEtapa.localeCompare(a.dataEntradaEtapa))
@@ -1734,6 +1740,7 @@ function CardModal({
     : ETAPAS.filter((e) => (e.value === 'faturamento' ? mostrarFaturamento : true))
         .filter((e) => (e.value === 'consumidor_final_loja' ? mostrarConsumidorFinalLoja : true))
         .filter((e) => (e.value === 'outras_linhas_ppr_verde' ? mostrarOutrasLinhas : true))
+        .filter((e) => !(mostrarConsumidorFinalLoja && ETAPAS_FORA_LOJA_FISICA.includes(e.value) && card.etapa !== e.value))
   const { user } = useAuth()
   // Excluir card era só pra superAdmin; virou delegável em 2026-09-29 —
   // qualquer admin com a feature 'funil_excluir_card' concedida em
