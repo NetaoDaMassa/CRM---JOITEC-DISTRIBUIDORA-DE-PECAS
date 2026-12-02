@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
-import { Lock } from 'lucide-react'
+import { Lock, Search, X } from 'lucide-react'
 import Select from './ui/Select'
 import Button from './ui/Button'
 import { Input, Textarea } from './ui/Input'
@@ -38,11 +38,10 @@ export default function MotivoPerdaCampos({ valor, onChange }: { valor: MotivoPe
         <Input label="Perdeu pra quem? — obrigatório" value={valor.concorrente} onChange={(e) => onChange({ concorrente: e.target.value })} placeholder="Ex: Mercado Livre, Top Fusion, Conectfit, site do fabricante..." />
       )}
       {cat && cat !== 'cadastro_errado' && (
-        <Input
-          label={itemObrigatorio ? 'Qual peça/item? — obrigatório' : 'Peça/item (se tiver)'}
+        <ItemDoEstoque
+          label={itemObrigatorio ? 'Qual peça/item faltou? — obrigatório' : 'Peça/item (se tiver)'}
           value={valor.item}
-          onChange={(e) => onChange({ item: e.target.value })}
-          placeholder="Ex: filtro coalescente 1&quot;, cabeçote 20 pés W900..."
+          onChange={(item) => onChange({ item })}
         />
       )}
       <div>
@@ -60,6 +59,83 @@ export default function MotivoPerdaCampos({ valor, onChange }: { valor: MotivoPe
           </span>
         </div>
       </div>
+    </div>
+  )
+}
+
+// Item do motivo de perda (João, 2026-12-02): o vendedor busca e escolhe o
+// item do catálogo do SAP (código, código antigo ou nome). Se não achar,
+// ainda pode deixar o texto digitado. Grava "CÓDIGO — Nome" no motivo.
+function ItemDoEstoque({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+  const [busca, setBusca] = useState('')
+  const [q, setQ] = useState('')
+  const [aberto, setAberto] = useState(false)
+  const caixa = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const t = setTimeout(() => setQ(busca.trim()), 250)
+    return () => clearTimeout(t)
+  }, [busca])
+  useEffect(() => {
+    const fora = (e: MouseEvent) => {
+      if (caixa.current && !caixa.current.contains(e.target as Node)) setAberto(false)
+    }
+    document.addEventListener('mousedown', fora)
+    return () => document.removeEventListener('mousedown', fora)
+  }, [])
+  const { data: itens, isFetching } = trpc.motivosPerda.buscarItens.useQuery({ q }, { enabled: q.length >= 2 })
+
+  if (value) {
+    return (
+      <div>
+        <p className="text-sm text-dark-200 font-medium mb-1">{label}</p>
+        <div className="flex items-center gap-2 rounded-lg border border-dark-600 bg-dark-800 px-3 py-2">
+          <span className="text-sm text-dark-100 flex-1">{value}</span>
+          <button type="button" className="text-dark-400 hover:text-red-400" title="Trocar item" onClick={() => { onChange(''); setBusca(''); setAberto(true) }}>
+            <X size={14} />
+          </button>
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div ref={caixa} className="relative">
+      <p className="text-sm text-dark-200 font-medium mb-1">{label}</p>
+      <div className="relative">
+        <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-dark-500" />
+        <input
+          className="w-full rounded-lg border border-dark-600 bg-dark-800 pl-8 pr-3 py-2 text-sm text-dark-100 placeholder-dark-400 focus:outline-none focus:border-gold-600 focus:ring-1 focus:ring-gold-600/30"
+          value={busca}
+          onChange={(e) => { setBusca(e.target.value); setAberto(true) }}
+          onFocus={() => setAberto(true)}
+          placeholder="Digite o código ou o nome do item (ex: filtro coalescente, POD05...)"
+        />
+      </div>
+      {aberto && busca.trim().length >= 2 && (
+        <div className="absolute z-50 mt-1 w-full max-h-64 overflow-y-auto rounded-lg border border-dark-600 bg-dark-900 shadow-xl">
+          {isFetching && !itens && <p className="px-3 py-2 text-xs text-dark-400">Buscando...</p>}
+          {(itens ?? []).map((i) => (
+            <button
+              type="button"
+              key={i.codigo}
+              className="w-full text-left px-3 py-2 hover:bg-dark-700 border-b border-dark-800 last:border-0"
+              onClick={() => { onChange(`${i.codigo} — ${i.nome}`); setAberto(false) }}
+            >
+              <span className="text-sm text-dark-100">{i.nome}</span>
+              <span className="block text-[11px] text-dark-400">
+                {i.codigo}
+                {i.codigoAntigo ? ` · antigo ${i.codigoAntigo}` : ''} ·{' '}
+                <span className={(i.estoque ?? 0) > 0 ? 'text-green-400' : 'text-red-400'}>estoque {Math.max(0, Math.round(i.estoque ?? 0))}</span>
+              </span>
+            </button>
+          ))}
+          {itens && itens.length === 0 && <p className="px-3 py-2 text-xs text-dark-400">Nenhum item do SAP com esse nome/código.</p>}
+          {busca.trim().length >= 2 && (
+            <button type="button" className="w-full text-left px-3 py-2 text-xs text-gold-400 hover:bg-dark-700" onClick={() => { onChange(busca.trim()); setAberto(false) }}>
+              Não achei — usar o que digitei: “{busca.trim()}”
+            </button>
+          )}
+        </div>
+      )}
     </div>
   )
 }
