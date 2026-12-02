@@ -5,7 +5,7 @@ import Select from './ui/Select'
 import Button from './ui/Button'
 import { Input, Textarea } from './ui/Input'
 import { trpc } from '../lib/trpc'
-import { DICA_CATEGORIA_PERDA, MIN_CARACTERES_MOTIVO, OPCOES_CATEGORIA_PERDA, ROTULO_CATEGORIA_PERDA, erroMotivoPerda, type CategoriaPerda } from '../lib/motivosPerda'
+import { PREFIXO_NAO_COMPRAMOS, DICA_CATEGORIA_PERDA, MIN_CARACTERES_MOTIVO, OPCOES_CATEGORIA_PERDA, ROTULO_CATEGORIA_PERDA, erroMotivoPerda, type CategoriaPerda } from '../lib/motivosPerda'
 
 export interface MotivoPerdaValor {
   categoria: string
@@ -64,8 +64,8 @@ export default function MotivoPerdaCampos({ valor, onChange }: { valor: MotivoPe
 }
 
 // Item do motivo de perda (João, 2026-12-02): o vendedor busca e escolhe o
-// item do catálogo do SAP (código, código antigo ou nome). Se não achar,
-// ainda pode deixar o texto digitado. Grava "CÓDIGO — Nome" no motivo.
+// item do catálogo do SAP (código, código antigo ou nome). Texto livre só
+// se a gente não compra o item ("NÃO COMPRAMOS: ..."). Grava "CÓDIGO — Nome".
 function ItemDoEstoque({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
   const [busca, setBusca] = useState('')
   const [q, setQ] = useState('')
@@ -129,9 +129,9 @@ function ItemDoEstoque({ label, value, onChange }: { label: string; value: strin
             </button>
           ))}
           {itens && itens.length === 0 && <p className="px-3 py-2 text-xs text-dark-400">Nenhum item do SAP com esse nome/código.</p>}
-          {busca.trim().length >= 2 && (
-            <button type="button" className="w-full text-left px-3 py-2 text-xs text-gold-400 hover:bg-dark-700" onClick={() => { onChange(busca.trim()); setAberto(false) }}>
-              Não achei — usar o que digitei: “{busca.trim()}”
+          {busca.trim().length >= 3 && (
+            <button type="button" className="w-full text-left px-3 py-2 text-xs text-gold-400 hover:bg-dark-700" onClick={() => { onChange(PREFIXO_NAO_COMPRAMOS + busca.trim()); setAberto(false) }}>
+              Não compramos esse item (não existe no SAP) — usar: “{busca.trim()}”
             </button>
           )}
         </div>

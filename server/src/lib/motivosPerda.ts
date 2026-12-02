@@ -61,6 +61,13 @@ function normalizar(t: string): string {
     .trim()
 }
 
+export const PREFIXO_NAO_COMPRAMOS = 'NÃO COMPRAMOS: '
+export function itemPerdaValido(item: string): boolean {
+  const t = item.trim()
+  if (t.startsWith(PREFIXO_NAO_COMPRAMOS.trim())) return t.slice(PREFIXO_NAO_COMPRAMOS.trim().length).trim().length >= 3
+  return /^\S+ — .+/.test(t)
+}
+
 // Devolve a mensagem de erro, ou null se o motivo está bom.
 export function erroMotivoPerda(categoria: string | null | undefined, observacao: string | null | undefined, concorrente?: string | null, item?: string | null): string | null {
   if (!categoria || !(CATEGORIAS_PERDA as readonly string[]).includes(categoria)) return 'Escolha a categoria do motivo de perda.'
@@ -70,6 +77,11 @@ export function erroMotivoPerda(categoria: string | null | undefined, observacao
   }
   if ((categoria === 'falta_peca' || categoria === 'prazo_entrega') && (item ?? '').trim().length < 2) {
     return 'Informe qual peça/item faltou (ou atrasou) — é isso que o setor de Compras precisa saber.'
+  }
+  // Item escolhido da lista do SAP ("CÓDIGO — Nome") ou, só se a gente não
+  // compra esse item, "NÃO COMPRAMOS: descrição" (João, 2026-12-02).
+  if ((categoria === 'falta_peca' || categoria === 'prazo_entrega') && !itemPerdaValido(item ?? '')) {
+    return 'Escolha o item na lista do estoque. Se a gente não compra esse item, marque "Não compramos esse item" e escreva qual é.'
   }
   // Card duplicado/aberto errado não é perda de venda — basta dizer o que houve.
   if (categoria === 'cadastro_errado') {
