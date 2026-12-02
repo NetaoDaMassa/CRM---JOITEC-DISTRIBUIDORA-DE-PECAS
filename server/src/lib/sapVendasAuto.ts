@@ -412,6 +412,15 @@ export async function sincronizarVendasSap(
         ? { lastInsertRowid: jaCriado.id }
         : await db.insert(funilMensal).values({ clienteId: cliente.id, vendedorId: vendedorNovoCard, mesReferencia, etapa: 'fechado', dataEntradaEtapa: agoraSqlite() })
       card = (await db.query.funilMensal.findFirst({ where: eq(funilMensal.id, Number(novo.lastInsertRowid)) }))!
+      // Cliente do Banco de Clientes (sem vendedor) que comprou pelo pedido de
+      // alguém: passa pra carteira de quem vendeu. Antes ficava sem dono e o
+      // vendedor via "Acesso negado" ao abrir o próprio card e não conseguia
+      // editar o cadastro (caso B G D GOMES / Karinna, pedido 10194, 02/12).
+      if (autorPedido && !cliente.vendedorAtualId) {
+        await db.update(clientes).set({ vendedorAtualId: autorPedido }).where(and(eq(clientes.id, cliente.id), isNull(clientes.vendedorAtualId)))
+        await registrarAuditoria({ tabela: 'clientes', registroId: cliente.id, acao: 'transferir_carteira', campo: 'vendedor_atual_id', valorAnterior: null, valorNovo: `${autorPedido} (pedido ${p.DocNum} do SAP)`, alteradoPor: autor?.id ?? null })
+        cliente.vendedorAtualId = autorPedido
+      }
     } else if (card.etapa !== 'fechado') {
       await db
         .update(funilMensal)
