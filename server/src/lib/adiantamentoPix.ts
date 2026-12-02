@@ -86,6 +86,9 @@ export async function regraDataPix(): Promise<(v: { vendedorId: number; dataFech
 export function tipoPix(condicao: string | null | undefined, regra: RegraPix): TipoPix | null {
   if (!condicao) return null
   const c = normalizar(condicao)
+  // Pix na maquininha (Compretec Loja Física, João 2026-12-02): sai no cupom
+  // fiscal, não tem comprovante de PIX pro CNPJ — fica fora da regra.
+  if (c.includes('maquininha')) return null
   // "Entrada + boleto" primeiro — "entrada à vista + 28 dias" é entrada.
   if (regra.entrada.some((p) => p && c.includes(normalizar(p)))) return 'entrada_boleto'
   if (regra.avista.some((p) => p && c.includes(normalizar(p)))) return 'avista'

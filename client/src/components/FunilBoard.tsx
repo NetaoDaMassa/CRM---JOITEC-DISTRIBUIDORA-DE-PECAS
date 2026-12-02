@@ -100,7 +100,10 @@ const ETAPA_LABEL: Record<string, string> = Object.fromEntries(ETAPAS.map((e) =>
 
 const FORMAS_PAGAMENTO = [
   { value: 'Dinheiro', label: 'Dinheiro' },
-  { value: 'Pix', label: 'Pix' },
+  // João, 2026-12-02: Pix direto no CNPJ precisa de comprovante; Pix na
+  // maquininha sai no cupom fiscal e NÃO exige comprovante.
+  { value: 'Pix', label: 'Pix direto no CNPJ (anexar comprovante)' },
+  { value: 'Pix Maquininha', label: 'Pix na maquininha (cupom fiscal)' },
   { value: 'Cartão Crédito', label: 'Cartão Crédito' },
   { value: 'Cartão Débito', label: 'Cartão Débito' },
   { value: 'Boleto', label: 'Boleto' },
@@ -135,7 +138,7 @@ function ComprovantePixFechamento({ valor, onChange }: { valor: ArquivoPixNovo[]
   }
   return (
     <div className={`rounded-lg border px-2.5 py-2 space-y-1.5 ${valor.length ? 'border-amber-500/60 bg-amber-900/20' : 'border-red-500/70 bg-red-900/25'}`}>
-      <p className={`text-xs font-bold ${valor.length ? 'text-amber-100' : 'text-red-200'}`}>🧾 Comprovante do PIX — obrigatório</p>
+      <p className={`text-xs font-bold ${valor.length ? 'text-amber-100' : 'text-red-200'}`}>🧾 Comprovante do PIX (direto no CNPJ) — obrigatório</p>
       {valor.map((a) => (
         <p key={a.path} className="flex items-center gap-1.5 text-[11px] text-dark-100">
           📎 <span className="truncate">{a.nome ?? 'comprovante'}</span>
@@ -146,7 +149,7 @@ function ComprovantePixFechamento({ valor, onChange }: { valor: ArquivoPixNovo[]
         {enviando ? 'Enviando…' : valor.length ? '+ outro arquivo' : '📎 Anexar comprovante do PIX'}
         <input type="file" multiple accept="image/*,application/pdf" className="hidden" disabled={enviando} onChange={(e) => (enviar(e.target.files), (e.target.value = ''))} />
       </label>
-      <p className="text-[10px] text-dark-400">Vai para a Rubia conferir em Adiantamento PIX. Sem conferir, a venda não é faturada.</p>
+      <p className="text-[10px] text-dark-400">Vai para a Rubia conferir em Adiantamento PIX. Sem conferir, a venda não é faturada. Foi Pix na maquininha? Troque a forma de pagamento para "Pix na maquininha" — aí não precisa de comprovante.</p>
     </div>
   )
 }
