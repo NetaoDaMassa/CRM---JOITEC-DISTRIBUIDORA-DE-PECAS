@@ -3,7 +3,7 @@ import { and, desc, eq, gte, inArray, isNotNull, isNull, like, lte, or, sql } fr
 import { router, adminOrFeatureProcedure, featureProcedure, protectedProcedure, temFeature } from './_base.js'
 import { TRPCError } from '@trpc/server'
 import { db } from '../db/client.js'
-import { solicitacoesCredito, solicitacaoCreditoAnexos, solicitacaoCreditoRespostas, liberacoesCredito, clientes, empresas, users, cotacoesCrmHistorico, notifications } from '../db/schema.js'
+import { solicitacoesCredito, solicitacaoCreditoAnexos, solicitacaoCreditoRespostas, liberacoesCredito, clientes, empresas, users, cotacoesCrmHistorico, notifications, leads, propostas } from '../db/schema.js'
 import { agoraSqlite } from '../lib/dataBr.js'
 import { buildHistoricoCliente } from './clientes.js'
 import { QUEM_LIBERA } from './liberacaoCredito.js'
@@ -628,6 +628,39 @@ export const solicitacaoCreditoRouter = router({
   // para ele pesquisar"): antes de pedir de novo, vê se o CNPJ já foi
   // consultado e se tem pedido esperando. Só data, limpo/não e resultado —
   // sem valores, sem quem liberou, sem nome de outros vendedores.
+  // Odin Compressores (João, 2026-12-03): o "cadastro" do vendedor lá é o
+  // lead/proposta — cliente só nasce quando vende. A busca do pedido de
+  // crédito também acha os leads e propostas da pessoa; escolher um preenche
+  // o modo "Só o CNPJ" (nome + CNPJ quando o lead/proposta tem).
+  buscarLeadsPropostas: adminOrFeatureProcedure('solicitacao_credito')
+    .input(z.object({ q: z.string().trim().min(2).max(80) }))
+    .query(async ({ ctx, input }) => {
+      const empresa = await db.query.empresas.findFirst({ where: eq(empresas.id, ctx.empresaId), columns: { slug: true } })
+      if (!empresa || !EMPRESAS_CNPJ_AVULSO.has(empresa.slug)) return { itens: [] }
+      const termo = `%${input.q}%`
+      const dig = input.q.replace(/\D/g, '')
+      const doLead = ctx.user.role === 'admin' ? undefined : eq(leads.vendorId, ctx.user.id)
+      const daProp = ctx.user.role === 'admin' ? undefined : eq(propostas.vendedorId, ctx.user.id)
+      const ls = await db
+        .select({ id: leads.id, nome: leads.name, empresa: leads.company, cnpj: leads.cnpj, telefone: leads.phone, status: leads.status, em: leads.createdAt })
+        .from(leads)
+        .where(and(eq(leads.empresaId, ctx.empresaId), isNull(leads.deletedAt), doLead, or(like(leads.name, termo), like(leads.company, termo), like(leads.phone, termo), dig.length >= 4 ? like(leads.cnpj, `%${dig}%`) : undefined)))
+        .orderBy(desc(leads.createdAt))
+        .limit(15)
+      const ps = await db
+        .select({ id: propostas.id, nome: propostas.clienteNome, cnpj: propostas.cnpj, telefone: propostas.clienteWhatsapp, status: propostas.stage, em: propostas.createdAt })
+        .from(propostas)
+        .where(and(eq(propostas.empresaId, ctx.empresaId), daProp, or(like(propostas.clienteNome, termo), dig.length >= 4 ? like(propostas.cnpj, `%${dig}%`) : undefined)))
+        .orderBy(desc(propostas.createdAt))
+        .limit(15)
+      return {
+        itens: [
+          ...ps.map((p) => ({ tipo: 'proposta' as const, id: p.id, nome: p.nome, contato: null as string | null, cnpj: p.cnpj ? p.cnpj.replace(/\D/g, '') : null, telefone: p.telefone, status: p.status, em: p.em })),
+          ...ls.map((l) => ({ tipo: 'lead' as const, id: l.id, nome: l.empresa?.trim() || l.nome, contato: l.empresa?.trim() ? l.nome : null, cnpj: l.cnpj ? l.cnpj.replace(/\D/g, '') : null, telefone: l.telefone, status: l.status, em: l.em })),
+        ],
+      }
+    }),
+
   pesquisarClienteVendedor: adminOrFeatureProcedure('solicitacao_credito')
     .input(z.object({ q: z.string().trim().min(2) }))
     .query(async ({ input }) => {

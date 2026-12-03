@@ -170,6 +170,7 @@ export default function LeadKanbanBoard({
   const [colunaAlvo, setColunaAlvo] = useState<string | null>(null)
   const [mudarEtapa, setMudarEtapa] = useState<{ lead: LeadCard; para: string } | null>(null)
   const [registrar, setRegistrar] = useState<LeadCard | null>(null)
+  const [repasseDe, setRepasseDe] = useState<{ id: number | null; nome: string } | null>(null)
   // Lead já virou Proposta: "Ganho" é pelo botão da ficha (não pede valor).
   const podeSoltar = (status: string) =>
     !!arrastando && arrastando.status !== status && status !== 'novo_consumidor_final' && !(arrastando.convertidoParaPropostaId && status === 'ganho')
@@ -305,18 +306,28 @@ export default function LeadKanbanBoard({
                   // Quantos leads estão com cada vendedor externo — substitui
                   // a folha "Visitas Leads" colada na parede.
                   <div className="flex flex-wrap gap-1 mt-1.5">
-                    {Object.entries(
-                      cards.reduce<Record<string, number>>((acc, c) => {
-                        const nome = c.repasseVendedor?.name ?? 'Sem externo'
-                        acc[nome] = (acc[nome] ?? 0) + 1
+                    {Object.values(
+                      cards.reduce<Record<string, { id: number | null; nome: string; qtd: number }>>((acc, c) => {
+                        const id = c.repasseVendedor?.id ?? null
+                        const k = String(id)
+                        acc[k] ??= { id, nome: c.repasseVendedor?.name ?? 'Sem externo', qtd: 0 }
+                        acc[k].qtd++
                         return acc
                       }, {}),
                     )
-                      .sort((a, b) => b[1] - a[1])
-                      .map(([nome, qtd]) => (
-                        <span key={nome} className="text-[10px] rounded-full px-1.5 py-0.5 bg-pink-500/10 text-pink-400 border border-pink-500/20">
-                          {nome.split(' ')[0]} {qtd}
-                        </span>
+                      .sort((a, b) => b.qtd - a.qtd)
+                      .map((v) => (
+                        // Clicar no nome mostra todos os leads repassados pra
+                        // esse vendedor, em qualquer etapa (João, 2026-12-03).
+                        <button
+                          key={String(v.id)}
+                          type="button"
+                          onClick={() => setRepasseDe({ id: v.id, nome: v.nome })}
+                          title={`Ver os leads repassados para ${v.nome}`}
+                          className="text-[10px] rounded-full px-1.5 py-0.5 bg-pink-500/10 text-pink-400 border border-pink-500/20 hover:bg-pink-500/25 hover:border-pink-400/50 transition-colors cursor-pointer"
+                        >
+                          {v.nome.split(' ')[0]} {v.qtd}
+                        </button>
                       ))}
                   </div>
                 )}
@@ -559,6 +570,57 @@ export default function LeadKanbanBoard({
           }}
         />
       )}
+      {repasseDe && (() => {
+        const lista = leads
+          .filter((l) => (l.repasseVendedor?.id ?? l.repasseVendedorId ?? null) === repasseDe.id && (repasseDe.id != null || l.status === 'repasse_comercial'))
+          .sort((a, b) => colunas.indexOf(a.status as never) - colunas.indexOf(b.status as never) || ((a.statusChangedAt ?? a.updatedAt) < (b.statusChangedAt ?? b.updatedAt) ? 1 : -1))
+        const porEtapa = lista.reduce<Record<string, number>>((acc, l) => ((acc[l.status] = (acc[l.status] ?? 0) + 1), acc), {})
+        return (
+          <Modal open onClose={() => setRepasseDe(null)} title={`Repassados para ${repasseDe.nome} — ${lista.length} lead${lista.length === 1 ? '' : 's'}`}>
+            <div className="flex flex-wrap gap-1.5 mb-3">
+              {Object.entries(porEtapa).map(([st, n]) => {
+                const cor = COR_ETAPA_LEAD[st] ?? '#94a3b8'
+                return (
+                  <span key={st} className="text-[11px] font-semibold rounded-full px-2 py-0.5" style={{ color: corTexto(cor), background: `${cor}22` }}>
+                    {LEAD_STATUS_LABELS[st as keyof typeof LEAD_STATUS_LABELS] ?? st} {n}
+                  </span>
+                )
+              })}
+            </div>
+            <div className="max-h-[60vh] overflow-y-auto divide-y divide-dark-700 rounded-lg border border-dark-700">
+              {lista.map((l) => {
+                const cor = COR_ETAPA_LEAD[l.status] ?? '#94a3b8'
+                const valor = (l.status === 'ganho' ? l.finalOrderValue : l.orderValue) ?? 0
+                return (
+                  <button
+                    key={l.id}
+                    type="button"
+                    onClick={() => navigate(`${basePath}/${l.id}`)}
+                    className="w-full text-left px-3 py-2 hover:bg-dark-800 transition-colors flex items-center gap-3"
+                  >
+                    <span className="w-2 h-2 rounded-full shrink-0" style={{ background: cor }} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-medium text-dark-100 truncate">{l.company || l.name}</span>
+                      <span className="block text-[11px] text-dark-400 truncate">
+                        {l.company ? `${l.name} · ` : ''}{l.phone ?? 'sem telefone'}{l.vendor?.name ? ` · ${l.vendor.name}` : ''}
+                      </span>
+                    </span>
+                    <span className="text-right shrink-0">
+                      <span className="block text-[11px] font-semibold" style={{ color: corTexto(cor) }}>{LEAD_STATUS_LABELS[l.status as keyof typeof LEAD_STATUS_LABELS] ?? l.status}</span>
+                      <span className="block text-[10px] text-dark-500">
+                        {valor > 0 ? `${formatarMoeda(valor, { casas: 0 })} · ` : ''}desde {new Date(l.statusChangedAt ?? l.updatedAt).toLocaleDateString('pt-BR')}
+                      </span>
+                    </span>
+                    <ChevronRight size={14} className="text-dark-500 shrink-0" />
+                  </button>
+                )
+              })}
+              {!lista.length && <p className="p-4 text-sm text-dark-400">Nenhum lead.</p>}
+            </div>
+            <p className="text-[11px] text-dark-500 mt-2">Mostra os leads que estão nesta tela (respeita os filtros de cima). Clique para abrir o lead.</p>
+          </Modal>
+        )
+      })()}
       {registrar && (
         <Modal open onClose={() => setRegistrar(null)} title={`Registrar contato — ${registrar.name}`}>
           <LeadContactAttemptForm leadId={registrar.id} proximoContato={registrar.nextContactAt} encerrado={isLeadTerminalStatus(registrar.status)} />

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import { ShieldCheck, Paperclip, X, MessageCircle, ChevronDown, ChevronUp, Search } from 'lucide-react'
 import { trpc } from '../../lib/trpc'
@@ -43,6 +43,88 @@ async function fazerUpload(file: File): Promise<Anexo> {
   const json = await resp.json()
   if (!resp.ok) throw new Error(json.error ?? 'Falha no upload')
   return { urlArquivo: json.path, nomeArquivo: json.nome, tipoArquivo: json.tipo }
+}
+
+// Odin Compressores (João, 2026-12-03): lá o vendedor cadastra lead e
+// proposta — cliente só nasce quando vende. A mesma busca mostra os clientes
+// da carteira e também os leads/propostas da pessoa. Escolher lead/proposta
+// passa pro modo "Só o CNPJ" já preenchido.
+type LeadOuProposta = { tipo: 'lead' | 'proposta'; id: number; nome: string; contato: string | null; cnpj: string | null; telefone: string | null; status: string; em: string }
+function ClienteOuLeadPicker({
+  cliente,
+  onCliente,
+  onLeadOuProposta,
+}: {
+  cliente: { id: number; razaoSocial: string } | null
+  onCliente: (c: { id: number; razaoSocial: string } | null) => void
+  onLeadOuProposta: (x: LeadOuProposta) => void
+}) {
+  const [busca, setBusca] = useState('')
+  const [aberto, setAberto] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  const termo = busca.trim()
+  const { data: cls, isFetching: f1 } = trpc.clientes.list.useQuery({ q: termo, pagina: 1 }, { enabled: aberto && termo.length >= 2 })
+  const { data: lp, isFetching: f2 } = trpc.solicitacaoCredito.buscarLeadsPropostas.useQuery({ q: termo }, { enabled: aberto && termo.length >= 2 })
+  useEffect(() => {
+    const fora = (e: MouseEvent) => box.current && !box.current.contains(e.target as Node) && setAberto(false)
+    document.addEventListener('mousedown', fora)
+    return () => document.removeEventListener('mousedown', fora)
+  }, [])
+  if (cliente)
+    return (
+      <div>
+        <p className="text-sm text-dark-200 font-medium mb-1.5">Cliente</p>
+        <div className="flex items-center gap-2 rounded-xl border border-dark-600 bg-dark-900 px-3 py-2">
+          <span className="text-sm text-dark-100 flex-1 truncate">{cliente.razaoSocial}</span>
+          <button type="button" onClick={() => onCliente(null)} className="text-dark-500 hover:text-red-400" title="Trocar">
+            <X size={14} />
+          </button>
+        </div>
+      </div>
+    )
+  const clientesAchados = cls?.items ?? []
+  const itens = lp?.itens ?? []
+  const nada = termo.length >= 2 && !f1 && !f2 && !clientesAchados.length && !itens.length
+  return (
+    <div ref={box} className="relative">
+      <p className="text-sm text-dark-200 font-medium mb-1.5">Cliente, proposta ou lead</p>
+      <div className="flex items-center gap-2 rounded-xl border border-dark-600 bg-dark-900 px-3 py-2 focus-within:border-gold-500">
+        <Search size={15} className="text-dark-500" />
+        <input
+          value={busca}
+          onChange={(e) => { setBusca(e.target.value); setAberto(true) }}
+          onFocus={() => setAberto(true)}
+          placeholder="Nome, empresa, telefone ou CNPJ"
+          className="bg-transparent outline-none text-sm text-dark-100 flex-1"
+        />
+      </div>
+      {aberto && termo.length >= 2 && (
+        <div className="absolute z-30 mt-1 w-full max-h-80 overflow-y-auto rounded-xl border border-dark-600 bg-dark-800 shadow-xl">
+          {(f1 || f2) && <p className="px-3 py-2 text-xs text-dark-500">Buscando…</p>}
+          {clientesAchados.length > 0 && <p className="px-3 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wide text-dark-500">Clientes da sua carteira</p>}
+          {clientesAchados.map((c) => (
+            <button key={'c' + c.id} type="button" onClick={() => { onCliente({ id: c.id, razaoSocial: c.razaoSocial }); setAberto(false); setBusca('') }} className="w-full text-left px-3 py-2 hover:bg-dark-700 text-sm text-dark-100">
+              {c.razaoSocial}
+              {c.codigo ? <span className="text-[11px] text-dark-500"> · {c.codigo}</span> : null}
+            </button>
+          ))}
+          {itens.length > 0 && <p className="px-3 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wide text-dark-500">Suas propostas e leads (vai como "Só o CNPJ")</p>}
+          {itens.map((x) => (
+            <button key={x.tipo + x.id} type="button" onClick={() => { onLeadOuProposta(x); setAberto(false); setBusca('') }} className="w-full text-left px-3 py-2 hover:bg-dark-700">
+              <span className="flex items-center gap-2">
+                <span className={`text-[10px] font-bold rounded px-1.5 py-0.5 ${x.tipo === 'proposta' ? 'bg-sky-500/15 text-sky-400' : 'bg-pink-500/15 text-pink-400'}`}>{x.tipo === 'proposta' ? 'Proposta' : 'Lead'}</span>
+                <span className="text-sm text-dark-100 truncate">{x.nome}</span>
+              </span>
+              <span className="block text-[11px] text-dark-500 truncate">
+                {[x.contato, x.telefone, x.cnpj ? `CNPJ ${x.cnpj}` : 'sem CNPJ', new Date(String(x.em).replace(' ', 'T') + (String(x.em).includes('T') ? '' : 'Z')).toLocaleDateString('pt-BR')].filter(Boolean).join(' · ')}
+              </span>
+            </button>
+          ))}
+          {nada && <p className="px-3 py-2 text-sm text-dark-400">Nada encontrado. Use "Só o CNPJ (sem cadastro)".</p>}
+        </div>
+      )}
+    </div>
+  )
 }
 
 // Form de abertura — o vendedor só pode escolher cliente da própria
@@ -168,7 +250,22 @@ function FormularioNovaSolicitacao() {
           <Input label="Nome da empresa *" value={nomeEmpresa} onChange={(e) => setNomeEmpresa(e.target.value)} placeholder="Razão social ou nome fantasia" />
         </div>
       ) : (
-        <ClientePicker label="Cliente (da sua carteira)" clienteId={cliente?.id ?? null} clienteNome={cliente?.razaoSocial ?? null} onSelect={setCliente} />
+        podeSoCnpj ? (
+          <ClienteOuLeadPicker
+            cliente={cliente}
+            onCliente={setCliente}
+            onLeadOuProposta={(x) => {
+              setSemCadastro(true)
+              setNomeEmpresa(x.nome)
+              setCnpj(x.cnpj && x.cnpj.length === 14 ? x.cnpj : '')
+              const ref = `${x.tipo === 'proposta' ? 'Proposta' : 'Lead'} #${x.id} — ${x.nome}${x.contato ? ` (${x.contato})` : ''}${x.telefone ? ` · ${x.telefone}` : ''}`
+              setObservacoes((o) => (o.includes(ref) ? o : [ref, o].filter(Boolean).join('\n')))
+              if (!(x.cnpj && x.cnpj.length === 14)) toast('Esse cadastro não tem CNPJ — digite o CNPJ para enviar.', { icon: 'ℹ️' })
+            }}
+          />
+        ) : (
+          <ClientePicker label="Cliente (da sua carteira)" clienteId={cliente?.id ?? null} clienteNome={cliente?.razaoSocial ?? null} onSelect={setCliente} />
+        )
       )}
 
       {tipo === 'limite' && (
