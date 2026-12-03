@@ -1185,6 +1185,23 @@ export default function FunilBoard({
                           🆕 Adicionado recentemente
                         </p>
                       )}
+                      {card.cadastroCrm && (() => {
+                        // Datas gravadas em UTC → dia/mês de Brasília.
+                        const dm = new Date(`${card.cadastroCrm.em.replace(' ', 'T')}Z`).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' })
+                        return card.cadastroCrm.status === 'aguardando' ? (
+                          <p className="text-[11px] font-semibold text-sky-200 bg-sky-900/30 border border-sky-600/50 rounded px-1.5 py-0.5 mb-1" title="Cadastro enviado pelo CRM — esperando a aprovação do financeiro (Isa). Até aprovar, não dá pra enviar cotação nem gerar pedido.">
+                            ⏳ Cadastro aguardando aprovação · {dm}
+                          </p>
+                        ) : card.cadastroCrm.status === 'devolvido' ? (
+                          <p className="text-[11px] font-semibold text-red-200 bg-red-900/30 border border-red-600/50 rounded px-1.5 py-0.5 mb-1" title="O financeiro devolveu o cadastro — corrija em Cadastro de clientes e reenvie.">
+                            ❗ Cadastro devolvido — corrigir
+                          </p>
+                        ) : (
+                          <p className="text-[11px] font-semibold text-green-200 bg-green-900/30 border border-green-600/50 rounded px-1.5 py-0.5 mb-1" title="Cliente cadastrado pelo CRM e aprovado pelo financeiro (o selo fica 30 dias).">
+                            ✅ Cadastrado pelo CRM · {dm}
+                          </p>
+                        )
+                      })()}
                       {card.novoDoSapEm && (
                         <p className="text-xs text-teal-400 mb-1" title="Cliente cadastrado no SAP e puxado sozinho para o CRM — some quando alguém editar o cadastro">
                           🆕 Novo do SAP · {card.novoDoSapEm.slice(8, 10)}/{card.novoDoSapEm.slice(5, 7)}

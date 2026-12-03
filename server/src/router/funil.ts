@@ -8,7 +8,7 @@ import { motivoPerdaJaRegistrado, motivoPerdaMudou, MSG_MOTIVO_TRAVADO, auditarT
 import { and, eq, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm'
 import { router, protectedProcedure, adminProcedure, adminOrFeatureProcedure, featureProcedure, temFeature } from './_base.js'
 import { db } from '../db/client.js'
-import { funilMensal, clientes, registroContato, pabxLigacoesProcessadas, itensPedido, vendas, solicitacoesCarteira, clienteVinculos, compromissos, empresas, caixaMovimentacoes, ordens, users } from '../db/schema.js'
+import { funilMensal, clientes, registroContato, pabxLigacoesProcessadas, itensPedido, vendas, solicitacoesCarteira, clienteVinculos, compromissos, empresas, caixaMovimentacoes, ordens, users, cadastrosClientesSap } from '../db/schema.js'
 import { mesReferenciaAtual, diasDesde, agoraSqlite, hojeBrString, dataFechamentoDoCard } from '../lib/dataBr.js'
 import { registrarAuditoria } from '../lib/auditoria.js'
 import { executarResetMensal } from '../lib/resetMensal.js'
@@ -108,6 +108,26 @@ async function buscarFunilComFiltro(filtroFunil: SQL, ctxUserId: number, ctxIsAd
   const funilIds = funis.map((f) => f.id)
   // Adiantamento PIX: situação do comprovante de cada venda à vista/entrada.
   const pixPorVenda = await pixDasVendas(funis.flatMap((f) => f.vendas))
+  // Selo do cadastro feito pelo CRM (João, 2026-12-03): aguardando a Isa,
+  // devolvido, ou "Cadastrado pelo CRM" por 30 dias depois de aprovado.
+  const cadastroCrmPorCliente = new Map<number, { status: 'aguardando' | 'devolvido' | 'aprovado'; em: string }>()
+  {
+    const ids = [...new Set(funis.map((f) => f.cliente.id))]
+    const limite = new Date(Date.now() - 30 * 86400_000).toISOString().replace('T', ' ').slice(0, 19)
+    for (let i = 0; i < ids.length; i += 500) {
+      const ls = await db
+        .select({ clienteId: cadastrosClientesSap.clienteId, status: cadastrosClientesSap.status, aprovadoEm: cadastrosClientesSap.aprovadoEm, enviadoEm: cadastrosClientesSap.enviadoEm, updatedAt: cadastrosClientesSap.updatedAt })
+        .from(cadastrosClientesSap)
+        .where(and(inArray(cadastrosClientesSap.clienteId, ids.slice(i, i + 500)), inArray(cadastrosClientesSap.status, ['aguardando', 'devolvido', 'aprovado'])))
+      for (const l of ls) {
+        if (!l.clienteId) continue
+        const atual = cadastroCrmPorCliente.get(l.clienteId)
+        const em = (l.status === 'aprovado' ? l.aprovadoEm : l.status === 'aguardando' ? l.enviadoEm : l.updatedAt) ?? l.updatedAt
+        if (l.status === 'aprovado' && em < limite) continue
+        if (!atual || l.status !== 'aprovado' || atual.status === 'aprovado') cadastroCrmPorCliente.set(l.clienteId, { status: l.status as 'aguardando' | 'devolvido' | 'aprovado', em })
+      }
+    }
+  }
   // PIX que ficou sem comprovante no card do MÊS PASSADO: na virada do mês o
   // cliente ganha card novo e a venda (e o campo de anexar) ficava presa no
   // card antigo, que o Kanban não mostra mais. Caso AARCAMPTEC (Sarah),
@@ -342,6 +362,7 @@ async function buscarFunilComFiltro(filtroFunil: SQL, ctxUserId: number, ctxIsAd
     cadastroRapido: f.cliente.cadastroRapido,
     importadoRecentemente: f.cliente.importadoRecentemente,
     novoDoSapEm: f.cliente.novoDoSapEm,
+    cadastroCrm: cadastroCrmPorCliente.get(f.cliente.id) ?? null,
     chegouNaCarteira: (() => {
       const c = chegadas.get(`${f.clienteId}:${f.vendedorId}`)
       if (!c) return null
