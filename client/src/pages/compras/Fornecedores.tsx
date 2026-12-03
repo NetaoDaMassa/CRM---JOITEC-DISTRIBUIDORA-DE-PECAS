@@ -113,6 +113,44 @@ export default function Fornecedores() {
           </Button>
         )}
       </div>
+      <details
+        className="rounded-xl border border-dark-700 bg-dark-800/60 px-4 py-3 text-sm text-dark-300"
+        open={localStorage.getItem('fornecedores-ajuda-fechada') !== '1'}
+        onToggle={(e) => localStorage.setItem('fornecedores-ajuda-fechada', (e.currentTarget as HTMLDetailsElement).open ? '0' : '1')}
+      >
+        <summary className="cursor-pointer font-medium text-dark-100">📘 Como usar esta tela</summary>
+        <div className="mt-3 grid gap-4 md:grid-cols-3">
+          <div>
+            <p className="font-medium text-dark-100 mb-1">Cadastrar</p>
+            <ol className="list-decimal pl-4 space-y-1">
+              <li>Clique em <b>+ Novo fornecedor</b> (canto de cima, à direita).</li>
+              <li>Preencha pelo menos o <b>nome</b>. Se puder: CNPJ, contato, telefone, e-mail, o que fornece, condição de pagamento e prazo de entrega.</li>
+              <li>Clique em <b>Salvar</b>. Ele já aparece na hora de cotar uma compra.</li>
+            </ol>
+          </div>
+          <div>
+            <p className="font-medium text-dark-100 mb-1">Alterar / desativar</p>
+            <ol className="list-decimal pl-4 space-y-1">
+              <li>Ache o fornecedor na busca (nome, CNPJ ou o que fornece).</li>
+              <li>Clique no <b>lápis ✏️</b> no fim da linha, mude o que precisar e salve.</li>
+              <li>Não trabalha mais com ele? Desmarque <b>Fornecedor ativo</b>: some das cotações, mas o histórico fica. Para ver de novo, marque <b>Mostrar inativos</b>.</li>
+              <li>A <b>lixeira</b> exclui; se ele já tiver cotação, o CRM só desativa.</li>
+            </ol>
+          </div>
+          <div>
+            <p className="font-medium text-dark-100 mb-1">Controlar</p>
+            <ul className="list-disc pl-4 space-y-1">
+              <li><b>Cotações, Compras, Total comprado e Última compra</b> são contados sozinhos a partir das compras do quadro.</li>
+              <li><b>Entrega média</b>: dias entre o pedido e o recebimento. <b>% no prazo</b>: recebidas até a previsão de entrega da compra.</li>
+              <li><b>Avaliação</b> (estrelas): nota interna que você dá no lápis ✏️.</li>
+              <li>Clique no título de uma coluna para ordenar; o botão de exportar baixa a planilha.</li>
+            </ul>
+          </div>
+        </div>
+        {!podeEditar && (
+          <p className="mt-3 text-xs text-amber-300">Você só consegue ver. Para cadastrar ou alterar, peça a permissão "Compras — quadro / Fornecedores" em Permissões.</p>
+        )}
+      </details>
       <TabelaDados
         id="compras-fornecedores"
         linhas={linhas}
