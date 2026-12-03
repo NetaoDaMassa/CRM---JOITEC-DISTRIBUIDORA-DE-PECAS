@@ -7,7 +7,10 @@ import { diaUtilApos, vencimentoEfetivo } from './reguaCobranca.js'
 
 // Cobrança automática a partir das contas a receber do SAP (financeiro,
 // 2026-11-13). Ver comentário de cobrancaTitulos no schema.
-export const EMPRESAS_COBRANCA = ['joitec', 'odin-tubos', 'joitec-automacao']
+// Odin Compressores entrou em 2026-12-03 (João: "puxar os boletos da Odin
+// Compressores igual é feito das outras empresas") — todos os títulos da
+// filial 1, não só da carteira da Bruna.
+export const EMPRESAS_COBRANCA = ['joitec', 'odin-tubos', 'joitec-automacao', 'odin-compressores']
 export const DIAS_COBRAR = 5 // dias úteis 1..5 cobrando
 export const DIA_UTIL_CARTORIO = 6 // no 6º dia útil sem pagar → cartório
 

@@ -6,6 +6,7 @@ import { db } from '../db/client.js'
 import { clientes, cobrancaContatos, cobrancaTitulos, empresas, pabxLigacoesProcessadas, sapTitulosAbertos, users } from '../db/schema.js'
 import { registrarLigacoesCobranca } from '../lib/cobrancaLigacoes.js'
 import { contatosSap } from '../lib/cobrancaContatoSap.js'
+import { clientePorCodigoSapCompressores } from '../lib/sapCompressores.js'
 import { segundosMinimosEfetiva } from '../lib/ligacaoWhatsapp.js'
 import { agoraSqlite, hojeBrString } from '../lib/dataBr.js'
 import { setConfig } from '../lib/configuracoes.js'
@@ -13,7 +14,7 @@ import { diaUtilApos } from '../lib/reguaCobranca.js'
 import { DIA_UTIL_CARTORIO, EMPRESAS_COBRANCA, chaveDe, MSG_PADRAO, atualizarCobrancas, diasUteisAposVencimento, mensagensCobranca, regrasCobranca, somarDias } from '../lib/cobrancaSap.js'
 
 // Cobrança (financeiro, 2026-11-13) — contas a receber do SAP → régua →
-// cartório → RC. Cross-empresa (Joitec, Odin Tubos, Odin Automação).
+// cartório → RC. Cross-empresa (Joitec, Odin Tubos, Odin Automação, Odin Compressores).
 const FEATURE = 'cobranca_sap'
 
 // created_at é UTC (datetime('now')) — o dia que vale é o de Brasília.
@@ -68,20 +69,27 @@ export const cobrancaSapRouter = router({
 
       // Contato do cliente pelo cadastro do CRM (código do SAP).
       const codigos = [...new Set(titulos.map((t) => t.codigoCliente))]
-      const cads = codigos.length
+      // Odin Compressores: o cadastro do CRM tem o código do sistema antigo —
+      // a ligação com o código do SAP vem da foto das contas a receber.
+      const compPorCodigo = await clientePorCodigoSapCompressores()
+      const idsComp = [...new Set(codigos.map((c) => compPorCodigo.get(c)).filter((id): id is number => id != null))]
+      const cadsBrutos = codigos.length
         ? await db
-            .select({ codigo: clientes.codigo, codigoAntigo: clientes.codigoAntigo, empresaSlug: empresas.slug, telefone: clientes.telefoneWhatsapp, email: clientes.email, nomeContato: clientes.nomeContato, vendedor: users.name, cnpj: clientes.cnpj, cpf: clientes.cpf })
+            .select({ id: clientes.id, codigo: clientes.codigo, codigoAntigo: clientes.codigoAntigo, empresaSlug: empresas.slug, telefone: clientes.telefoneWhatsapp, email: clientes.email, nomeContato: clientes.nomeContato, vendedor: users.name, cnpj: clientes.cnpj, cpf: clientes.cpf })
             .from(clientes)
             .innerJoin(empresas, eq(empresas.id, clientes.empresaId))
             .leftJoin(users, eq(users.id, clientes.vendedorAtualId))
-            .where(and(isNull(clientes.deletedAt), or(inArray(clientes.codigo, codigos), inArray(clientes.codigoAntigo, codigos))))
+            .where(and(isNull(clientes.deletedAt), or(inArray(clientes.codigo, codigos), inArray(clientes.codigoAntigo, codigos), idsComp.length ? inArray(clientes.id, idsComp) : undefined)))
         : []
+      const codigoSapDe = new Map<number, string[]>()
+      for (const [cod, id] of compPorCodigo) codigoSapDe.set(id, [...(codigoSapDe.get(id) ?? []), cod])
+      const cads = cadsBrutos.map((c) => ({ ...c, codigosSap: codigoSapDe.get(c.id) ?? [] }))
       // + contato do SAP (João, 2026-11-18): telefones/e-mails do cadastro do
       // CRM (o que o vendedor pôs) e do SAP, sem repetir — CRM primeiro.
       const sap = await contatosSap(codigos).catch(() => new Map<string, null>())
       const soDig = (s: string) => s.replace(/\D/g, '')
       const contatoDe = (codigo: string, slug: string | null) => {
-        const doCodigo = cads.filter((c) => c.codigo === codigo || c.codigoAntigo === codigo)
+        const doCodigo = cads.filter((c) => c.codigo === codigo || c.codigoAntigo === codigo || c.codigosSap.includes(codigo))
         const melhor = doCodigo.find((c) => c.empresaSlug === slug && (c.telefone || c.email)) ?? doCodigo.find((c) => c.telefone || c.email) ?? doCodigo[0]
         const s = sap.get(codigo) ?? null
         const telefones: { numero: string; origem: 'CRM' | 'SAP' }[] = []
@@ -244,11 +252,13 @@ export const cobrancaSapRouter = router({
       // Cliente e empresa do título (todos do mesmo cartão = mesmo cliente).
       const t0 = ts[0]
       const emp = await db.query.empresas.findFirst({ where: eq(empresas.slug, t0.empresaSlug ?? '') })
-      const cli = emp
+      let cli = emp
         ? await db.query.clientes.findFirst({
             where: and(eq(clientes.empresaId, emp.id), isNull(clientes.deletedAt), or(eq(clientes.codigo, t0.codigoCliente), eq(clientes.codigoAntigo, t0.codigoCliente))),
           })
         : undefined
+      const idComp = !cli ? (await clientePorCodigoSapCompressores()).get(t0.codigoCliente) : undefined
+      if (idComp) cli = await db.query.clientes.findFirst({ where: and(eq(clientes.id, idComp), isNull(clientes.deletedAt)) })
       const agora = agoraSqlite()
       const [lig] = await db
         .insert(pabxLigacoesProcessadas)

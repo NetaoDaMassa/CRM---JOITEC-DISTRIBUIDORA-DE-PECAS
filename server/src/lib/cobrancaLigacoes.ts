@@ -2,6 +2,7 @@ import { and, eq, gte, inArray, isNotNull, isNull, or } from 'drizzle-orm'
 import { db } from '../db/client.js'
 import { clienteTelefones, clientes, cobrancaContatos, cobrancaTitulos, pabxLigacoesProcessadas, permissoesAdmin } from '../db/schema.js'
 import { diasUteisAposVencimento } from './cobrancaSap.js'
+import { clientePorCodigoSapCompressores } from './sapCompressores.js'
 
 // Ligação da Cobrança registrada sozinha (João, 2026-11-17: "quando for
 // ligar, quero disponibilizar o áudio da ligação e o registro automático").
@@ -69,10 +70,13 @@ export async function registrarLigacoesCobranca(): Promise<number> {
   const titulos = await db.select().from(cobrancaTitulos).where(eq(cobrancaTitulos.status, 'cobrar'))
   if (!titulos.length) return 0
   const codigos = [...new Set(titulos.map((t) => t.codigoCliente))]
+  // Odin Compressores: cadastro com código antigo, ligado ao código do SAP.
+  const compPorCodigo = await clientePorCodigoSapCompressores()
+  const idsComp = [...new Set(codigos.map((c) => compPorCodigo.get(c)).filter((id): id is number => id != null))]
   const cads = await db
     .select({ id: clientes.id, codigo: clientes.codigo, codigoAntigo: clientes.codigoAntigo, telefone: clientes.telefoneWhatsapp })
     .from(clientes)
-    .where(and(isNull(clientes.deletedAt), or(inArray(clientes.codigo, codigos), inArray(clientes.codigoAntigo, codigos))))
+    .where(and(isNull(clientes.deletedAt), or(inArray(clientes.codigo, codigos), inArray(clientes.codigoAntigo, codigos), idsComp.length ? inArray(clientes.id, idsComp) : undefined)))
   const extras = cads.length ? await db.select().from(clienteTelefones).where(inArray(clienteTelefones.clienteId, cads.map((c) => c.id))) : []
   const telefonesDoCodigo = new Map<string, string[]>()
   const anotar = (codigo: string | null, tel: string | null) => {
@@ -86,6 +90,12 @@ export async function registrarLigacoesCobranca(): Promise<number> {
       anotar(c.codigo, t)
       anotar(c.codigoAntigo, t)
     }
+  }
+  for (const [cod, id] of compPorCodigo) {
+    if (!codigos.includes(cod)) continue
+    const c = cads.find((x) => x.id === id)
+    if (!c) continue
+    for (const t of [c.telefone, ...extras.filter((e) => e.clienteId === c.id).map((e) => e.numero)]) anotar(cod, t)
   }
 
   let registradas = 0

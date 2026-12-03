@@ -141,3 +141,11 @@ export async function codigosSapCompressores(): Promise<Map<number, string[]>> {
   }
   return m
 }
+
+// Mesmo mapa ao contrário: código do SAP → cliente do CRM (Cobrança: o
+// cadastro da Odin Compressores tem o código do sistema antigo).
+export async function clientePorCodigoSapCompressores(): Promise<Map<string, number>> {
+  const m = new Map<string, number>()
+  for (const [clienteId, codigos] of await codigosSapCompressores()) for (const c of codigos) m.set(c, clienteId)
+  return m
+}

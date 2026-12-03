@@ -16,7 +16,7 @@ import type { AppRouter } from '@server/router/index'
 type Grupo = inferRouterOutputs<AppRouter>['cobrancaSap']['listar'][number]
 type Aba = 'cobrar' | 'cartorio' | 'rc' | 'pago' | 'mensagens'
 
-const EMPRESA_LABEL: Record<string, string> = { joitec: 'Joitec', 'odin-tubos': 'Odin Tubos', 'joitec-automacao': 'Odin Automação' }
+const EMPRESA_LABEL: Record<string, string> = { joitec: 'Joitec', 'odin-tubos': 'Odin Tubos', 'joitec-automacao': 'Odin Automação', 'odin-compressores': 'Odin Compressores' }
 const CANAL_LABEL: Record<string, string> = { whatsapp: 'WhatsApp', ligacao: 'Ligação', email: 'E-mail', outro: 'Registro' }
 const TIPO_LABEL: Record<string, string> = { cobranca: 'Cobrança', aviso_cartorio: 'Aviso de cartório', retorno: 'Retorno do cartório', observacao: 'Observação' }
 
@@ -593,7 +593,7 @@ export default function CobrancaSap() {
         <div>
           <h1 className="font-heading text-xl text-dark-50">Cobrança</h1>
           <p className="text-sm text-dark-400 mt-1 max-w-3xl">
-            Contas a receber do SAP (Joitec, Odin Tubos e Odin Automação). O título entra 1 dia útil depois do vencimento (sem sábado, domingo e feriado). Cobre nos dias 1 a 5: cada clique em
+            Contas a receber do SAP (Joitec, Odin Tubos, Odin Automação e Odin Compressores). O título entra 1 dia útil depois do vencimento (sem sábado, domingo e feriado). Cobre nos dias 1 a 5: cada clique em
             WhatsApp, Ligar ou E-mail fica registrado. No 6º dia útil sem pagamento, vai sozinho para o cartório (avise o cliente). Depois de {resumo?.diasRetorno ?? 10} dias, volte e confira. Com{' '}
             {resumo?.diasRc ?? 60} dias do vencimento sem pagar, vai para a RC. Quando sai a baixa no SAP, vira pago sozinho.
           </p>
