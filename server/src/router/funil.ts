@@ -16,7 +16,7 @@ import { listarClientesParados, voltarClienteParadoParaCarteira } from '../lib/c
 import { coberturaContatosVendedor, coberturaContatosEmpresa } from '../lib/coberturaContatos.js'
 import { painelDoDia } from '../lib/painelDoDia.js'
 import { validarClienteFaturamento } from './vinculos.js'
-import { SLUG_VENDA_RAPIDA } from './vendas.js'
+import { SLUG_VENDA_RAPIDA, exigeNumeroPedido } from './vendas.js'
 import { criarOrdemPecaSeOdinCompressores } from '../lib/vendaParaOrdemPeca.js'
 import { registrarHistoricoOrdem } from '../lib/ordensGates.js'
 import { vendaJaVeioDoSap } from '../lib/sapVendasAuto.js'
@@ -682,7 +682,7 @@ export const funilRouter = router({
         // Compretec Loja Física exige número do pedido em qualquer venda, não
         // só na venda rápida — inclusive pra cliente padrão/negociado normal.
         await exigirComprovanteNoFechamento(empresa?.slug, input.condicaoPagamento, input.comprovantesPix)
-        if (empresa?.slug === SLUG_VENDA_RAPIDA && !input.numeroPedido) {
+        if (exigeNumeroPedido(empresa?.slug) && !input.numeroPedido?.trim()) {
           throw new Error('Informe o número do pedido.')
         }
       }

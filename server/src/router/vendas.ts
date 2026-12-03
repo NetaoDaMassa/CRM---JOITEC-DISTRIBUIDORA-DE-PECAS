@@ -15,6 +15,13 @@ import { clienteBalcaoDoVendedor } from '../lib/consumidorFinalBalcao.js'
 // consumidor final) — pedido do João depois de criar o Thiago/Marcos/Flavio
 // como vendedores dessa empresa.
 export const SLUG_VENDA_RAPIDA = 'compretec-loja-fisica'
+// Empresas em que toda venda registrada na mão exige o nº do pedido (João,
+// 2026-12-03: PIX do ELEOMAR na Joitec chegou no financeiro sem o pedido).
+// Igual em client/src/components/FunilBoard.tsx (EMPRESAS_EXIGEM_NUMERO_PEDIDO).
+export const EMPRESAS_EXIGEM_NUMERO_PEDIDO = [SLUG_VENDA_RAPIDA, 'joitec', 'odin-tubos', 'joitec-automacao', 'odin-compressores']
+export function exigeNumeroPedido(slug: string | null | undefined) {
+  return !!slug && EMPRESAS_EXIGEM_NUMERO_PEDIDO.includes(slug)
+}
 
 export const vendasRouter = router({
   // Venda de balcão (consumidor final) — card já em
@@ -176,7 +183,7 @@ export const vendasRouter = router({
       // Compretec Loja Física exige número do pedido em qualquer venda, não
       // só na venda rápida — inclusive pra cliente padrão/negociado normal.
       const empresa = await db.query.empresas.findFirst({ where: eq(empresas.id, ctx.empresaId) })
-      if (empresa?.slug === SLUG_VENDA_RAPIDA && !input.numeroPedido) {
+      if (exigeNumeroPedido(empresa?.slug) && !input.numeroPedido?.trim()) {
         throw new Error('Informe o número do pedido.')
       }
       await exigirComprovanteNoFechamento(empresa?.slug, input.condicaoPagamento, input.comprovantesPix)

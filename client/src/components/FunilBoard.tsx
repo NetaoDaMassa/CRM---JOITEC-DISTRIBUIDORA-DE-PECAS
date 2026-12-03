@@ -1743,6 +1743,9 @@ function AvisoCardMesPassado({
   )
 }
 
+// Igual a EMPRESAS_EXIGEM_NUMERO_PEDIDO em server/src/router/vendas.ts.
+const EMPRESAS_EXIGEM_NUMERO_PEDIDO = ['compretec-loja-fisica', 'joitec', 'odin-tubos', 'joitec-automacao', 'odin-compressores']
+
 function CardModal({
   card,
   onClose,
@@ -1766,7 +1769,9 @@ function CardModal({
         .filter((e) => (e.value === 'consumidor_final_loja' ? mostrarConsumidorFinalLoja : true))
         .filter((e) => (e.value === 'outras_linhas_ppr_verde' ? mostrarOutrasLinhas : true))
         .filter((e) => !(mostrarConsumidorFinalLoja && ETAPAS_FORA_LOJA_FISICA.includes(e.value) && card.etapa !== e.value))
-  const { user } = useAuth()
+  const { user, empresaAtivaId } = useAuth()
+  const { data: empresasLista } = trpc.empresas.list.useQuery()
+  const exigePedido = !!mostrarFaturamento || EMPRESAS_EXIGEM_NUMERO_PEDIDO.includes(empresasLista?.find((e) => e.id === empresaAtivaId)?.slug ?? '')
   // Excluir card era só pra superAdmin; virou delegável em 2026-09-29 —
   // qualquer admin com a feature 'funil_excluir_card' concedida em
   // Permissões também vê o botão (o backend confere de novo, isso aqui é
@@ -2096,7 +2101,7 @@ function CardModal({
       if (!valorFechado) return toast.error('Informe o valor fechado.')
       if (Number.isNaN(parseValorBr(valorFechado))) return toast.error('Valor fechado inválido — use só números, ex: 1.250,50.')
       if (!pdfFile) return toast.error('Anexe o PDF do pedido/nota.')
-      if (mostrarFaturamento && !numeroPedido.trim()) return toast.error('Informe o número do pedido.')
+      if (exigePedido && !numeroPedido.trim()) return toast.error('Informe o número do pedido.')
       if (mostrarFaturamento && condicaoPagamento === 'Pix' && !comprovantesPix.length) return toast.error('Venda no Pix: anexe o comprovante do PIX.')
       try {
         pdfPedidoPath = await obterPdfPath()
@@ -2185,7 +2190,7 @@ function CardModal({
     if (!valorFechado) return toast.error('Informe o valor da venda.')
     if (Number.isNaN(parseValorBr(valorFechado))) return toast.error('Valor inválido — use só números, ex: 1.250,50.')
     if (!pdfFile) return toast.error('Anexe o PDF do pedido/nota.')
-    if (mostrarFaturamento && !numeroPedido.trim()) return toast.error('Informe o número do pedido.')
+    if (exigePedido && !numeroPedido.trim()) return toast.error('Informe o número do pedido.')
     if (mostrarFaturamento && condicaoPagamento === 'Pix' && !comprovantesPix.length) return toast.error('Venda no Pix: anexe o comprovante do PIX.')
 
     let pdfPedidoPath: string
@@ -2537,7 +2542,7 @@ function CardModal({
                     placeholder="À vista, boleto 30/60..."
                   />
                 )}
-                {mostrarFaturamento && (
+                {exigePedido && (
                   <Input
                     label="Número do pedido — obrigatório"
                     value={numeroPedido}
@@ -2867,7 +2872,7 @@ function CardModal({
                   placeholder="À vista, boleto 30/60..."
                 />
               )}
-              {mostrarFaturamento && (
+              {exigePedido && (
                 <Input
                   label="Número do pedido — obrigatório"
                   value={numeroPedido}
