@@ -1775,7 +1775,9 @@ function ConferenciaItens({
         >
           <FotoProduto codigo={escolhido.itemCodigo} nome={escolhido.descricao} foto={escolhido.foto?.url ?? null} ilustrativa={escolhido.foto?.ilustrativa} tamanho="h-28 w-28" />
           <div className="min-w-0 flex-1">
-            <p className="text-[11px] text-dark-400">{escolhido.localizacao ?? escolhido.deposito} · {escolhido.itemCodigo}</p>
+            {/* Código grande: o conferente não enxergava (João, 2026-12-03). */}
+            <p className="text-sm text-dark-300">{escolhido.localizacao ?? escolhido.deposito}</p>
+            <p className="text-3xl font-bold font-mono tracking-wider text-gold-300 leading-tight">{escolhido.itemCodigo}</p>
             <p className="text-base font-semibold text-dark-50 leading-tight">{escolhido.descricao}</p>
             {escolhido.kit && <p className="text-[11px] text-violet-300">KIT — conte os kits montados (não as peças)</p>}
             {escolhido.tentativasConferencia > 0 && <p className="text-[11px] text-amber-300">{escolhido.tentativasConferencia} contagem(ns) que não bateram</p>}
