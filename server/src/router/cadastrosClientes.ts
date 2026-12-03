@@ -62,13 +62,14 @@ export const FEATURE_APROVAR = 'aprovacao_cadastro_cliente'
 // Quem cadastra. Chave própria (não 'cotacoes') pra liberar aos poucos —
 // João, 2026-11-12: "deixa só pra mim" (superAdmin vê sempre).
 export const FEATURE_CADASTRO = 'cadastro_cliente_sap'
-const SLUGS = ['joitec', 'odin-tubos', 'joitec-automacao']
+// Odin Compressores entrou em 2026-12-03 (João: "eles também vão fazer os cadastros") — filial 1.
+const SLUGS = ['joitec', 'odin-tubos', 'joitec-automacao', 'odin-compressores']
 
 const cadastroProcedure = protectedProcedure.use(async ({ ctx, next }) => {
   if (!ctx.user.superAdmin && !(await temFeature(ctx.user.id, FEATURE_CADASTRO))) throw new TRPCError({ code: 'FORBIDDEN', message: 'Cadastro de clientes não liberado pra você' })
   const empresa = await db.query.empresas.findFirst({ where: eq(empresas.id, ctx.empresaId), columns: { slug: true } })
   const filial = empresa ? filialDaEmpresa(empresa.slug) : null
-  if (!empresa || !filial || !SLUGS.includes(empresa.slug)) throw new TRPCError({ code: 'FORBIDDEN', message: 'Cadastro no SAP só para Joitec, Odin Automação e Odin Tubos' })
+  if (!empresa || !filial || !SLUGS.includes(empresa.slug)) throw new TRPCError({ code: 'FORBIDDEN', message: 'Cadastro no SAP só para Joitec, Odin Automação, Odin Tubos e Odin Compressores' })
   const veTudo = ctx.user.superAdmin || ctx.user.role === 'admin'
   return next({ ctx: { ...ctx, filial, veTudo } })
 })
