@@ -6277,3 +6277,28 @@ export const servicoVisitas = sqliteTable(
   },
   (t) => ({ servicoIdx: index('idx_servico_visitas_servico').on(t.servicoId) })
 )
+
+// Pré-cadastro da Odin Compressores (João, 2026-12-03): cada CNPJ/CPF que vira
+// proposta ganha um código L00001… (sequencial). Um CNPJ = um código; outro
+// vendedor não consegue abrir proposta pro mesmo CNPJ. No Fechado o cadastro
+// é completado e vai pro SAP inativo → aprovação da Isa (cadastroSapId).
+export const preCadastrosOdin = sqliteTable(
+  'pre_cadastros_odin',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    empresaId: integer('empresa_id').notNull().references(() => empresas.id, { onDelete: 'cascade' }),
+    codigo: text('codigo').notNull(),
+    documento: text('documento').notNull(),
+    nome: text('nome').notNull(),
+    propostaId: integer('proposta_id').references(() => propostas.id, { onDelete: 'set null' }),
+    leadId: integer('lead_id').references(() => leads.id, { onDelete: 'set null' }),
+    vendedorId: integer('vendedor_id').references(() => users.id, { onDelete: 'set null' }),
+    criadoPorId: integer('criado_por_id').references(() => users.id, { onDelete: 'set null' }),
+    cadastroSapId: integer('cadastro_sap_id').references(() => cadastrosClientesSap.id, { onDelete: 'set null' }),
+    createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
+  },
+  (t) => ({
+    codigoUq: uniqueIndex('uq_pre_cadastro_odin_codigo').on(t.empresaId, t.codigo),
+    docUq: uniqueIndex('uq_pre_cadastro_odin_doc').on(t.empresaId, t.documento),
+  })
+)

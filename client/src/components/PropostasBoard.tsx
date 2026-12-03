@@ -10,6 +10,7 @@ import Button from './ui/Button'
 import Modal from './ui/Modal'
 import { Input } from './ui/Input'
 import { AvatarIniciais } from './ui/Visual'
+import { SeloPreCadastro } from './propostas/CompletarCadastroOdin'
 import { CabecalhoColuna, Pilula, corIdade, diasDesdeData } from './painel/PainelVisual'
 import { PROPOSTA_BOARD_COLUMNS, PROPOSTA_STAGE_LABELS, PROPOSTA_STAGE_NEXT, PROPOSTA_STAGE_PREV, isOverdue, type PropostaStage } from '../lib/propostasShared'
 
@@ -156,6 +157,9 @@ export default function PropostasBoard({ propostas, basePath, mostrarVendedor = 
     return () => observer.disconnect()
   }, [propostas])
 
+  const { data: codigosPre } = trpc.preCadastroOdin.codigos.useQuery(undefined, { retry: false, staleTime: 60_000 })
+  const codigosPorDoc = new Map((codigosPre ?? []).map((c) => [c.documento, c]))
+
   function handleTopScroll() {
     if (topScrollRef.current && boardRef.current) boardRef.current.scrollLeft = topScrollRef.current.scrollLeft
   }
@@ -258,6 +262,16 @@ export default function PropostasBoard({ propostas, basePath, mostrarVendedor = 
                         <AvatarIniciais nome={p.clienteNome} tamanho={26} />
                         <h4 className="text-sm font-medium text-dark-100 line-clamp-1 group-hover:text-gold-400 transition-colors flex-1">{p.clienteNome}</h4>
                       </div>
+                      {(() => {
+                        // Pré-cadastro L00001… do CNPJ (2026-12-03).
+                        const pc = p.cnpj ? codigosPorDoc.get(p.cnpj.replace(/\D/g, '')) : undefined
+                        if (!pc) return null
+                        return (
+                          <div className="mb-1.5">
+                            <SeloPreCadastro codigoL={pc.codigo} codigoSap={pc.cardCode} status={pc.cadastroStatus} />
+                          </div>
+                        )
+                      })()}
                       {(() => {
                         // PDF refeito há pouco (depois da criação) — pra achar a
                         // proposta atualizada de bater o olho.

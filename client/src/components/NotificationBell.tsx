@@ -1,11 +1,12 @@
 import { useChat } from '../contexts/ChatContext'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Bell, BadgeDollarSign } from 'lucide-react'
+import { Bell, BadgeDollarSign, UserCheck } from 'lucide-react'
 import { trpc } from '../lib/trpc'
 import { useAuth } from '../contexts/AuthContext'
 import { timeAgo } from '../lib/utils'
 import CreditoRespostaPopup from './CreditoRespostaPopup'
+import CadastroAvisoPopup from './CadastroAvisoPopup'
 
 function playBeep() {
   try {
@@ -30,6 +31,14 @@ function rotuloFinanceiro(tipo: string): string {
   if (tipo === 'pix_comprovante') return 'PIX'
   if (tipo === 'link_pagamento') return 'Link de pagamento'
   return 'Crédito'
+}
+
+// Dentro do sino de Cadastros.
+function rotuloCadastro(tipo: string, titulo: string): string {
+  if (tipo === 'cadastro_para_aprovar' || /para aprovar/i.test(titulo)) return 'Para aprovar'
+  if (tipo === 'cadastro_devolvido' || /devolvido/i.test(titulo)) return 'Devolvidos — corrigir'
+  if (tipo === 'cadastro_aprovado' || /aprovado/i.test(titulo)) return 'Aprovados'
+  return 'Cadastros'
 }
 
 function rotuloDoTipo(tipo: string, titulo: string): string {
@@ -61,6 +70,9 @@ function iconeDoTipo(tipo: string, titulo: string): string {
   if (tipo.startsWith('credito_resposta_') || tipo === 'credito_cotacao') return '💰'
   if (tipo === 'pix_comprovante') return '🧾'
   if (tipo === 'link_pagamento') return '🔗'
+  if (tipo === 'cadastro_aprovado' || /^cadastro aprovado/i.test(titulo)) return '✅'
+  if (tipo === 'cadastro_devolvido' || /^cadastro devolvido/i.test(titulo)) return '❗'
+  if (tipo === 'cadastro_para_aprovar' || /^cadastro .*para aprovar/i.test(titulo)) return '📝'
   if (t.includes('credito') || t.includes('boleto')) return '💳'
   return '🔔'
 }
@@ -68,8 +80,9 @@ function iconeDoTipo(tipo: string, titulo: string): string {
 // Dois sinos no topo (João, 2026-11-30): o geral e o do Financeiro (crédito,
 // PIX, link de pagamento). O do Financeiro só aparece pra quem já recebeu
 // algum aviso dele. Os dois usam a mesma lista (uma busca só, cache do tRPC).
-export default function NotificationBell({ categoria = 'geral' }: { categoria?: 'geral' | 'financeiro' }) {
+export default function NotificationBell({ categoria = 'geral' }: { categoria?: 'geral' | 'financeiro' | 'cadastro' }) {
   const financeiro = categoria === 'financeiro'
+  const cadastro = categoria === 'cadastro'
   const { user } = useAuth()
   const navigate = useNavigate()
   const { abrirConversaNoPopup } = useChat()
@@ -87,7 +100,7 @@ export default function NotificationBell({ categoria = 'geral' }: { categoria?: 
   const grupos = (() => {
     const mapa = new Map<string, { tipo: string; rotulo: string; itens: NonNullable<typeof items>; naoLidas: number; maisRecente: string }>()
     for (const n of items ?? []) {
-      const rotulo = financeiro ? rotuloFinanceiro(n.type) : rotuloDoTipo(n.type, n.title)
+      const rotulo = financeiro ? rotuloFinanceiro(n.type) : cadastro ? rotuloCadastro(n.type, n.title) : rotuloDoTipo(n.type, n.title)
       const g = mapa.get(rotulo) ?? { tipo: rotulo, rotulo, itens: [], naoLidas: 0, maisRecente: n.createdAt }
       g.itens.push(n)
       if (!n.read) g.naoLidas++
@@ -141,30 +154,38 @@ export default function NotificationBell({ categoria = 'geral' }: { categoria?: 
     onSuccess: () => utils.notifications.list.invalidate(),
   })
 
-  function handleNotificationClick(n: { id: number; type: string; read: boolean; clienteId: number | null; leadId: number | null; conversaId: number | null }) {
+  function handleNotificationClick(n: { id: number; type: string; title: string; read: boolean; clienteId: number | null; leadId: number | null; conversaId: number | null }) {
     if (!n.read) markReadMut.mutate({ id: n.id })
     setOpen(false)
     const basePath = user?.role === 'admin' ? '/admin' : '/vendedor'
     if (n.type.startsWith('credito_resposta_')) navigate('/vendedor/solicitacao-credito')
-    else if (n.type === 'link_pagamento') navigate(user?.role === 'admin' ? '/admin/pedir-link-pagamento' : '/vendedor/link-pagamento')
+    else if (cadastro) {
+      if (rotuloCadastro(n.type, n.title) === 'Para aprovar') navigate('/admin/aprovacao-cadastros')
+      else if (rotuloCadastro(n.type, n.title) === 'Aprovados' && n.clienteId) navigate(`${basePath}/clientes/${n.clienteId}`)
+      else if (/Corrija na proposta/.test((n as { message?: string }).message ?? '')) navigate(`${basePath}/propostas`)
+      else navigate(`${basePath}/cadastro-clientes${n.clienteId ? `?abrirCliente=${n.clienteId}` : ''}`)
+    } else if (n.type === 'link_pagamento') navigate(user?.role === 'admin' ? '/admin/pedir-link-pagamento' : '/vendedor/link-pagamento')
     else if (n.type === 'pix_comprovante') navigate(`${basePath}/kanban${n.clienteId ? `?abrirCliente=${n.clienteId}` : ''}`)
     else if (n.conversaId) abrirConversaNoPopup(n.conversaId)
     else if (n.clienteId) navigate(`${basePath}/clientes/${n.clienteId}`)
     else if (n.leadId) navigate(`${basePath}/leads/${n.leadId}`)
   }
 
-  if (financeiro && !items?.length) return null
+  if ((financeiro || cadastro) && !items?.length) return null
 
   return (
     <div className="relative">
       {financeiro && <CreditoRespostaPopup items={items} />}
+      {cadastro && <CadastroAvisoPopup items={items} />}
       <button
         onClick={() => setOpen((o) => !o)}
-        title={financeiro ? 'Avisos do Financeiro (crédito, PIX, link de pagamento)' : 'Notificações'}
-        aria-label={financeiro ? 'Avisos do Financeiro' : 'Notificações'}
-        className={`relative p-2 rounded-lg hover:bg-dark-800 transition-colors ${financeiro ? 'text-green-400 hover:text-green-300' : 'text-dark-300 hover:text-dark-100'}`}
+        title={financeiro ? 'Avisos do Financeiro (crédito, PIX, link de pagamento)' : cadastro ? 'Cadastros de cliente (aprovados, devolvidos, para aprovar)' : 'Notificações'}
+        aria-label={financeiro ? 'Avisos do Financeiro' : cadastro ? 'Cadastros de cliente' : 'Notificações'}
+        className={`relative p-2 rounded-lg hover:bg-dark-800 transition-colors ${financeiro ? 'text-green-400 hover:text-green-300' : cadastro ? 'text-sky-400 hover:text-sky-300' : 'text-dark-300 hover:text-dark-100'}`}
       >
-        {financeiro ? (
+        {cadastro ? (
+          <UserCheck size={18} className={unreadCount > 0 ? 'origin-center animate-[sino_2.4s_ease-in-out_infinite]' : ''} />
+        ) : financeiro ? (
           <BadgeDollarSign size={18} className={unreadCount > 0 ? 'origin-center animate-[sino_2.4s_ease-in-out_infinite]' : ''} />
         ) : (
           <Bell size={18} className={unreadCount > 0 ? 'origin-top animate-[sino_2.4s_ease-in-out_infinite]' : ''} />
@@ -181,7 +202,7 @@ export default function NotificationBell({ categoria = 'geral' }: { categoria?: 
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
           <div className="absolute right-0 mt-2 w-[min(22rem,calc(100vw-2rem))] bg-dark-800 border border-dark-600 rounded-xl shadow-2xl shadow-black/50 z-50 max-h-[70vh] flex flex-col">
             <div className="flex items-center justify-between px-4 py-3 border-b border-dark-600 shrink-0">
-              <span className="text-sm font-medium text-dark-100">{financeiro ? 'Avisos do Financeiro' : 'Notificações'}</span>
+              <span className="text-sm font-medium text-dark-100">{financeiro ? 'Avisos do Financeiro' : cadastro ? 'Cadastros de cliente' : 'Notificações'}</span>
               {unreadCount > 0 && (
                 <button
                   onClick={() => markAllReadMut.mutate({ categoria })}

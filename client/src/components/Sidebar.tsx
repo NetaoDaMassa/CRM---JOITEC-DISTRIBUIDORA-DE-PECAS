@@ -246,6 +246,7 @@ export const ADMIN_LINKS = [
   { to: '/vendedor/solicitacao-credito', label: 'Pedir crédito ao Financeiro', icon: BadgeDollarSign, feature: 'pedir_credito' },
   // Só João (superAdmin) e Jessica — tempo do financeiro pra responder (2026-11-27).
   { to: '/admin/credito-tempo-resposta', label: 'Tempo de resposta (crédito)', icon: Timer, feature: 'credito_tempo_resposta' },
+  { to: '/admin/cadastro-tempo-aprovacao', label: 'Tempo de aprovação (cadastros)', icon: Timer, feature: 'credito_tempo_resposta' },
   // Cadastro de cliente feito no CRM → SAP: a Izabelly confere e aprova
   // (ativa no SAP). Cross-empresa. 2026-11-12.
   { to: '/admin/aprovacao-cadastros', label: 'Aprovação de cadastros', icon: UserCheck, feature: 'aprovacao_cadastro_cliente' },
@@ -379,6 +380,22 @@ function ehDesktop() {
 
 type Dica = { label: string; top: number; left: number } | null
 
+// Quantos cadastros de cliente esperando a Isa (João, 2026-12-03: "pra isa
+// mostrar ali do lado quantos tem para fazer"). Só existe na linha da
+// Aprovação de cadastros, que só aparece pra quem pode aprovar.
+function ContadorCadastrosPendentes({ recolhido }: { recolhido: boolean }) {
+  const { data } = trpc.cadastrosClientes.pendentes.useQuery(undefined, { refetchInterval: 60_000, retry: false })
+  if (!data) return null
+  return (
+    <span
+      title={`${data} cadastro${data > 1 ? 's' : ''} esperando aprovação`}
+      className={`relative shrink-0 min-w-[22px] h-[22px] px-1.5 rounded-full bg-red-500 text-white text-xs font-bold flex items-center justify-center animate-pulse ${recolhido ? 'md:absolute md:top-0 md:left-6 md:min-w-[18px] md:h-[18px] md:text-[10px]' : ''}`}
+    >
+      {data > 99 ? '99+' : data}
+    </span>
+  )
+}
+
 // Uma linha da sidebar (link normal ou externo em nova aba) — usado tanto
 // solto quanto dentro de um grupo aberto. `sub` = dentro de grupo (ícone
 // sem quadradinho, entra animado em sequência via `atrasoMs`).
@@ -432,6 +449,7 @@ function SidebarItemLink({
         </span>
       )}
       <span className={`relative flex-1 truncate transition-opacity duration-200 ${recolhido ? 'md:opacity-0' : ''}`}>{label}</span>
+      {to === '/admin/aprovacao-cadastros' && <ContadorCadastrosPendentes recolhido={recolhido} />}
     </>
   )
 

@@ -13,13 +13,19 @@ const ehFinanceiro = or(
   and(eq(notifications.type, 'info'), like(notifications.title, 'Crédito %'))
 )!
 
+// Cadastro de cliente (João, 2026-12-03: "nas notificações separar isso
+// também"): sino próprio — para aprovar (Isa), aprovado e devolvido (vendedor).
+// Os avisos antigos eram type 'info' com título "Cadastro …".
+const ehCadastro = or(like(notifications.type, 'cadastro_%'), and(eq(notifications.type, 'info'), like(notifications.title, 'Cadastro %')))!
+const ehGeral = and(not(ehFinanceiro), not(ehCadastro))!
+
 export const notificationsRouter = router({
   // Cada grupo com o seu limite — um monte de aviso de lead não empurra os
   // do Financeiro pra fora da lista (e vice-versa).
   list: protectedProcedure.query(async ({ ctx }) => {
-    const [geral, financeiro] = await Promise.all([
+    const [geral, financeiro, cadastro] = await Promise.all([
       db.query.notifications.findMany({
-        where: and(eq(notifications.vendedorId, ctx.user.id), not(ehFinanceiro)),
+        where: and(eq(notifications.vendedorId, ctx.user.id), ehGeral),
         orderBy: [desc(notifications.createdAt)],
         limit: 50,
       }),
@@ -28,8 +34,17 @@ export const notificationsRouter = router({
         orderBy: [desc(notifications.createdAt)],
         limit: 30,
       }),
+      db.query.notifications.findMany({
+        where: and(eq(notifications.vendedorId, ctx.user.id), ehCadastro),
+        orderBy: [desc(notifications.createdAt)],
+        limit: 30,
+      }),
     ])
-    return [...geral.map((n) => ({ ...n, categoria: 'geral' as const })), ...financeiro.map((n) => ({ ...n, categoria: 'financeiro' as const }))]
+    return [
+      ...geral.map((n) => ({ ...n, categoria: 'geral' as const })),
+      ...financeiro.map((n) => ({ ...n, categoria: 'financeiro' as const })),
+      ...cadastro.map((n) => ({ ...n, categoria: 'cadastro' as const })),
+    ]
   }),
 
   markRead: protectedProcedure
@@ -44,9 +59,9 @@ export const notificationsRouter = router({
 
   // "Marcar todas como lidas" de cada sino só mexe nos avisos daquele sino.
   markAllRead: protectedProcedure
-    .input(z.object({ categoria: z.enum(['geral', 'financeiro']) }).optional())
+    .input(z.object({ categoria: z.enum(['geral', 'financeiro', 'cadastro']) }).optional())
     .mutation(async ({ ctx, input }) => {
-      const filtroCategoria = input?.categoria === 'financeiro' ? ehFinanceiro : input?.categoria === 'geral' ? not(ehFinanceiro) : sql`1 = 1`
+      const filtroCategoria = input?.categoria === 'financeiro' ? ehFinanceiro : input?.categoria === 'cadastro' ? ehCadastro : input?.categoria === 'geral' ? ehGeral : sql`1 = 1`
       await db
         .update(notifications)
         .set({ read: true })

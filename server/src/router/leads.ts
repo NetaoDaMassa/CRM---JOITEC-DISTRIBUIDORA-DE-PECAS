@@ -28,6 +28,7 @@ import { getConfigNumero } from '../lib/configuracoes.js'
 import { enviarEventoMeta } from '../lib/metaConversionsApi.js'
 import { cnpjValido, limparCnpj } from '../lib/cnpj.js'
 import { documentoValido, normalizarDocumento } from '../lib/documentoCliente.js'
+import { conferirPreCadastro, garantirCodigoL } from '../lib/preCadastroOdin.js'
 import { cpfValido, limparCpf } from '../lib/cpf.js'
 import { REGIAO_VALUES } from '../lib/regiao.js'
 import { mesReferenciaAtual, hojeBrString } from '../lib/dataBr.js'
@@ -1939,6 +1940,8 @@ export const leadsRouter = router({
       const codSap = input.codSap?.trim() || lead.codSap || undefined
       const docCliente = normalizarDocumento(input.cnpj?.trim() || lead.cnpj || '')
       if (!documentoValido(docCliente)) throw new Error('Informe um CNPJ (ou CPF, ou RUC do exterior) válido do cliente')
+      // Pré-cadastro L00001… (2026-12-03): CNPJ de outro vendedor trava aqui.
+      await conferirPreCadastro(ctx.empresaId, docCliente, lead.vendorId)
 
       const result = await db.insert(propostas).values({
         empresaId: ctx.empresaId,
@@ -1954,6 +1957,7 @@ export const leadsRouter = router({
         stage: 'proposta',
       })
       const propostaId = Number(result.lastInsertRowid)
+      await garantirCodigoL({ empresaId: ctx.empresaId, documento: docCliente, nome: lead.name, vendedorId: lead.vendorId, criadoPorId: ctx.user.id, propostaId, leadId: lead.id })
 
       const updatesLead: Record<string, unknown> = { convertidoParaPropostaId: propostaId }
       // Grava de volta no lead também — se ele ainda não tinha código SAP,

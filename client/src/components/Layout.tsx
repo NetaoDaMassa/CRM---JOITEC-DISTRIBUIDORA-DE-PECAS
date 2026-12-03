@@ -117,6 +117,7 @@ export default function Layout() {
           <div className="flex items-center gap-1">
             <MetaLigacoesHoje />
             <ChatPopup />
+            <NotificationBell categoria="cadastro" />
             <NotificationBell categoria="financeiro" />
             <NotificationBell />
           </div>

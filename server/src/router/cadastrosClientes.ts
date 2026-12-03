@@ -23,7 +23,7 @@ import { regiaoPorUf } from '../lib/regiao.js'
 import { registrarAuditoria } from '../lib/auditoria.js'
 import { filialDaEmpresa } from '../lib/sapEstoque.js'
 import { formasPagamentoDaFilial } from '../lib/sapCotacoesEscrita.js'
-import { vendedoresLigados, vendedoresSap } from '../lib/sapClientes.js'
+import { cadastrarClienteSap, vendedoresLigados, vendedoresSap } from '../lib/sapClientes.js'
 import { comSessaoSap, sapConfigurado } from '../lib/sapServiceLayer.js'
 import { atualizarIsentoDoCliente } from '../lib/sapIsentos.js'
 import {
@@ -49,6 +49,14 @@ import {
 } from '../lib/sapCadastroCliente.js'
 import { duplicadosQueBloqueiam } from '../lib/clienteDuplicado.js'
 import { codigoSap } from '../lib/codigoSap.js'
+import { businessHoursElapsedMs, toLocalDateKey, toUtcISO } from '../lib/businessHours.js'
+import { FEATURE_TEMPO_CREDITO } from './solicitacaoCredito.js'
+
+// Tempo de aprovação (João, 2026-12-03: "mesma coisa das consultas de tempo e
+// relatório para jessica e admin principal, pontuando quanto tempo demora para
+// aprovar o cliente"). Mesma chave do tempo do crédito (João + Jessica).
+// Prazo em horário de trabalho (seg-sex, sem almoço/feriado).
+export const PRAZO_APROVACAO_CADASTRO_MIN = 120
 
 export const FEATURE_APROVAR = 'aprovacao_cadastro_cliente'
 // Quem cadastra. Chave própria (não 'cotacoes') pra liberar aos poucos —
@@ -147,8 +155,10 @@ function comHistorico(l: Linha, por: string, acao: string, detalhe?: string) {
 const so = (s: string) => (s ?? '').replace(/\D/g, '')
 const erroSap = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 600)
 
-async function avisar(userId: number, clienteId: number | null, titulo: string, mensagem: string) {
-  await db.insert(notifications).values({ vendedorId: userId, clienteId, type: 'info', title: titulo, message: mensagem })
+// Tipos (sino "Cadastros" + aviso grande na tela): cadastro_para_aprovar
+// (Isa), cadastro_aprovado e cadastro_devolvido (vendedor).
+async function avisar(userId: number, clienteId: number | null, titulo: string, mensagem: string, tipo: 'cadastro_para_aprovar' | 'cadastro_aprovado' | 'cadastro_devolvido') {
+  await db.insert(notifications).values({ vendedorId: userId, clienteId, type: tipo, title: titulo, message: mensagem })
 }
 
 async function aprovadores(): Promise<number[]> {
@@ -428,6 +438,26 @@ export const cadastrosClientesRouter = router({
     return { receita, inscricaoEstadual: ieBase?.sugerida ?? null, inscricoesEstaduais: ieBase?.todas ?? null, noSap, noCrm: noCrm ? { ...noCrm, vendedor: vendedorCrm, ehSap: /^C\d{4,}$/i.test(noCrm.codigo) } : null }
   }),
 
+  // Banco SAP de Cadastros (João, 2026-12-03): o CNPJ já foi cadastrado no
+  // SAP por outra empresa do grupo → o vendedor puxa para a carteira dele nesta
+  // empresa (não cria outro no SAP). Só cliente ativo (já aprovado pela Isa).
+  puxarDoBancoSap: cadastroProcedure.input(z.object({ pessoa: z.enum(['juridica', 'fisica']), documento: z.string() })).mutation(async ({ ctx, input }) => {
+    const doc = so(input.documento)
+    if (input.pessoa === 'juridica' ? !cnpjValido(doc) : !cpfValido(doc)) throw new TRPCError({ code: 'BAD_REQUEST', message: input.pessoa === 'juridica' ? 'CNPJ inválido' : 'CPF inválido' })
+    if (!sapConfigurado()) throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'SAP não configurado' })
+    const noSap = await procurarNoSap({ pessoa: input.pessoa, cnpj: input.pessoa === 'juridica' ? doc : '', cpf: input.pessoa === 'fisica' ? doc : '' } as DadosCadastro)
+    if (!noSap) throw new TRPCError({ code: 'NOT_FOUND', message: 'Não achei esse documento no SAP — pode cadastrar normalmente.' })
+    if (noSap.tipo !== 'cliente') throw new TRPCError({ code: 'BAD_REQUEST', message: `${noSap.codigo} está como Lead no SAP. Fale com a Isa para transformar em cliente.` })
+    if (!noSap.ativo) throw new TRPCError({ code: 'BAD_REQUEST', message: `${noSap.codigo} ainda está esperando aprovação do financeiro.` })
+    try {
+      const r = await cadastrarClienteSap(noSap.codigo, ctx.empresaId, ctx.user.role === 'admin' && !ctx.user.superAdmin ? null : ctx.user.id, ctx.user.id)
+      await registrarAuditoria({ tabela: 'clientes', registroId: r.id, acao: 'criar', alteradoPor: ctx.user.id, campo: 'origem', valorNovo: `Puxado do Banco SAP de Cadastros (${r.codigo})` })
+      return r
+    } catch (e) {
+      throw new TRPCError({ code: 'CONFLICT', message: e instanceof Error ? e.message : String(e) })
+    }
+  }),
+
   meus: cadastroProcedure.query(async ({ ctx }) => {
     const ls = await db
       .select()
@@ -544,7 +574,7 @@ export const cadastrosClientesRouter = router({
       })
       .where(eq(cadastrosClientesSap.id, l.id))
     for (const uid of await aprovadores())
-      if (uid !== ctx.user.id) await avisar(uid, null, reenvio ? 'Cadastro corrigido para aprovar' : 'Cadastro de cliente para aprovar', `${ctx.user.name} ${reenvio ? 'corrigiu' : 'cadastrou'} ${d.nome.toUpperCase()} (${cardCode}). Confira em Aprovação de cadastros.`)
+      if (uid !== ctx.user.id) await avisar(uid, null, reenvio ? 'Cadastro corrigido para aprovar' : 'Cadastro de cliente para aprovar', `${ctx.user.name} ${reenvio ? 'corrigiu' : 'cadastrou'} ${d.nome.toUpperCase()} (${cardCode}). Confira em Aprovação de cadastros.`, 'cadastro_para_aprovar')
     return { cardCode, clienteId }
   }),
 
@@ -639,7 +669,7 @@ export const cadastrosClientesRouter = router({
       if (l.clienteId) await db.update(clientes).set({ statusFiscal: statusFiscalDe(novos), updatedAt: agoraSqlite() }).where(eq(clientes.id, l.clienteId))
       // Isento quem decide é o SAP (regra Grupo ISENTO + não contribuinte + consumidor final, fora SC).
       await atualizarIsentoDoCliente(l.cardCode, ctx.user.id).catch((e) => console.error('[sap-isentos] cadastro aprovado:', e instanceof Error ? e.message : e))
-      if (l.vendedorId) await avisar(l.vendedorId, l.clienteId, 'Cadastro aprovado ✅', `${d.nome.toUpperCase()} (${l.cardCode}) foi aprovado por ${ctx.user.name} — já pode vender.`)
+      if (l.vendedorId) await avisar(l.vendedorId, l.clienteId, 'Cadastro aprovado ✅', `${d.nome.toUpperCase()} (${l.cardCode}) foi aprovado por ${ctx.user.name} — já pode vender.`, 'cadastro_aprovado')
       return { ok: true }
     }),
 
@@ -651,7 +681,10 @@ export const cadastrosClientesRouter = router({
       .set({ status: 'devolvido', motivoDevolucao: input.motivo, historico: comHistorico(l, ctx.user.name, 'Devolveu ao vendedor', input.motivo), updatedAt: agoraSqlite() })
       .where(eq(cadastrosClientesSap.id, l.id))
     const d = lerDados(l)
-    if (l.vendedorId) await avisar(l.vendedorId, l.clienteId, 'Cadastro devolvido pelo financeiro', `${d.nome.toUpperCase()} (${l.cardCode}): ${input.motivo}. Corrija em Cadastro de clientes e reenvie.`)
+    // Odin Compressores corrige pela proposta (botão "Corrigir cadastro"), não pela tela de Cadastro de clientes.
+    const slugEmp = (await db.query.empresas.findFirst({ where: eq(empresas.id, l.empresaId), columns: { slug: true } }))?.slug
+    const onde = slugEmp === 'odin-compressores' ? 'Corrija na proposta (botão Corrigir cadastro) e reenvie.' : 'Corrija em Cadastro de clientes e reenvie.'
+    if (l.vendedorId) await avisar(l.vendedorId, l.clienteId, 'Cadastro devolvido pelo financeiro', `${d.nome.toUpperCase()} (${l.cardCode}): ${input.motivo}. ${onde}`, 'cadastro_devolvido')
     return { ok: true }
   }),
 
@@ -663,6 +696,138 @@ export const cadastrosClientesRouter = router({
     const n = await verificarCadastrosAprovadosNoSap([l.id])
     return { aprovado: n > 0, cardCode: l.cardCode }
   }),
+
+  // Cada envio ao SAP (1º ou reenvio depois de devolvido) é uma análise do
+  // financeiro: do envio até aprovar/devolver. Sem resposta = esperando até agora.
+  tempoAprovacao: protectedProcedure
+    .input(z.object({ dataDe: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), dataAte: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }))
+    .query(async ({ ctx, input }) => {
+      if (!ctx.user.superAdmin && !(await temFeature(ctx.user.id, FEATURE_TEMPO_CREDITO))) throw new TRPCError({ code: 'FORBIDDEN', message: 'Relatório restrito' })
+      const ls = await db.select().from(cadastrosClientesSap).where(inArray(cadastrosClientesSap.status, ['aguardando', 'devolvido', 'aprovado']))
+      const nomes = await nomesUsuarios(ls.map((l) => l.vendedorId))
+      const emps = new Map((await db.select({ id: empresas.id, nome: empresas.nome }).from(empresas)).map((e) => [e.id, e.nome]))
+      const agora = new Date().toISOString()
+      const minutos = (de: string, ate: string) => Math.round(businessHoursElapsedMs(toUtcISO(de), ate) / 60000)
+      type Item = {
+        chave: string
+        cadastroId: number
+        cliente: string
+        cardCode: string | null
+        vendedor: string
+        empresa: string
+        enviadoEm: string
+        respondidoEm: string | null
+        resultado: 'aprovado' | 'devolvido' | 'esperando'
+        quem: string | null
+        motivo: string | null
+        minutos: number
+        noPrazo: boolean
+        reenvio: boolean
+      }
+      const itens: Item[] = []
+      const totais: { cadastroId: number; cliente: string; vendedor: string; minutos: number; devolucoes: number }[] = []
+      for (const l of ls) {
+        const d = lerDados(l)
+        const h = lerHistorico(l)
+        let envio: { em: string; reenvio: boolean } | null = null
+        let primeiroEnvio: string | null = null
+        let devolucoes = 0
+        let n = 0
+        const fecha = (em: string | null, resultado: Item['resultado'], quem: string | null, motivo: string | null) => {
+          if (!envio) return
+          const min = minutos(envio.em, em ? toUtcISO(em) : agora)
+          itens.push({
+            chave: `${l.id}-${n++}`,
+            cadastroId: l.id,
+            cliente: d.nome.toUpperCase(),
+            cardCode: l.cardCode,
+            vendedor: l.vendedorId ? nomes.get(l.vendedorId) ?? '—' : '—',
+            empresa: emps.get(l.empresaId) ?? '—',
+            enviadoEm: envio.em,
+            respondidoEm: em,
+            resultado,
+            quem,
+            motivo,
+            minutos: min,
+            noPrazo: min <= PRAZO_APROVACAO_CADASTRO_MIN,
+            reenvio: envio.reenvio,
+          })
+          envio = null
+        }
+        for (const x of h) {
+          if (x.acao === 'Enviou ao SAP' || x.acao === 'Corrigiu e reenviou ao SAP') {
+            envio = { em: x.em, reenvio: x.acao !== 'Enviou ao SAP' }
+            primeiroEnvio ??= x.em
+          } else if (x.acao.startsWith('Aprov')) {
+            fecha(x.em, 'aprovado', x.por === 'SAP' ? 'Aprovado no SAP' : x.por, null)
+            if (primeiroEnvio) totais.push({ cadastroId: l.id, cliente: d.nome.toUpperCase(), vendedor: l.vendedorId ? nomes.get(l.vendedorId) ?? '—' : '—', minutos: minutos(primeiroEnvio, toUtcISO(x.em)), devolucoes })
+          } else if (x.acao === 'Devolveu ao vendedor') {
+            devolucoes++
+            fecha(x.em, 'devolvido', x.por, x.detalhe ?? null)
+          }
+        }
+        if (envio && l.status === 'aguardando') fecha(null, 'esperando', null, null)
+      }
+      const dentro = (em: string) => {
+        const dia = toLocalDateKey(toUtcISO(em))
+        return dia >= input.dataDe && dia <= input.dataAte
+      }
+      const doPeriodo = itens.filter((i) => i.resultado === 'esperando' || dentro(i.enviadoEm)).sort((a, b) => b.enviadoEm.localeCompare(a.enviadoEm))
+      type G = { analises: number; soma: number; noPrazo: number; maior: number; aprovados: number; devolvidos: number }
+      const novoG = (): G => ({ analises: 0, soma: 0, noPrazo: 0, maior: 0, aprovados: 0, devolvidos: 0 })
+      const add = (g: G, i: Item) => {
+        g.analises++
+        g.soma += i.minutos
+        if (i.noPrazo) g.noPrazo++
+        if (i.minutos > g.maior) g.maior = i.minutos
+        if (i.resultado === 'aprovado') g.aprovados++
+        else g.devolvidos++
+      }
+      const fim = (g: G) => ({
+        analises: g.analises,
+        aprovados: g.aprovados,
+        devolvidos: g.devolvidos,
+        mediaMin: g.analises ? Math.round(g.soma / g.analises) : null,
+        noPrazo: g.noPrazo,
+        foraPrazo: g.analises - g.noPrazo,
+        pctNoPrazo: g.analises ? Math.round((g.noPrazo / g.analises) * 1000) / 10 : null,
+        maiorMin: g.maior,
+      })
+      const geral = novoG()
+      const porQuem = new Map<string, G>()
+      const porMes = new Map<string, G>()
+      const porVendedor = new Map<string, G>()
+      for (const i of doPeriodo) {
+        if (i.resultado === 'esperando') continue
+        add(geral, i)
+        for (const [mapa, k] of [
+          [porQuem, i.quem ?? '—'],
+          [porMes, toLocalDateKey(toUtcISO(i.enviadoEm)).slice(0, 7)],
+          [porVendedor, `${i.vendedor} · ${i.empresa}`],
+        ] as const) {
+          const g = mapa.get(k) ?? novoG()
+          add(g, i)
+          mapa.set(k, g)
+        }
+      }
+      const esperando = doPeriodo.filter((i) => i.resultado === 'esperando')
+      const totaisPeriodo = totais.filter((t) => itens.some((i) => i.cadastroId === t.cadastroId && i.resultado === 'aprovado' && i.respondidoEm && dentro(i.respondidoEm)))
+      return {
+        prazoMin: PRAZO_APROVACAO_CADASTRO_MIN,
+        geral: {
+          ...fim(geral),
+          esperando: esperando.length,
+          esperandoForaPrazo: esperando.filter((i) => !i.noPrazo).length,
+          mediaAteAprovarMin: totaisPeriodo.length ? Math.round(totaisPeriodo.reduce((s, t) => s + t.minutos, 0) / totaisPeriodo.length) : null,
+          aprovadosDePrimeira: totaisPeriodo.filter((t) => t.devolucoes === 0).length,
+          aprovadosTotal: totaisPeriodo.length,
+        },
+        itens: doPeriodo,
+        porQuem: [...porQuem.entries()].map(([quem, g]) => ({ quem, ...fim(g) })).sort((a, b) => b.analises - a.analises),
+        porMes: [...porMes.entries()].map(([mes, g]) => ({ mes, ...fim(g) })).sort((a, b) => b.mes.localeCompare(a.mes)),
+        porVendedor: [...porVendedor.entries()].map(([vendedor, g]) => ({ vendedor, ...fim(g) })).sort((a, b) => b.analises - a.analises),
+      }
+    }),
 
   // Quantos esperando (selo no menu do financeiro).
   pendentes: aprovadorProcedure.query(async () => {
@@ -700,7 +865,7 @@ export async function verificarCadastrosAprovadosNoSap(ids?: number[]): Promise<
       .set({ status: 'aprovado', aprovadoEm: agoraSqlite(), historico: comHistorico(l, 'SAP', 'Aprovado direto no SAP (cliente ficou ativo)'), updatedAt: agoraSqlite() })
       .where(eq(cadastrosClientesSap.id, l.id))
     const d = lerDados(l)
-    if (l.vendedorId) await avisar(l.vendedorId, l.clienteId, 'Cadastro aprovado ✅', `${d.nome.toUpperCase()} (${l.cardCode}) foi aprovado no SAP — já pode vender.`)
+    if (l.vendedorId) await avisar(l.vendedorId, l.clienteId, 'Cadastro aprovado ✅', `${d.nome.toUpperCase()} (${l.cardCode}) foi aprovado no SAP — já pode vender.`, 'cadastro_aprovado')
     n++
   }
   return n

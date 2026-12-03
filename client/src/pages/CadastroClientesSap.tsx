@@ -211,9 +211,19 @@ export default function CadastroClientesSap() {
   const [params, setParams] = useSearchParams()
   const [aberto, setAberto] = useState<number | 'novo' | null>(null)
   const clienteParam = Number(params.get('cliente')) || null
+  // Aviso "Cadastro devolvido" → "Corrigir agora" abre o cadastro daquele cliente.
+  const abrirClienteParam = Number(params.get('abrirCliente')) || null
+  const { data: meusParaAbrir } = trpc.cadastrosClientes.meus.useQuery(undefined, { enabled: !!abrirClienteParam })
   useEffect(() => {
     if (clienteParam) setAberto('novo')
   }, [clienteParam])
+  useEffect(() => {
+    if (!abrirClienteParam || !meusParaAbrir) return
+    const doCliente = meusParaAbrir.filter((c) => c.clienteId === abrirClienteParam)
+    const alvo = doCliente.find((c) => c.status === 'devolvido') ?? doCliente[0]
+    if (alvo) setAberto(alvo.id)
+    setParams({})
+  }, [abrirClienteParam, meusParaAbrir, setParams])
   const fechar = () => {
     setAberto(null)
     if (clienteParam) setParams({})
@@ -741,6 +751,17 @@ function Editor({ id, clienteId, onFechar, onCriado }: { id: number | null; clie
   const [aba, setAba] = useState<(typeof ABAS)[number]['v']>('fiscal')
   const [enderecoAba, setEnderecoAba] = useState<'cobranca' | 'entrega'>('cobranca')
   const [aviso, setAviso] = useState<{ tipo: 'erro' | 'info'; texto: string }[]>([])
+  // Banco SAP de Cadastros (João, 2026-12-03): o CNPJ já tem cadastro no SAP
+  // (feito por outra empresa do grupo) → não cadastra de novo, puxa de lá.
+  const [banco, setBanco] = useState<{ codigo: string; nome: string; podePuxar: boolean; motivo: string } | null>(null)
+  const puxar = trpc.cadastrosClientes.puxarDoBancoSap.useMutation({
+    onSuccess: (r) => {
+      toast.success(`${r.codigo} entrou na sua carteira`)
+      utils.cadastrosClientes.meus.invalidate()
+      onFechar()
+    },
+    onError: (e) => toast.error(e.message),
+  })
 
   useEffect(() => {
     if (carregado) return
@@ -811,7 +832,18 @@ function Editor({ id, clienteId, onFechar, onCriado }: { id: number | null; clie
   const consultar = trpc.cadastrosClientes.consultarDocumento.useMutation({
     onSuccess: (r) => {
       const av: { tipo: 'erro' | 'info'; texto: string }[] = []
-      if (r.noSap) av.push({ tipo: 'erro', texto: `Já existe no SAP: ${r.noSap.nome} (${r.noSap.codigo}${r.noSap.tipo === 'lead' ? ', como lead' : ''}${r.noSap.ativo ? '' : ', inativo'}). Não cadastre de novo — peça ao gestor pra trazer em "Clientes do SAP".` })
+      setBanco(null)
+      if (r.noSap) {
+        const podePuxar = r.noSap.tipo === 'cliente' && r.noSap.ativo && !r.noCrm
+        const motivo = r.noCrm
+          ? `Já está no CRM desta empresa: ${r.noCrm.razaoSocial} (${r.noCrm.codigo})${r.noCrm.vendedor ? ` — carteira de ${r.noCrm.vendedor}` : ''}.`
+          : r.noSap.tipo === 'lead'
+            ? 'Está como Lead no SAP (Portal One). Fale com a Isa para transformar em cliente.'
+            : !r.noSap.ativo
+              ? 'Ainda está esperando aprovação do financeiro (inativo no SAP). Assim que a Isa aprovar, você consegue puxar.'
+              : ''
+        setBanco({ codigo: r.noSap.codigo, nome: r.noSap.nome, podePuxar, motivo })
+      }
       if (r.noCrm) av.push({ tipo: r.noCrm.ehSap ? 'erro' : 'info', texto: `Já está no CRM: ${r.noCrm.razaoSocial} (${r.noCrm.codigo})${r.noCrm.vendedor ? ` — carteira de ${r.noCrm.vendedor}` : ''}.${r.noCrm.ehSap ? '' : ' Ao enviar, o código do SAP vai pra esse cadastro.'}` })
       const rec = r.receita
       if (rec) {
@@ -1022,6 +1054,27 @@ function Editor({ id, clienteId, onFechar, onCriado }: { id: number | null; clie
             <MessageSquareText size={13} /> Texto pro cliente preencher <Copy size={12} />
           </button>
         </div>
+        {banco && (
+          <div className="rounded-xl border-2 border-amber-500/70 bg-amber-900/25 px-4 py-3 space-y-2">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-amber-300">Esse CNPJ já tem cadastro — Banco SAP de Cadastros</p>
+            <p className="text-sm font-semibold text-amber-50">
+              {banco.nome} <span className="text-amber-300">({banco.codigo})</span>
+            </p>
+            <p className="text-sm text-amber-100">Não precisa cadastrar de novo: o cadastro do SAP vale para todas as empresas do grupo.</p>
+            {banco.podePuxar ? (
+              <button
+                type="button"
+                disabled={puxar.isPending}
+                onClick={() => puxar.mutate({ pessoa: d.pessoa, documento: d.pessoa === 'juridica' ? d.cnpj : d.cpf })}
+                className="rounded-lg bg-amber-500 hover:bg-amber-400 text-dark-900 font-semibold text-sm px-3 py-2 disabled:opacity-50"
+              >
+                {puxar.isPending ? 'Puxando…' : 'Puxar para a minha carteira'}
+              </button>
+            ) : (
+              <p className="text-sm font-semibold text-red-200">{banco.motivo}</p>
+            )}
+          </div>
+        )}
         {aviso.map((a, i) => (
           <p key={i} className={`text-sm rounded-lg px-3 py-2 ${a.tipo === 'erro' ? 'bg-red-900/25 text-red-200' : 'bg-dark-900 text-dark-200'}`}>
             {a.texto}

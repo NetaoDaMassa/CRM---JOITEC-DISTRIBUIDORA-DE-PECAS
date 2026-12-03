@@ -11,6 +11,7 @@ import { PROPOSTA_STAGE_LABELS, PROPOSTA_STAGE_NEXT, PROPOSTA_STAGE_PREV, type P
 import ProductSelector from '../components/ProductSelector'
 import GerarPropostaModal from '../components/GerarPropostaModal'
 import CampoCnpjProposta from '../components/propostas/CampoCnpjProposta'
+import CompletarCadastroOdin from '../components/propostas/CompletarCadastroOdin'
 import { documentoValido, formatarDocumento, normalizarDocumento } from '../lib/documentoCliente'
 import { formatDateTime } from '../lib/utils'
 
@@ -114,6 +115,7 @@ export default function PropostaDetail({ propostaId, onClose }: { propostaId: nu
             </Button>
           </div>
         )}
+        <CompletarCadastroOdin propostaId={propostaId} stage={stage} podeAgir={podeAgir} />
         {isAdmin && (
           <div className="flex justify-end px-6 mt-2">
             <button onClick={() => setModalExcluirAberto(true)} className="flex items-center gap-1 text-xs text-dark-500 hover:text-red-400 transition-colors">

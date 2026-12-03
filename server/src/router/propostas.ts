@@ -12,6 +12,7 @@ import { registrarAuditoria } from '../lib/auditoria.js'
 import { assertDonoOuGestor, mudarEtapaProposta, notificarGestores } from '../lib/propostasGates.js'
 import { propostaGeradorRouter } from './propostaGerador.js'
 import { documentoValido, normalizarDocumento } from '../lib/documentoCliente.js'
+import { conferirPreCadastro, garantirCodigoL } from '../lib/preCadastroOdin.js'
 
 export const SLUG_PROPOSTAS = 'odin-compressores'
 
@@ -96,6 +97,8 @@ export const propostasRouter = router({
     .mutation(async ({ ctx, input }) => {
       await assertEmpresaPropostas(ctx.empresaId)
       const { stage, cnpj, ...rest } = input
+      // Pré-cadastro L00001… (2026-12-03): CNPJ de outro vendedor trava aqui.
+      await conferirPreCadastro(ctx.empresaId, normalizarDocumento(cnpj), ctx.user.id)
       // "Fechamento / Sem Proposta" cria direto em "fechado"; qualquer outro valor cai em "proposta".
       const result = await db.insert(propostas).values({
         empresaId: ctx.empresaId,
@@ -105,6 +108,7 @@ export const propostasRouter = router({
         stage: stage === 'fechado' ? 'fechado' : 'proposta',
       })
       const propostaId = Number(result.lastInsertRowid)
+      await garantirCodigoL({ empresaId: ctx.empresaId, documento: normalizarDocumento(cnpj), nome: input.clienteNome, vendedorId: ctx.user.id, criadoPorId: ctx.user.id, propostaId })
       const titulo = input.semProposta ? 'Fechamento registrado (sem proposta)' : 'Nova proposta recebida'
       await notificarGestores(ctx.empresaId, titulo, `${input.clienteNome} — ${input.semProposta ? 'fechamento' : 'proposta'} criado por ${ctx.user.name}`)
       await registrarAuditoria({ tabela: 'propostas', registroId: propostaId, acao: 'criar', alteradoPor: ctx.user.id })
@@ -159,7 +163,10 @@ export const propostasRouter = router({
         throw new TRPCError({ code: 'FORBIDDEN', message: "Campo travado após o envio — use 'Solicitar Alteração' para poder editar" })
       }
 
+      if (cnpjNovo && cnpjNovo !== proposta.cnpj) await conferirPreCadastro(ctx.empresaId, cnpjNovo, proposta.vendedorId)
       await db.update(propostas).set({ ...values, ...(cnpjNovo ? { cnpj: cnpjNovo } : {}), updatedAt: agoraSqlite() }).where(eq(propostas.id, id))
+      const docFinal = cnpjNovo ?? proposta.cnpj
+      if (docFinal) await garantirCodigoL({ empresaId: ctx.empresaId, documento: docFinal, nome: values.clienteNome || proposta.clienteNome, vendedorId: proposta.vendedorId, criadoPorId: ctx.user.id, propostaId: id })
       return { ok: true }
     }),
 
