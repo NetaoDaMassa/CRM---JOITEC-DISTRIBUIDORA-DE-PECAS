@@ -6,7 +6,7 @@
 import { z } from 'zod'
 import { and, eq } from 'drizzle-orm'
 import { TRPCError } from '@trpc/server'
-import { router, adminOrFeatureProcedure } from './_base.js'
+import { router, protectedProcedure } from './_base.js'
 import { db } from '../db/client.js'
 import { cadastrosClientesSap, empresas, notifications, permissoesAdmin, preCadastrosOdin, propostas, sapListasPreco, sapPrazosPagamento, users } from '../db/schema.js'
 import { agoraSqlite } from '../lib/dataBr.js'
@@ -33,7 +33,10 @@ async function avisarAprovadores(autorId: number, mensagem: string, titulo: stri
   for (const a of aprovadores) if (a.id !== autorId) await db.insert(notifications).values({ vendedorId: a.id, clienteId: null, type: 'cadastro_para_aprovar', title: titulo, message: mensagem })
 }
 
-const proc = adminOrFeatureProcedure('propostas_odin').use(async ({ ctx, next }) => {
+// Igual ao router de propostas: qualquer usuário da Odin Compressores (vendedor
+// só mexe nas propostas dele — ver proposta()). Antes exigia a chave
+// propostas_odin e os vendedores de leads (Emily/Matheus/Rodrigo) não viam.
+const proc = protectedProcedure.use(async ({ ctx, next }) => {
   const e = await db.query.empresas.findFirst({ where: eq(empresas.id, ctx.empresaId), columns: { slug: true } })
   if (e?.slug !== SLUG_ODIN) throw new TRPCError({ code: 'FORBIDDEN', message: 'Só para a Odin Compressores' })
   return next({ ctx })
