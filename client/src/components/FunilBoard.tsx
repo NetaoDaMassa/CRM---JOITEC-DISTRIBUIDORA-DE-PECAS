@@ -118,7 +118,19 @@ const FORMAS_PAGAMENTO = [
 // Compretec Loja Física (João, 2026-12-01): venda no Pix só salva com o
 // comprovante — vai direto pra Rubia conferir em Adiantamento PIX.
 type ArquivoPixNovo = { path: string; nome: string | null }
-function ComprovantePixFechamento({ valor, onChange }: { valor: ArquivoPixNovo[]; onChange: (v: ArquivoPixNovo[]) => void }) {
+// Cliente esperando no balcão (João, 2026-12-03): sobe pro topo da conferência do financeiro.
+function CheckBalcao({ marcado, onChange, texto }: { marcado: boolean; onChange: (v: boolean) => void; texto: string }) {
+  return (
+    <label className={`flex cursor-pointer items-start gap-2 rounded-lg border px-2 py-1.5 text-[11px] ${marcado ? 'border-orange-400 bg-orange-500/20 text-orange-100' : 'border-dark-600 text-dark-200 hover:border-orange-400/60'}`}>
+      <input type="checkbox" className="mt-0.5 accent-orange-500" checked={marcado} onChange={(e) => onChange(e.target.checked)} />
+      <span>
+        <b>🏪 Cliente esperando no balcão</b> — {texto}
+      </span>
+    </label>
+  )
+}
+
+function ComprovantePixFechamento({ valor, onChange, balcao, onBalcao }: { valor: ArquivoPixNovo[]; onChange: (v: ArquivoPixNovo[]) => void; balcao: boolean; onBalcao: (v: boolean) => void }) {
   const [enviando, setEnviando] = useState(false)
   const enviar = async (lista: FileList | null) => {
     const files = lista ? Array.from(lista) : []
@@ -154,6 +166,7 @@ function ComprovantePixFechamento({ valor, onChange }: { valor: ArquivoPixNovo[]
         {enviando ? 'Enviando…' : valor.length ? '+ outro arquivo' : '📎 Anexar comprovante do PIX'}
         <input type="file" multiple accept="image/*,application/pdf" className="hidden" disabled={enviando} onChange={(e) => (enviar(e.target.files), (e.target.value = ''))} />
       </label>
+      <CheckBalcao marcado={balcao} onChange={onBalcao} texto="o financeiro confere este PIX primeiro." />
       <p className="text-[10px] text-dark-400">Vai para a Rubia conferir em Adiantamento PIX. Sem conferir, a venda não é faturada. Foi Pix na maquininha? Troque a forma de pagamento para "Pix na maquininha" — aí não precisa de comprovante.</p>
     </div>
   )
@@ -386,6 +399,7 @@ function VendaRapidaModal({ open, onClose, vendedorId }: { open: boolean; onClos
   // dentro sem precisar sair do modal.
   const [vendedorIdSelecionado, setVendedorIdSelecionado] = useState<number | undefined>(vendedorId)
   const [comprovantesPix, setComprovantesPix] = useState<ArquivoPixNovo[]>([])
+  const [balcaoPix, setBalcaoPix] = useState(false)
   const { data: vendedores } = trpc.users.vendors.useQuery(undefined, { enabled: user?.role === 'admin' })
 
   const mut = trpc.vendas.registrarVendaRapida.useMutation({
@@ -407,6 +421,7 @@ function VendaRapidaModal({ open, onClose, vendedorId }: { open: boolean; onClos
       setOrigemMarketing(false)
       setOrigemMarketingTipo('padrao')
       setComprovantesPix([])
+      setBalcaoPix(false)
       onClose()
     },
     onError(err) {
@@ -452,6 +467,7 @@ function VendaRapidaModal({ open, onClose, vendedorId }: { open: boolean; onClos
         origemMarketing,
         origemMarketingTipo: origemMarketing ? origemMarketingTipo : undefined,
         comprovantesPix: formaPagamento === 'Pix' ? comprovantesPix : undefined,
+        clienteBalcaoPix: formaPagamento === 'Pix' ? balcaoPix : undefined,
       })
     } catch (err: any) {
       toast.error(err.message ?? 'Falha ao enviar o PDF.')
@@ -484,7 +500,7 @@ function VendaRapidaModal({ open, onClose, vendedorId }: { open: boolean; onClos
           placeholder="Não informado"
           options={FORMAS_PAGAMENTO}
         />
-        {formaPagamento === 'Pix' && <ComprovantePixFechamento valor={comprovantesPix} onChange={setComprovantesPix} />}
+        {formaPagamento === 'Pix' && <ComprovantePixFechamento valor={comprovantesPix} onChange={setComprovantesPix} balcao={balcaoPix} onBalcao={setBalcaoPix} />}
         <Select
           label="Modelo do documento fiscal (opcional)"
           value={tipoComprovante}
@@ -1401,6 +1417,13 @@ function ComprovantePix({ venda, onMudou }: { venda: Card['vendas'][number]; onM
     onError: (e) => toast.error(e.message),
   })
   const [confirmaGarantia, setConfirmaGarantia] = useState(false)
+  const balcao = trpc.adiantamentoPix.marcarBalcao.useMutation({
+    onSuccess: (_r, vars) => (toast.success(vars.clienteBalcao ? 'Marcado: cliente no balcão — o financeiro confere primeiro' : 'Desmarcado'), onMudou()),
+    onError: (e) => toast.error(e.message),
+  })
+  const checkBalcao = (
+    <CheckBalcao marcado={!!pix.clienteBalcao} onChange={(v) => !balcao.isPending && balcao.mutate({ vendaId: venda.id, clienteBalcao: v })} texto="o financeiro confere este PIX primeiro." />
+  )
   // Pode escolher várias imagens de uma vez (e anexar mais depois, até o financeiro conferir).
   const enviar = async (lista: FileList | null) => {
     const files = lista ? Array.from(lista) : []
@@ -1438,6 +1461,7 @@ function ComprovantePix({ venda, onMudou }: { venda: Card['vendas'][number]; onM
           <input type="file" multiple accept="image/*,application/pdf" className="hidden" disabled={enviando} onChange={(e) => (enviar(e.target.files), (e.target.value = ''))} />
         </label>
         <p className="text-[10px] text-amber-200/70">Dá pra escolher várias imagens de uma vez.</p>
+        {checkBalcao}
         {/* João, 2026-12-01: sem conseguir anexar aqui, manda pra Rubia pelo chat — mas fica registrado como erro do processo. */}
         <div className="flex flex-wrap items-center gap-1.5">
           <ConversarSobreIssoButton tipoOrigem="pix_comprovante" idOrigem={venda.id} rotulo="Mandar o comprovante pra Rubia (chat)" titulo="Comprovante do PIX — conversa com o Financeiro" className="inline-flex items-center gap-1 rounded-lg border border-amber-500/60 px-2 py-1 text-[11px] text-amber-100 hover:bg-amber-900/40" />
@@ -1497,6 +1521,7 @@ function ComprovantePix({ venda, onMudou }: { venda: Card['vendas'][number]; onM
           <input type="file" multiple accept="image/*,application/pdf" className="hidden" disabled={enviando} onChange={(e) => (enviar(e.target.files), (e.target.value = ''))} />
         </label>
       )}
+      {pix.status === 'anexado' && !pix.garantia && <div className="basis-full">{checkBalcao}</div>}
     </div>
   )
 }
@@ -1769,6 +1794,7 @@ function CardModal({
   const [valorFechado, setValorFechado] = useState('')
   const [condicaoPagamento, setCondicaoPagamento] = useState('')
   const [comprovantesPix, setComprovantesPix] = useState<ArquivoPixNovo[]>([])
+  const [balcaoPix, setBalcaoPix] = useState(false)
   const [numeroPedido, setNumeroPedido] = useState('')
   const [tipoComprovante, setTipoComprovante] = useState('')
   const [pdfFile, setPdfFile] = useState<File | null>(null)
@@ -2112,6 +2138,7 @@ function CardModal({
       pdfPedidoPath,
       pdfPropostaPath,
       comprovantesPix: etapaSelecionada === 'fechado' && mostrarFaturamento && condicaoPagamento === 'Pix' ? comprovantesPix : undefined,
+      clienteBalcaoPix: etapaSelecionada === 'fechado' && mostrarFaturamento && condicaoPagamento === 'Pix' ? balcaoPix : undefined,
       motivoPerdaCategoria: enviaMotivo ? ((motivoPerda.categoria || undefined) as any) : undefined,
       motivoPerdaItem: enviaMotivo ? motivoPerda.item.trim() || undefined : undefined,
       motivoPerdaObservacao: enviaMotivo ? motivoPerda.observacao.trim() || undefined : undefined,
@@ -2178,6 +2205,7 @@ function CardModal({
       pdfPedidoPath,
       clienteIdFaturamento: card.cnpjsDisponiveis.length > 1 ? clienteIdFaturamento : undefined,
       comprovantesPix: mostrarFaturamento && condicaoPagamento === 'Pix' ? comprovantesPix : undefined,
+      clienteBalcaoPix: mostrarFaturamento && condicaoPagamento === 'Pix' ? balcaoPix : undefined,
       itens: itensPedido
         .filter((i) => i.descricao.trim())
         .map((i) => ({
@@ -2500,7 +2528,7 @@ function CardModal({
                   />
                 ) : null}
                 {mostrarFaturamento ? (
-                  condicaoPagamento === 'Pix' ? <ComprovantePixFechamento valor={comprovantesPix} onChange={setComprovantesPix} /> : null
+                  condicaoPagamento === 'Pix' ? <ComprovantePixFechamento valor={comprovantesPix} onChange={setComprovantesPix} balcao={balcaoPix} onBalcao={setBalcaoPix} /> : null
                 ) : (
                   <Input
                     label="Condição de pagamento"
@@ -2830,7 +2858,7 @@ function CardModal({
                 />
               ) : null}
               {mostrarFaturamento ? (
-                condicaoPagamento === 'Pix' ? <ComprovantePixFechamento valor={comprovantesPix} onChange={setComprovantesPix} /> : null
+                condicaoPagamento === 'Pix' ? <ComprovantePixFechamento valor={comprovantesPix} onChange={setComprovantesPix} balcao={balcaoPix} onBalcao={setBalcaoPix} /> : null
               ) : (
                 <Input
                   label="Condição de pagamento"

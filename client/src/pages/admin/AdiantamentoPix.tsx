@@ -189,8 +189,12 @@ function Lista({ aba }: { aba: 'conferir' | 'conferido' }) {
         {lista.map((l) => (
           <div
             key={l.vendaId}
-            className={`rounded-xl border p-3 bg-dark-800 ${l.status === 'aguardando' ? 'border-amber-700/50' : l.status === 'anexado' ? 'border-sky-700/50' : 'border-dark-600'}`}
+            className={`rounded-xl border p-3 ${l.clienteBalcao && l.status !== 'conferido' ? 'border-2 border-orange-400 bg-orange-950/40' : `bg-dark-800 ${l.status === 'aguardando' ? 'border-amber-700/50' : l.status === 'anexado' ? 'border-sky-700/50' : 'border-dark-600'}`}`}
           >
+            {/* Cliente esperando no balcão (João, 2026-12-03): prioridade, fica no topo. */}
+            {l.clienteBalcao && l.status !== 'conferido' && (
+              <p className="mb-2 inline-block rounded-lg bg-orange-500 px-2.5 py-1 text-xs font-extrabold text-dark-900">🏪 CLIENTE ESPERANDO NO BALCÃO — CONFERIR PRIMEIRO</p>
+            )}
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0">
                 <p className="text-sm font-medium text-dark-100">

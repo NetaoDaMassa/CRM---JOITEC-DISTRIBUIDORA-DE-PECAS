@@ -4215,6 +4215,9 @@ export const solicitacoesCredito = sqliteTable(
     // prazo — João, 2026-11-11): liberado com valor ≥ pedido libera a
     // cotação pra gerar o pedido. Vale só aquele pedido.
     cotacaoId: integer('cotacao_id'),
+    // Cliente esperando no balcão (João, 2026-12-03): o vendedor marca e o
+    // pedido sobe pro topo da fila do financeiro, destacado.
+    clienteBalcao: integer('cliente_balcao', { mode: 'boolean' }).notNull().default(false),
     createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
     updatedAt: text('updated_at').notNull().default(sql`(datetime('now'))`),
   },
@@ -5747,6 +5750,9 @@ export const adiantamentosPix = sqliteTable(
     erroObs: text('erro_obs'),
     erroEm: text('erro_em'),
     erroPor: integer('erro_por').references(() => users.id, { onDelete: 'set null' }),
+    // Cliente esperando no balcão (João, 2026-12-03): sobe pro topo da
+    // conferência do financeiro, destacado.
+    clienteBalcao: integer('cliente_balcao', { mode: 'boolean' }).notNull().default(false),
     createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
   },
   (t) => ({

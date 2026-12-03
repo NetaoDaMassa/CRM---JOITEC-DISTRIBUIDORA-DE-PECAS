@@ -36,6 +36,7 @@ export const vendasRouter = router({
         dataPedido: z.string(),
         pdfPedidoPath: z.string().min(1),
         comprovantesPix: z.array(z.object({ path: z.string().min(1).max(500), nome: z.string().max(255).nullable() })).max(15).optional(),
+        clienteBalcaoPix: z.boolean().optional(),
         // Só o admin usa isso, pra registrar em nome de um vendedor
         // específico (o board dele mostra o funil de outra pessoa) — se
         // omitido, ou se quem chama não é admin, o crédito vai sempre pro
@@ -110,7 +111,7 @@ export const vendasRouter = router({
         origemMarketingTipo: input.origemMarketing ? (input.origemMarketingTipo ?? 'padrao') : null,
       })
       const vendaId = Number(vendaResult.lastInsertRowid)
-      await gravarComprovanteDoFechamento(vendaId, input.comprovantesPix, ctx.user.id)
+      await gravarComprovanteDoFechamento(vendaId, input.comprovantesPix, ctx.user.id, input.clienteBalcaoPix)
       void avisarVendedorPix(vendaId)
 
       // Só soma no Caixa quando o pagamento foi em Dinheiro de verdade — Pix
@@ -149,6 +150,7 @@ export const vendasRouter = router({
         pdfPedidoPath: z.string(),
         clienteIdFaturamento: z.number().optional(),
         comprovantesPix: z.array(z.object({ path: z.string().min(1).max(500), nome: z.string().max(255).nullable() })).max(15).optional(),
+        clienteBalcaoPix: z.boolean().optional(),
         // Só pra card de mês passado (ver dataFechamentoDoCard): YYYY-MM-DD.
         dataPedido: z.string().optional(),
         itens: z
@@ -200,7 +202,7 @@ export const vendasRouter = router({
         pdfPedidoPath: input.pdfPedidoPath,
       })
       const vendaId = Number(vendaResult.lastInsertRowid)
-      await gravarComprovanteDoFechamento(vendaId, input.comprovantesPix, ctx.user.id)
+      await gravarComprovanteDoFechamento(vendaId, input.comprovantesPix, ctx.user.id, input.clienteBalcaoPix)
       void avisarVendedorPix(vendaId)
 
       // Odin Compressores (Carteira da Bruna) — mesma regra do fechamento

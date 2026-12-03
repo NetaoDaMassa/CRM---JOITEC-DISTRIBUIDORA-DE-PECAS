@@ -65,6 +65,7 @@ export const adiantamentoPixRouter = router({
           semComprovanteMotivo: adiantamentosPix.semComprovanteMotivo,
           erroTipo: adiantamentosPix.erroTipo,
           erroObs: adiantamentosPix.erroObs,
+          clienteBalcao: adiantamentosPix.clienteBalcao,
         })
         .from(vendas)
         .innerJoin(clientes, eq(clientes.id, vendas.clienteId))
@@ -99,7 +100,9 @@ export const adiantamentoPixRouter = router({
         })
       // À conferir: os que já têm comprovante em cima (é o que o financeiro
       // tem pra fazer agora); depois os que esperam o vendedor.
-      if (input.aba === 'conferir') lista.sort((a, b) => Number(b.status === 'anexado') - Number(a.status === 'anexado'))
+      // Cliente esperando no balcão com comprovante enviado vai pro topo (João, 2026-12-03).
+      const peso = (l: (typeof lista)[number]) => (l.status === 'anexado' ? 1 : 0) + (l.status === 'anexado' && l.clienteBalcao ? 2 : 0)
+      if (input.aba === 'conferir') lista.sort((a, b) => peso(b) - peso(a))
       return lista
     }),
 
@@ -239,6 +242,7 @@ export const adiantamentoPixRouter = router({
       z.object({
         vendaId: z.number(),
         arquivos: z.array(z.object({ path: z.string().min(1).max(500), nome: z.string().max(255).optional() })).min(1).max(MAX_COMPROVANTES_PIX),
+        clienteBalcao: z.boolean().optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -250,7 +254,7 @@ export const adiantamentoPixRouter = router({
       const atual = await db.query.adiantamentosPix.findFirst({ where: eq(adiantamentosPix.vendaId, v.id) })
       const lista = [...lerComprovantes(atual?.comprovantePath, atual?.comprovanteNome), ...input.arquivos.map((a) => ({ path: a.path, nome: a.nome ?? null }))]
       if (lista.length > MAX_COMPROVANTES_PIX) throw new TRPCError({ code: 'BAD_REQUEST', message: `No máximo ${MAX_COMPROVANTES_PIX} arquivos por venda.` })
-      const dados = { ...gravarComprovantes(lista), anexadoEm: agoraSqlite(), anexadoPor: ctx.user.id, semComprovanteMotivo: null }
+      const dados = { ...gravarComprovantes(lista), anexadoEm: agoraSqlite(), anexadoPor: ctx.user.id, semComprovanteMotivo: null, ...(input.clienteBalcao != null ? { clienteBalcao: input.clienteBalcao } : {}) }
       await db
         .insert(adiantamentosPix)
         .values({ vendaId: v.id, ...dados })
@@ -262,6 +266,18 @@ export const adiantamentoPixRouter = router({
   // vendedor avisa por aqui e já sai como conferida — não passa pela tela
   // "À conferir" do financeiro (João, 2026-11-25). Fica na aba Conferidos com
   // o selo 🛡 e no histórico (log_auditoria).
+  // Vendedor liga/desliga "cliente esperando no balcão" (prioridade na
+  // conferência do financeiro — João, 2026-12-03).
+  marcarBalcao: protectedProcedure.input(z.object({ vendaId: z.number(), clienteBalcao: z.boolean() })).mutation(async ({ ctx, input }) => {
+    const v = await acharVenda(input.vendaId)
+    if (ctx.user.role !== 'admin' && v.vendedorId !== ctx.user.id) throw new TRPCError({ code: 'FORBIDDEN', message: 'Só o vendedor da venda faz isso.' })
+    const pix = (await pixDasVendas([v])).get(v.id)
+    if (!pix) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Essa venda não é à vista nem entrada + boleto.' })
+    if (pix.status === 'conferido') throw new TRPCError({ code: 'BAD_REQUEST', message: 'O financeiro já conferiu esse PIX.' })
+    await db.insert(adiantamentosPix).values({ vendaId: v.id, clienteBalcao: input.clienteBalcao }).onConflictDoUpdate({ target: adiantamentosPix.vendaId, set: { clienteBalcao: input.clienteBalcao } })
+    return { ok: true }
+  }),
+
   marcarGarantia: protectedProcedure.input(z.object({ vendaId: z.number() })).mutation(async ({ ctx, input }) => {
     const v = await acharVenda(input.vendaId)
     if (ctx.user.role !== 'admin' && v.vendedorId !== ctx.user.id) throw new TRPCError({ code: 'FORBIDDEN', message: 'Só o vendedor da venda faz isso.' })

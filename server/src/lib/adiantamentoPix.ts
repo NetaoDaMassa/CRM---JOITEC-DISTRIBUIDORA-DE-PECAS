@@ -130,6 +130,8 @@ export type PixDaVenda = {
   conferidoEm: string | null
   // Vendedor marcou "não vai ter comprovante — é garantia".
   garantia: boolean
+  // Cliente esperando no balcão — prioridade na conferência (2026-12-03).
+  clienteBalcao: boolean
 }
 
 type VendaBase = { id: number; condicaoPagamento: string | null; dataFechamento: string; clienteId: number; vendedorId: number }
@@ -170,6 +172,7 @@ export async function pixDasVendas(lista: VendaBase[]): Promise<Map<number, PixD
       anexadoEm: l?.anexadoEm ?? null,
       conferidoEm: l?.conferidoEm ?? null,
       garantia: l?.semComprovanteMotivo === 'garantia',
+      clienteBalcao: !!l?.clienteBalcao,
     })
   }
   return out
@@ -232,9 +235,9 @@ export async function exigirComprovanteNoFechamento(empresaSlug: string | null |
   if (!arquivos?.length) throw new Error('Venda no PIX: anexe o comprovante do PIX para registrar a venda.')
 }
 
-export async function gravarComprovanteDoFechamento(vendaId: number, arquivos: ArquivoPix[] | undefined, userId: number): Promise<void> {
+export async function gravarComprovanteDoFechamento(vendaId: number, arquivos: ArquivoPix[] | undefined, userId: number, clienteBalcao?: boolean): Promise<void> {
   if (!arquivos?.length) return
-  const dados = { ...gravarComprovantes(arquivos.slice(0, MAX_COMPROVANTES_PIX)), anexadoEm: agoraSqliteLocal(), anexadoPor: userId }
+  const dados = { ...gravarComprovantes(arquivos.slice(0, MAX_COMPROVANTES_PIX)), anexadoEm: agoraSqliteLocal(), anexadoPor: userId, clienteBalcao: !!clienteBalcao }
   await db.insert(adiantamentosPix).values({ vendaId, ...dados }).onConflictDoUpdate({ target: adiantamentosPix.vendaId, set: dados })
 }
 

@@ -593,6 +593,7 @@ export const funilRouter = router({
         tipoComprovante: z.enum(['cupom_fiscal', 'nota_fiscal']).optional(),
         pdfPedidoPath: z.string().optional(),
         comprovantesPix: z.array(z.object({ path: z.string().min(1).max(500), nome: z.string().max(255).nullable() })).max(15).optional(),
+        clienteBalcaoPix: z.boolean().optional(),
         pdfPropostaPath: z.string().optional(),
         clienteIdFaturamento: z.number().optional(),
         // Só pra card de mês passado (ver dataFechamentoDoCard): YYYY-MM-DD.
@@ -774,7 +775,7 @@ export const funilRouter = router({
           pdfPedidoPath: input.pdfPedidoPath,
         })
         const vendaId = Number(vendaResult.lastInsertRowid)
-        await gravarComprovanteDoFechamento(vendaId, input.comprovantesPix, ctx.user.id)
+        await gravarComprovanteDoFechamento(vendaId, input.comprovantesPix, ctx.user.id, input.clienteBalcaoPix)
         void avisarVendedorPix(vendaId)
 
         // Odin Compressores (Carteira da Bruna) — vira Pedido de verdade no

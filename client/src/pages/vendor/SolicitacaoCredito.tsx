@@ -148,6 +148,7 @@ function FormularioNovaSolicitacao() {
   const [valorPedido, setValorPedido] = useState('')
   const [informacoesFiscais, setInformacoesFiscais] = useState('')
   const [observacoes, setObservacoes] = useState('')
+  const [clienteBalcao, setClienteBalcao] = useState(false)
   const [anexos, setAnexos] = useState<Anexo[]>([])
   const [enviandoArquivo, setEnviandoArquivo] = useState(false)
 
@@ -160,6 +161,7 @@ function FormularioNovaSolicitacao() {
       setValorPedido('')
       setInformacoesFiscais('')
       setObservacoes('')
+      setClienteBalcao(false)
       setAnexos([])
       utils.solicitacaoCredito.meusPedidos.invalidate()
     },
@@ -198,6 +200,7 @@ function FormularioNovaSolicitacao() {
       informacoesFiscais: informacoesFiscais.trim() || undefined,
       observacoes: observacoes.trim() || undefined,
       anexos: anexos.length ? anexos : undefined,
+      clienteBalcao,
     })
   }
 
@@ -290,6 +293,13 @@ function FormularioNovaSolicitacao() {
         value={observacoes}
         onChange={(e) => setObservacoes(e.target.value)}
       />
+      {/* Cliente esperando no balcão (João, 2026-12-03): prioridade na fila do financeiro. */}
+      <label className={`flex cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 text-sm ${clienteBalcao ? 'border-orange-400 bg-orange-500/20 text-orange-100' : 'border-dark-600 text-dark-200 hover:border-orange-400/60'}`}>
+        <input type="checkbox" className="mt-1 accent-orange-500" checked={clienteBalcao} onChange={(e) => setClienteBalcao(e.target.checked)} />
+        <span>
+          <b>🏪 Cliente esperando no balcão</b> — o financeiro responde esta consulta primeiro. Marque só quando o cliente está na loja aguardando.
+        </span>
+      </label>
 
       <div className="space-y-2">
         <p className="text-sm text-dark-200 font-medium">Anexos (print, comprovante, áudio, vídeo...)</p>
@@ -338,6 +348,7 @@ type Solicitacao = {
   decisorWhatsapp: string | null
   decididoEm: string | null
   createdAt: string
+  clienteBalcao?: boolean
   anexos: { id: number; origem: string; urlArquivo: string; nomeArquivo: string }[]
 }
 
@@ -351,7 +362,10 @@ function LinhaSolicitacao({ s }: { s: Solicitacao }) {
     <div className="p-4">
       <button type="button" onClick={() => setAberto((v) => !v)} className="w-full flex items-center justify-between gap-3 text-left">
         <div>
-          <p className="text-sm text-dark-100 font-medium">{s.clienteNome}</p>
+          <p className="text-sm text-dark-100 font-medium">
+            {s.clienteNome}
+            {s.clienteBalcao && <span className="ml-2 rounded bg-orange-500 px-1.5 py-0.5 text-[10px] font-bold text-dark-900">🏪 BALCÃO · PRIORIDADE</span>}
+          </p>
           <p className="text-xs text-dark-500">
             {s.tipo === 'consulta' && s.tipoConsulta ? TIPO_CONSULTA_LABEL[s.tipoConsulta] : TIPO_LABEL[s.tipo]} · Cód. {s.clienteCodigo} ·{' '}
             {formatDateTime(s.createdAt)}

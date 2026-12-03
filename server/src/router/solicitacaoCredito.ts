@@ -251,6 +251,7 @@ export const solicitacaoCreditoRouter = router({
         informacoesFiscais: z.string().trim().optional(),
         observacoes: z.string().trim().optional(),
         anexos: z.array(anexoInput).optional(),
+        clienteBalcao: z.boolean().optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -309,6 +310,7 @@ export const solicitacaoCreditoRouter = router({
         valorPedido: input.tipo === 'limite' ? input.valorPedido : undefined,
         informacoesFiscais: input.informacoesFiscais,
         observacoes: input.observacoes,
+        clienteBalcao: !!input.clienteBalcao,
       })
       const solicitacaoId = Number(result.lastInsertRowid)
 
@@ -353,6 +355,7 @@ export const solicitacaoCreditoRouter = router({
         valorPedido: solicitacoesCredito.valorPedido,
         decididoPor: solicitacoesCredito.decididoPor,
         decididoEm: solicitacoesCredito.decididoEm,
+        clienteBalcao: solicitacoesCredito.clienteBalcao,
         createdAt: solicitacoesCredito.createdAt,
       })
       .from(solicitacoesCredito)
@@ -445,6 +448,7 @@ export const solicitacaoCreditoRouter = router({
           serasaLimpo: solicitacoesCredito.serasaLimpo,
           cotacaoId: solicitacoesCredito.cotacaoId,
           decididoEm: solicitacoesCredito.decididoEm,
+          clienteBalcao: solicitacoesCredito.clienteBalcao,
           createdAt: solicitacoesCredito.createdAt,
         })
         .from(solicitacoesCredito)
@@ -454,6 +458,9 @@ export const solicitacaoCreditoRouter = router({
         .where(filtros.length ? and(...filtros) : undefined)
         .orderBy(desc(solicitacoesCredito.createdAt))
         .limit(500)
+      // Cliente esperando no balcão e ainda pendente vai pro topo (João, 2026-12-03).
+      const prio = (l: (typeof linhas)[number]) => (l.status === 'pendente' && l.clienteBalcao ? 1 : 0)
+      linhas.sort((a, b) => prio(b) - prio(a))
 
       // Tempo de resposta em cada pedido — só pra João/Jessica (chave própria).
       const tempos = (await podeVerTempo(ctx.user)) ? await temposDeResposta(linhas) : null

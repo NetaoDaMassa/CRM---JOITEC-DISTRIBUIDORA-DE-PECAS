@@ -135,6 +135,9 @@ function DetalheSolicitacaoModal({ id, onClose }: { id: number; onClose: () => v
         <div className="space-y-5">
           <div className="flex items-start justify-between gap-3">
             <div>
+              {data.clienteBalcao && data.status === 'pendente' && (
+                <p className="mb-1 inline-block rounded-lg bg-orange-500 px-2.5 py-1 text-xs font-extrabold text-dark-900">🏪 CLIENTE ESPERANDO NO BALCÃO — RESPONDER PRIMEIRO</p>
+              )}
               <p className="text-dark-100 font-medium">
                 {data.clienteNome}
                 {data.semCadastro && (
@@ -487,8 +490,12 @@ function ListaPedidos({ f, onAbrir }: { f: Filtros; onAbrir: (id: number) => voi
       {!isLoading && !linhas?.length && <p className="p-4 text-dark-400 text-sm">Nenhuma solicitação encontrada.</p>}
       {!!linhas?.length && <p className="px-4 py-2 text-xs text-dark-500">{linhas.length} solicitação(ões){linhas.length === 500 ? ' — mostrando as 500 mais recentes' : ''}</p>}
       {linhas?.map((l) => (
-        <button key={l.id} onClick={() => onAbrir(l.id)} className="w-full text-left p-4 flex items-center justify-between gap-3 hover:bg-dark-700/40 transition-colors">
+        <button key={l.id} onClick={() => onAbrir(l.id)} className={`w-full text-left p-4 flex items-center justify-between gap-3 transition-colors ${l.clienteBalcao && l.status === 'pendente' ? 'border-l-4 border-orange-400 bg-orange-950/40 hover:bg-orange-900/40' : 'hover:bg-dark-700/40'}`}>
           <div>
+            {/* Cliente esperando no balcão (João, 2026-12-03): fica no topo, destacado. */}
+            {l.clienteBalcao && l.status === 'pendente' && (
+              <p className="mb-1 inline-block rounded bg-orange-500 px-2 py-0.5 text-[11px] font-extrabold text-dark-900">🏪 CLIENTE ESPERANDO NO BALCÃO — PRIORIDADE</p>
+            )}
             <p className="text-sm text-dark-100 font-medium">
               <span className={`mr-2 text-[11px] font-semibold rounded border px-1.5 py-0.5 ${l.tipo === 'limite' ? 'bg-violet-900/40 text-violet-200 border-violet-700/50' : 'bg-sky-900/40 text-sky-200 border-sky-700/50'}`}>
                 {l.tipo === 'limite' ? 'LIMITE' : 'CONSULTA'}
