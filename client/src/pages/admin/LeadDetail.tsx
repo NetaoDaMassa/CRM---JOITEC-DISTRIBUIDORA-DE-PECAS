@@ -12,6 +12,7 @@ import {
 import { trpc } from '../../lib/trpc'
 import { useAuth } from '../../contexts/AuthContext'
 import { formatarMoeda } from '../../lib/moeda'
+import { parseValorBr } from '../../lib/valorBr'
 import Button from '../../components/ui/Button'
 import Modal from '../../components/ui/Modal'
 import { Input, Textarea } from '../../components/ui/Input'
@@ -170,6 +171,8 @@ export default function LeadDetail() {
   const [transferirCarteiraOpen, setTransferirCarteiraOpen] = useState(false)
   const [transferirPropostasOpen, setTransferirPropostasOpen] = useState(false)
   const [perdidoOpen, setPerdidoOpen] = useState(false)
+  const [ganhoOpen, setGanhoOpen] = useState(false)
+  const [valorGanho, setValorGanho] = useState('')
   const [motivoPerda, setMotivoPerda] = useState('')
   const [noteContent, setNoteContent] = useState('')
   const [noteType, setNoteType] = useState<'nota' | 'lembrete'>('nota')
@@ -259,6 +262,8 @@ export default function LeadDetail() {
   const marcarGanhoMut = trpc.leads.marcarGanhoPosProposta.useMutation({
     onSuccess() {
       toast.success('Lead marcado como Ganho')
+      setGanhoOpen(false)
+      setValorGanho('')
       utils.leads.get.invalidate({ id: leadId })
       utils.leads.list.invalidate()
     },
@@ -380,9 +385,31 @@ export default function LeadDetail() {
             </Button>
           )}
           {(podeGerenciarTudo || isOwner) && lead.convertidoParaProposta && lead.status !== 'ganho' && (
-            <Button size="sm" onClick={() => marcarGanhoMut.mutate({ id: lead.id })} disabled={marcarGanhoMut.isPending}>
+            <Button size="sm" onClick={() => setGanhoOpen(true)} disabled={marcarGanhoMut.isPending}>
               Marcar como Ganho
             </Button>
+          )}
+          {ganhoOpen && lead.convertidoParaProposta && (
+            <Modal open onClose={() => setGanhoOpen(false)} title="Marcar lead como Ganho" size="sm">
+              <div className="space-y-3">
+                <Input label="Valor do pedido (R$) *" inputMode="decimal" placeholder="Ex.: 15.900,00" value={valorGanho} onChange={(e) => setValorGanho(e.target.value)} autoFocus />
+                <p className="text-xs text-dark-400">O valor fica no lead e vai pro pedido desta proposta (se o pedido ainda estiver sem valor).</p>
+                <div className="flex justify-end gap-2">
+                  <Button variant="secondary" size="sm" onClick={() => setGanhoOpen(false)}>Cancelar</Button>
+                  <Button
+                    size="sm"
+                    loading={marcarGanhoMut.isPending}
+                    onClick={() => {
+                      const valor = parseValorBr(valorGanho)
+                      if (!(valor > 0)) return toast.error('Informe o valor do pedido')
+                      marcarGanhoMut.mutate({ id: lead.id, valor })
+                    }}
+                  >
+                    Marcar como Ganho
+                  </Button>
+                </div>
+              </div>
+            </Modal>
           )}
           {(podeGerenciarTudo || isOwner) && lead.convertidoParaProposta && lead.status !== 'perdido' && (
             <Button size="sm" variant="secondary" onClick={() => setPerdidoOpen(true)}>

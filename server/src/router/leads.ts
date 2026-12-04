@@ -19,6 +19,7 @@ import {
   carteiraHistorico,
   funilMensal,
   propostas,
+  ordemDetalhes,
   leadCampaigns,
   leadRegionVendedores,
 } from '../db/schema.js'
@@ -1984,7 +1985,11 @@ export const leadsRouter = router({
   // só muda a etapa pra "Ganho", sem pedir valor final/forma de pagamento
   // (REQUIRED_FIELDS_BY_STATUS de 'ganho' não se aplica aqui — esses
   // números vivem na Proposta/Pedido, não no lead, pra essa empresa).
-  marcarGanhoPosProposta: protectedProcedure.input(z.object({ id: z.number() })).mutation(async ({ ctx, input }) => {
+  // Valor do pedido (João, 2026-12-04, reclamação da Emily: "quando eu
+  // coloco como ganho o CRM não dá a opção de colocar o valor") — fica no
+  // lead e vai pro pedido que nasce da proposta (se o pedido ainda estiver
+  // sem valor; o valor da etapa Pedido continua valendo por cima).
+  marcarGanhoPosProposta: protectedProcedure.input(z.object({ id: z.number(), valor: z.number().positive('Informe o valor do pedido').optional() })).mutation(async ({ ctx, input }) => {
     const lead = await db.query.leads.findFirst({ where: and(eq(leads.id, input.id), isNull(leads.deletedAt)) })
     if (!lead) throw new Error('Lead não encontrado')
     if (lead.empresaId !== ctx.empresaId) throw new Error('Acesso negado')
@@ -2007,8 +2012,10 @@ export const leadsRouter = router({
         slaStatus: null,
         abordagem4hAlertSentAt: null,
         lastContactStaleAlertSentAt: null,
+        ...(input.valor ? { finalOrderValue: input.valor } : {}),
       })
       .where(eq(leads.id, input.id))
+    if (input.valor) await valorNoPedidoDaProposta(lead.convertidoParaPropostaId, input.valor)
 
     await db.insert(leadHistory).values({
       empresaId: ctx.empresaId,
@@ -2017,7 +2024,7 @@ export const leadsRouter = router({
       action: 'status_alterado',
       fromStatus: lead.status,
       toStatus: 'ganho',
-      details: `Marcado como Ganho por ${ctx.user.name} (já transferido pra Proposta #${lead.convertidoParaPropostaId})`,
+      details: `Marcado como Ganho por ${ctx.user.name} (já transferido pra Proposta #${lead.convertidoParaPropostaId})${input.valor ? ` — valor do pedido R$ ${input.valor.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}` : ''}`,
     })
 
     return { success: true }
@@ -2079,3 +2086,14 @@ export const leadsRouter = router({
       return { success: true }
     }),
 })
+
+// Pedido já criado a partir da proposta e ainda sem valor: recebe o valor do
+// lead ganho. Pedido com valor (etapa Pedido preenchida) não é mexido.
+export async function valorNoPedidoDaProposta(propostaId: number, valor: number) {
+  const proposta = await db.query.propostas.findFirst({ where: eq(propostas.id, propostaId), columns: { convertidoParaOrdemId: true } })
+  const ordemId = proposta?.convertidoParaOrdemId
+  if (!ordemId) return
+  const det = await db.query.ordemDetalhes.findFirst({ where: eq(ordemDetalhes.ordemId, ordemId) })
+  if (!det) await db.insert(ordemDetalhes).values({ ordemId, valorPedido: valor })
+  else if (!det.valorPedido) await db.update(ordemDetalhes).set({ valorPedido: valor }).where(eq(ordemDetalhes.id, det.id))
+}

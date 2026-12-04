@@ -315,7 +315,10 @@ export const propostasRouter = router({
     })
     const ordemId = Number(result.lastInsertRowid)
     await db.insert(ordemLiberacaoFinanceira).values({ ordemId, formaPagamento: proposta.formaPagamento, observacoes: partes.join('\n') || undefined })
-    if (proposta.revenda) await db.insert(ordemDetalhes).values({ ordemId, revenda: proposta.revenda })
+    // Valor digitado no "Marcar como Ganho" do lead (se já foi marcado).
+    const leadGanho = await db.query.leads.findFirst({ where: and(eq(leads.convertidoParaPropostaId, proposta.id), eq(leads.status, 'ganho')), columns: { finalOrderValue: true } })
+    const valorPedido = leadGanho?.finalOrderValue || undefined
+    if (proposta.revenda || valorPedido) await db.insert(ordemDetalhes).values({ ordemId, revenda: proposta.revenda || undefined, valorPedido })
 
     await db.update(propostas).set({ convertidoParaOrdemId: ordemId, stage: 'convertido', updatedAt: agoraSqlite() }).where(eq(propostas.id, input.propostaId))
     await db.insert(propostaHistorico).values({ propostaId: input.propostaId, userId: ctx.user.id, etapaAnterior: proposta.stage, etapaNova: 'convertido', nota: `Convertida em Pedido #${ordemId}` })
