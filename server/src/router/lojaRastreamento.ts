@@ -11,6 +11,14 @@ import { itensDe, lerMetadata, pedidoDe, rotuloEventoLoja } from '../lib/lojaRes
 // João, 2026-11-03), a partir dos eventos que a loja manda em lote
 // (routes/lojaEventos.ts). Agrega no servidor; período em dias de Brasília.
 const FEATURE = 'loja_rastreamento'
+const ROTULO_CLIQUE: Record<string, string> = {
+  whatsapp: 'Clicou no WhatsApp',
+  telefone: 'Clicou no telefone',
+  email: 'Clicou no e-mail',
+  link_externo: 'Saiu por um link',
+  link: 'Clicou no link',
+  botao: 'Clicou no botão',
+}
 
 const inicioDia = (d: string) => new Date(`${d}T00:00:00-03:00`).toISOString().replace('T', ' ').slice(0, 19)
 const fimDia = (d: string) => new Date(`${d}T23:59:59-03:00`).toISOString().replace('T', ' ').slice(0, 19)
@@ -79,6 +87,11 @@ export const lojaRastreamentoRouter = router({
         .from(lojaEventos)
         .where(and(eq(lojaEventos.empresaId, ctx.empresaId), gte(lojaEventos.ocorreuEm, inicioDia(input.de)), lte(lojaEventos.ocorreuEm, fimDia(input.ate))))
         .orderBy(lojaEventos.ocorreuEm)
+
+      // Loja (Compretec, manda assinado) × site institucional (tracker.js das
+      // outras empresas, pedido do João 2026-12-04): muda funil, números e abas.
+      const emp = await db.query.empresas.findFirst({ where: eq(empresas.id, ctx.empresaId), columns: { slug: true } })
+      const modo: 'loja' | 'site' = emp && (await getConfigTexto(`loja_tracking_secret_${emp.slug}`)) ? 'loja' : 'site'
 
       const dominioLoja = dominio(eventos.find((e) => e.pageUrl)?.pageUrl ?? null)
       const visitantes = new Set(eventos.map((e) => e.visitorUid))
@@ -161,11 +174,30 @@ export const lojaRastreamentoRouter = router({
         paginas.set(e.pagePath, p)
       }
 
-      // Cliques (botão + produto)
-      const cliques = new Map<string, { elemento: string; produto: string | null; cliques: number; visitantes: Set<string> }>()
+      // Cliques (botão + produto). Site: o tracker diz o tipo (whatsapp,
+      // telefone, email, link_externo, link, botao) em metadata.tipo.
+      const tipoClique = (e: (typeof eventos)[number]): string | null => {
+        if (!e.metadata) return null
+        try {
+          const t = (JSON.parse(e.metadata) as { tipo?: unknown; store_event?: unknown }) ?? {}
+          if (t.store_event === 'whatsapp_click') return 'whatsapp'
+          if (t.store_event === 'phone_click') return 'telefone'
+          return typeof t.tipo === 'string' ? t.tipo : null
+        } catch {
+          return null
+        }
+      }
+      const cliques = new Map<string, { elemento: string; produto: string | null; tipo: string | null; cliques: number; visitantes: Set<string> }>()
+      const contatoPorTipo = { whatsapp: new Set<string>(), telefone: new Set<string>(), email: new Set<string>() }
+      let cliquesContato = 0
       for (const e of de('click')) {
-        const k = `${e.elemento ?? '(sem nome)'}|${e.sku ?? ''}`
-        const c = cliques.get(k) ?? { elemento: e.elemento ?? '(sem nome)', produto: e.produto, cliques: 0, visitantes: new Set<string>() }
+        const tipo = tipoClique(e)
+        if (tipo === 'whatsapp' || tipo === 'telefone' || tipo === 'email') {
+          contatoPorTipo[tipo].add(e.visitorUid)
+          cliquesContato++
+        }
+        const k = `${e.elemento ?? '(sem nome)'}|${e.sku ?? ''}|${tipo ?? ''}`
+        const c = cliques.get(k) ?? { elemento: e.elemento ?? '(sem nome)', produto: e.produto, tipo, cliques: 0, visitantes: new Set<string>() }
         c.cliques++
         c.visitantes.add(e.visitorUid)
         cliques.set(k, c)
@@ -255,13 +287,36 @@ export const lojaRastreamentoRouter = router({
         .map((e) => ({
           quando: e.quando,
           tipo: (meta(e).store_event as string) || e.tipo,
-          rotulo: rotuloEventoLoja(e.tipo, meta(e)),
+          rotulo:
+            e.tipo === 'click' && modo === 'site'
+              ? `${ROTULO_CLIQUE[tipoClique(e) ?? ''] ?? 'Clicou'}${e.elemento ? `: ${e.elemento}` : ''}`
+              : e.tipo === 'form_submit' && e.elemento
+                ? `Enviou formulário: ${e.elemento}`
+                : rotuloEventoLoja(e.tipo, meta(e)),
           produto: e.produto,
           pagina: e.pageTitle ?? e.pagePath,
           valor: e.valor,
           visitante: e.visitorUid.slice(-5),
           lead: nomeLead.get(e.visitorUid) ?? null,
         }))
+      // Site: visitou → olhou mais de uma página → chamou (WhatsApp/telefone/
+      // e-mail) ou mandou formulário → virou lead.
+      function funilSite() {
+        const maisDeUma = new Set<string>()
+        const views = new Map<string, number>()
+        for (const e of de('page_view')) {
+          const q = (views.get(e.visitorUid) ?? 0) + 1
+          views.set(e.visitorUid, q)
+          if (q >= 2) maisDeUma.add(e.visitorUid)
+        }
+        const chamaram = new Set([...contatoPorTipo.whatsapp, ...contatoPorTipo.telefone, ...contatoPorTipo.email, ...de('form_submit').map((e) => e.visitorUid)])
+        return [
+          { etapa: 'Visitaram o site', visitantes: visitantes.size },
+          { etapa: 'Olharam mais de uma página', visitantes: maisDeUma.size },
+          { etapa: 'Chamaram ou mandaram formulário', visitantes: chamaram.size },
+          { etapa: 'Viraram lead (deixaram telefone)', visitantes: new Set(comLead.map((c) => c.leadId)).size },
+        ]
+      }
       const agoraMs = Date.now()
       const naLojaAgora = new Set(eventos.filter((e) => agoraMs - ms(e.quando) < 5 * 60_000).map((e) => e.visitorUid)).size
 
@@ -287,7 +342,17 @@ export const lojaRastreamentoRouter = router({
         pedidos,
         buscas,
         recentes,
-        funil: [
+        modo,
+        contatos: {
+          whatsapp: contatoPorTipo.whatsapp.size,
+          telefone: contatoPorTipo.telefone.size,
+          email: contatoPorTipo.email.size,
+          cliques: cliquesContato,
+          visitantes: new Set([...contatoPorTipo.whatsapp, ...contatoPorTipo.telefone, ...contatoPorTipo.email]).size,
+          formularios: de('form_submit').length,
+          visitantesFormulario: visitantesCom('form_submit'),
+        },
+        funil: modo === 'site' ? funilSite() : [
           { etapa: 'Visitaram a loja', visitantes: visitantes.size },
           { etapa: 'Viram um produto', visitantes: visitantesCom('product_view') },
           { etapa: 'Puseram no carrinho', visitantes: visitantesCom('add_to_cart') },
@@ -307,7 +372,7 @@ export const lojaRastreamentoRouter = router({
           .map((o) => ({ origem: o.origem, sessoes: o.sessoes, visitantes: o.visitantes.size, carrinho: o.carrinho, compras: o.compras, valor: o.valor, leads: o.leads.size }))
           .sort((a, b) => b.sessoes - a.sessoes),
         cliques: [...cliques.values()]
-          .map((c) => ({ elemento: c.elemento, produto: c.produto, cliques: c.cliques, visitantes: c.visitantes.size }))
+          .map((c) => ({ elemento: c.elemento, produto: c.produto, tipo: c.tipo, cliques: c.cliques, visitantes: c.visitantes.size }))
           .sort((a, b) => b.cliques - a.cliques)
           .slice(0, 40),
         porDia: [...porDia.values()].map((d) => ({ dia: d.dia, visitantes: d.visitantes.size, views: d.views, compras: d.compras })).sort((a, b) => a.dia.localeCompare(b.dia)),

@@ -18,6 +18,8 @@ import {
   Globe,
   Package,
   ChevronDown,
+  MessageCircle,
+  Send,
 } from 'lucide-react'
 import { trpc } from '../../lib/trpc'
 import { useAuth } from '../../contexts/AuthContext'
@@ -48,7 +50,22 @@ const dataHora = (utc: string | null) =>
   utc ? new Date(`${utc.replace(' ', 'T')}Z`).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—'
 const hora = (utc: string) => new Date(`${utc.replace(' ', 'T')}Z`).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
 
-type Aba = 'vendas' | 'comportamento' | 'produtos' | 'origem' | 'aovivo'
+type Aba = 'vendas' | 'comportamento' | 'produtos' | 'origem' | 'aovivo' | 'leads'
+// Sites das outras empresas (sem carrinho/produto): João 2026-12-04.
+const ABAS_SITE: { id: Aba; rotulo: string; icone: typeof Users }[] = [
+  { id: 'comportamento', rotulo: 'Comportamento', icone: Activity },
+  { id: 'leads', rotulo: 'Contatos e leads', icone: UserCheck },
+  { id: 'origem', rotulo: 'De onde vêm', icone: Globe },
+  { id: 'aovivo', rotulo: 'Ao vivo', icone: Eye },
+]
+const TIPO_CLIQUE: Record<string, string> = {
+  whatsapp: 'WhatsApp',
+  telefone: 'Telefone',
+  email: 'E-mail',
+  link_externo: 'Link pra fora',
+  link: 'Link',
+  botao: 'Botão',
+}
 const ABAS: { id: Aba; rotulo: string; icone: typeof Users }[] = [
   { id: 'vendas', rotulo: 'Carrinhos e pedidos', icone: ShoppingCart },
   { id: 'comportamento', rotulo: 'Comportamento', icone: Activity },
@@ -221,8 +238,11 @@ export default function LojaRastreamento() {
   const { user } = useAuth()
   const [de, setDe] = useState(diasAtras(6))
   const [ate, setAte] = useState(hojeBr())
-  const [aba, setAba] = useState<Aba>('vendas')
+  const [abaEscolhida, setAba] = useState<Aba | null>(null)
   const { data, isLoading } = trpc.lojaRastreamento.resumo.useQuery({ de, ate }, { refetchInterval: 60_000 })
+  const site = data?.modo === 'site'
+  const abas = site ? ABAS_SITE : ABAS
+  const aba: Aba = abaEscolhida && abas.some((a) => a.id === abaEscolhida) ? abaEscolhida : abas[0].id
   const base = user?.role === 'admin' ? '/admin/leads' : '/vendedor/leads'
   const t = data?.totais
   const copiar = (link: string) => navigator.clipboard?.writeText(link).then(() => toast.success('Link copiado — cole no WhatsApp do cliente'))
@@ -238,14 +258,16 @@ export default function LojaRastreamento() {
           </div>
           <div>
             <h1 className="text-xl font-bold text-dark-100 flex flex-wrap items-center gap-3">
-              Loja virtual — visitantes
+              {site ? 'Site — visitantes' : 'Loja virtual — visitantes'}
               {t && t.naLojaAgora > 0 && (
                 <span className="inline-flex items-center gap-1.5 text-xs font-medium px-2 py-0.5 rounded-full bg-green-500/15 border border-green-500/30 text-green-300">
-                  <span className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse" /> {t.naLojaAgora} na loja agora
+                  <span className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse" /> {t.naLojaAgora} {site ? 'no site' : 'na loja'} agora
                 </span>
               )}
             </h1>
-            <p className="text-sm text-dark-400">Quem visitou, o que olhou, quem deixou contato, carrinhos e pedidos</p>
+            <p className="text-sm text-dark-400">
+              {site ? 'Quem visitou o site, o que olhou, quanto tempo ficou, de onde veio e quem chamou' : 'Quem visitou, o que olhou, quem deixou contato, carrinhos e pedidos'}
+            </p>
           </div>
         </div>
         <div className="flex flex-wrap items-end gap-2">
@@ -279,7 +301,9 @@ export default function LojaRastreamento() {
         <div className="bg-dark-800 border border-dark-600 rounded-2xl p-10 text-center space-y-2">
           <MousePointerClick size={28} className="mx-auto text-dark-500" />
           <p className="text-dark-200 font-medium">Nenhum visitante neste período</p>
-          <p className="text-sm text-dark-400">Os dados aparecem aqui assim que a loja mandar o rastreamento (a cada 15 minutos).</p>
+          <p className="text-sm text-dark-400">
+            {site ? 'Os dados aparecem aqui assim que alguém abrir o site (poucos segundos depois).' : 'Os dados aparecem aqui assim que a loja mandar o rastreamento (a cada 15 minutos).'}
+          </p>
         </div>
       ) : (
         <>
@@ -287,6 +311,19 @@ export default function LojaRastreamento() {
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <Kpi icone={Users} destaque="bg-blue-500" rotulo="Visitantes" valor={n(t.visitantes)} sub={`${n(t.sessoes)} visitas · ${n(t.paginasVistas)} páginas`} />
             <Kpi icone={UserCheck} destaque="bg-cyan-500" rotulo="Viraram lead" valor={n(t.leads)} sub={t.visitantes ? `${((t.leads / t.visitantes) * 100).toFixed(1)}% dos visitantes` : undefined} />
+            {site ? (
+              <>
+                <Kpi
+                  icone={MessageCircle}
+                  destaque="bg-emerald-500"
+                  rotulo="Chamaram (WhatsApp/tel./e-mail)"
+                  valor={n(data.contatos.visitantes)}
+                  sub={`${n(data.contatos.whatsapp)} WhatsApp · ${n(data.contatos.telefone)} telefone · ${n(data.contatos.email)} e-mail`}
+                />
+                <Kpi icone={Send} destaque="bg-violet-500" rotulo="Formulários enviados" valor={n(data.contatos.formularios)} sub={`${n(data.contatos.visitantesFormulario)} pessoa(s)`} />
+              </>
+            ) : (
+              <>
             <Kpi
               icone={ShoppingBag}
               destaque="bg-green-500"
@@ -301,6 +338,8 @@ export default function LojaRastreamento() {
               valor={n(t.carrinhosAbandonados)}
               sub={t.valorCarrinhosAbandonados ? `${formatarMoeda(t.valorCarrinhosAbandonados, { casas: 0 })} pra recuperar` : undefined}
             />
+              </>
+            )}
           </div>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             {(
@@ -308,7 +347,7 @@ export default function LojaRastreamento() {
                 [Layers, 'Páginas por visita', t.paginasPorSessao ? t.paginasPorSessao.toFixed(1) : '—'],
                 [Clock, 'Tempo médio na página', tempo(t.tempoMedioPaginaMs)],
                 [Timer, 'Tempo médio da visita', tempo(t.tempoMedioSessaoMs)],
-                [Eye, 'Viram algum produto', n(data.funil[1]?.visitantes ?? 0)],
+                site ? [Eye, 'Olharam mais de uma página', n(data.funil[1]?.visitantes ?? 0)] : [Eye, 'Viram algum produto', n(data.funil[1]?.visitantes ?? 0)],
               ] as [typeof Users, string, string][]
             ).map(([I, rot, v]) => (
               <div key={rot} className="flex items-center gap-3 bg-dark-800/60 border border-dark-700 rounded-xl px-3 py-2.5">
@@ -323,7 +362,7 @@ export default function LojaRastreamento() {
 
           {/* Abas */}
           <div className="flex gap-1 overflow-x-auto border-b border-dark-700 -mx-1 px-1">
-            {ABAS.map(({ id, rotulo, icone: I }) => (
+            {abas.map(({ id, rotulo, icone: I }) => (
               <button
                 key={id}
                 type="button"
@@ -331,6 +370,7 @@ export default function LojaRastreamento() {
                 className={`flex items-center gap-1.5 px-3 py-2 text-sm whitespace-nowrap border-b-2 -mb-px transition-colors ${aba === id ? 'border-orange-400 text-orange-200 font-semibold' : 'border-transparent text-dark-400 hover:text-dark-100'}`}
               >
                 <I size={14} /> {rotulo}
+                {id === 'leads' && t.leads > 0 && <span className="text-[10px] px-1.5 rounded-full bg-cyan-500/20 text-cyan-200">{t.leads}</span>}
                 {id === 'vendas' && t.carrinhosAbandonados + data.pedidos.length > 0 && (
                   <span className="text-[10px] px-1.5 rounded-full bg-red-500/20 text-red-200">{t.carrinhosAbandonados + data.pedidos.length}</span>
                 )}
@@ -409,6 +449,33 @@ export default function LojaRastreamento() {
             </div>
           )}
 
+          {aba === 'leads' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                {(
+                  [
+                    ['WhatsApp', data.contatos.whatsapp],
+                    ['Telefone', data.contatos.telefone],
+                    ['E-mail', data.contatos.email],
+                    ['Formulário', data.contatos.visitantesFormulario],
+                  ] as [string, number][]
+                ).map(([rot, v]) => (
+                  <div key={rot} className="bg-dark-800/60 border border-dark-700 rounded-xl px-3 py-2.5">
+                    <p className="text-[11px] text-dark-500">Pessoas que chamaram por {rot}</p>
+                    <p className="text-lg font-semibold font-mono text-dark-100">{n(v)}</p>
+                  </div>
+                ))}
+              </div>
+              <Bloco titulo="Quem se identificou (virou lead)" icone={UserCheck} extra={<span className="text-xs text-dark-500">quem mandou formulário com telefone</span>}>
+                <Tabela
+                  cab={['Lead', 'Última visita', 'Ações no site']}
+                  vazio="Ninguém se identificou no período. Quem só clica no WhatsApp não deixa o nome aqui — a conversa cai no WhatsApp da empresa."
+                  linhas={data.identificados.map((v) => [<LeadLink key="l" lead={{ leadId: v.leadId, nome: v.nome, telefone: v.telefone }} base={base} />, dataHora(v.ultimaVisita), n(v.eventos)])}
+                />
+              </Bloco>
+            </div>
+          )}
+
           {aba === 'comportamento' && (
             <div className="space-y-4">
               <div className="grid lg:grid-cols-2 gap-4">
@@ -471,12 +538,19 @@ export default function LojaRastreamento() {
                   ])}
                 />
               </Bloco>
-              <Bloco titulo="Cliques em botões" icone={MousePointerClick}>
+              <Bloco titulo={site ? 'Cliques em botões e links' : 'Cliques em botões'} icone={MousePointerClick}>
                 <Tabela
                   cab={['Botão / produto', 'Cliques', 'Visitantes']}
                   vazio="Nenhum clique registrado."
                   linhas={data.cliques.map((c) => [
                     <span key="b">
+                      {c.tipo && TIPO_CLIQUE[c.tipo] && (
+                        <span
+                          className={`mr-2 text-[10px] px-1.5 py-0.5 rounded-full border ${c.tipo === 'whatsapp' ? 'border-emerald-500/40 text-emerald-300' : c.tipo === 'telefone' || c.tipo === 'email' ? 'border-cyan-500/40 text-cyan-300' : 'border-dark-600 text-dark-400'}`}
+                        >
+                          {TIPO_CLIQUE[c.tipo]}
+                        </span>
+                      )}
                       {c.elemento}
                       {c.produto && <span className="text-xs text-dark-400"> · {c.produto}</span>}
                     </span>,
@@ -534,9 +608,17 @@ export default function LojaRastreamento() {
           {aba === 'origem' && (
             <Bloco titulo="De onde vêm os visitantes" icone={Globe}>
               <Tabela
-                cab={['Origem', 'Visitas', 'Visitantes', 'Carrinho', 'Leads', 'Compras']}
+                cab={site ? ['Origem', 'Visitas', 'Visitantes', 'Leads'] : ['Origem', 'Visitas', 'Visitantes', 'Carrinho', 'Leads', 'Compras']}
                 vazio="Sem dados."
-                linhas={data.origens.map((o) => [
+                linhas={data.origens.map((o) => site ? [
+                  <div key="o" className="min-w-0">
+                    <p>{o.origem}</p>
+                    <Barra valor={o.sessoes} max={Math.max(1, ...data.origens.map((x) => x.sessoes))} cor="bg-blue-500/50" />
+                  </div>,
+                  n(o.sessoes),
+                  n(o.visitantes),
+                  n(o.leads),
+                ] : [
                   <div key="o" className="min-w-0">
                     <p>{o.origem}</p>
                     <Barra valor={o.sessoes} max={Math.max(1, ...data.origens.map((x) => x.sessoes))} cor="bg-blue-500/50" />
@@ -552,7 +634,7 @@ export default function LojaRastreamento() {
           )}
 
           {aba === 'aovivo' && (
-            <Bloco titulo="Últimas ações na loja" icone={Eye} extra={<span className="text-xs text-dark-500">atualiza sozinho a cada minuto</span>}>
+            <Bloco titulo={site ? 'Últimas ações no site' : 'Últimas ações na loja'} icone={Eye} extra={<span className="text-xs text-dark-500">atualiza sozinho a cada minuto</span>}>
               {!data.recentes.length ? (
                 <Vazio texto="Nada ainda." />
               ) : (
@@ -578,7 +660,7 @@ export default function LojaRastreamento() {
         </>
       )}
 
-      {user?.superAdmin && <Configuracao />}
+      {user?.superAdmin && data && !site && <Configuracao />}
     </div>
   )
 }
