@@ -55,6 +55,17 @@ export function timeAgo(date: string | Date | null | undefined): string {
   return formatDistanceToNow(d, { addSuffix: true, locale: ptBR })
 }
 
+// Próximo contato com a data de verdade (Emilly/Odin Compressores, 2026-12-04:
+// "em cerca de 1 mês" não dizia QUANDO). Ex.: "08/01 (sex) · em cerca de 1 mês".
+export function dataProximoContato(date: string | Date | null | undefined, comRelativo = true): string {
+  if (!date) return '—'
+  const d = toUtcDate(date)
+  if (!dataValida(d)) return '—'
+  const ano = d.getFullYear() !== new Date().getFullYear() ? '/yyyy' : ''
+  const txt = format(d, `dd/MM${ano} (EEE)`, { locale: ptBR }).replace('.', '')
+  return comRelativo ? `${txt} · ${formatDistanceToNow(d, { addSuffix: true, locale: ptBR })}` : txt
+}
+
 // Usado no painel de TV (bloco 10) pro "tempo de venda ao vivo".
 export function formatElapsed(from: string | Date, to?: string | Date | null): string {
   const start = toUtcDate(from)

@@ -20,7 +20,7 @@ import Select from '../../components/ui/Select'
 import LeadContatoButtons, { LeadWhatsappButton } from '../../components/ui/LeadContatoButtons'
 import EmailButton from '../../components/ui/EmailButton'
 import { Badge } from '../../components/ui/Badge'
-import { timeAgo } from '../../lib/utils'
+import { timeAgo, dataProximoContato } from '../../lib/utils'
 import { formatarTempoUtil } from '../../lib/horasUteis'
 import LeadChangeStatusModal from '../../components/LeadChangeStatusModal'
 import LeadReopenDisqualifiedModal from '../../components/LeadReopenDisqualifiedModal'
@@ -348,7 +348,7 @@ export default function LeadDetail() {
               </Badge>
               <Badge className="text-dark-400 bg-dark-700/50 border-dark-600">Criado {timeAgo(lead.createdAt)}</Badge>
               {urgency?.atrasado && (
-                <Badge className="text-red-400 bg-red-900/20 border-red-700/40">Atrasado {timeAgo(lead.nextContactAt!)}</Badge>
+                <Badge className="text-red-400 bg-red-900/20 border-red-700/40">Atrasado desde {dataProximoContato(lead.nextContactAt!, false)}</Badge>
               )}
               {lead.source === 'meta_ads_lead' ? (
                 <Badge className="text-purple-400 bg-purple-900/20 border-purple-700/40">📱 Meta Ads</Badge>
@@ -542,7 +542,7 @@ export default function LeadDetail() {
             </InfoRow>
           )}
           <InfoRow icon={Calendar} label="Próximo contato">
-            {lead.nextContactAt ? timeAgo(lead.nextContactAt) : '—'}
+            {lead.nextContactAt ? dataProximoContato(lead.nextContactAt) : '—'}
           </InfoRow>
           {lead.orderValue != null && (
             <InfoRow icon={Building2} label="Valor do pedido">

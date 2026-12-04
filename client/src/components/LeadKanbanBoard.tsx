@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { Building2, Calendar, ChevronRight, ChevronsLeftRight, AlertCircle, Repeat2, Phone, Hand, MessageSquare, Image as ImageIcon, Mic, Play, Snowflake, NotebookPen, Timer } from 'lucide-react'
-import { formatElapsed, timeAgo } from '../lib/utils'
+import { formatElapsed, timeAgo, dataProximoContato } from '../lib/utils'
 import { useAuth } from '../contexts/AuthContext'
 import { trpc } from '../lib/trpc'
 import { WhatsappButton } from './ui/ContatoButtons'
@@ -514,7 +514,7 @@ export default function LeadKanbanBoard({
                           <div className="flex items-center gap-1.5">
                             <span className={`w-1.5 h-1.5 rounded-full ${urgency.dot}`} />
                             <Calendar size={11} />
-                            <span className="text-xs font-medium">{timeAgo(lead.nextContactAt)}</span>
+                            <span className="text-xs font-medium">{dataProximoContato(lead.nextContactAt, false)}</span>
                           </div>
                           {urgency.label && <span className="text-xs font-bold tracking-wide">{urgency.label}</span>}
                         </div>

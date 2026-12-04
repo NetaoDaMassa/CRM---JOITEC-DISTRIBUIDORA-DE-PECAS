@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { Download, Info, MessageCircle, Sparkles, Trophy, X } from 'lucide-react'
-import { formatElapsed, timeAgo } from '../../lib/utils'
+import { formatElapsed, timeAgo, dataProximoContato } from '../../lib/utils'
 import { formatarTempoUtil, msUteisEntre } from '../../lib/horasUteis'
 import { formatarMoeda } from '../../lib/moeda'
 import { LEAD_STATUS_LABELS, getLeadContactUrgency, isLeadTerminalStatus, leadTelefoneCompleto, leadTelefoneFormatado } from '../../lib/leadsShared'
@@ -373,7 +373,7 @@ export function TabelaLeads({ leads, mostrarVendedor, aoAbrir }: { leads: LeadKa
                     {l.nextContactAt ? (
                       <span className={`text-xs ${u?.atrasado ? 'text-red-400 font-semibold' : u?.label === 'HOJE' ? 'text-orange-400 font-semibold' : 'text-dark-300'}`}>
                         {u?.label ? `${u.label} · ` : ''}
-                        {timeAgo(l.nextContactAt)}
+                        {dataProximoContato(l.nextContactAt)}
                       </span>
                     ) : (
                       <span className="text-dark-600 text-xs">sem data</span>
