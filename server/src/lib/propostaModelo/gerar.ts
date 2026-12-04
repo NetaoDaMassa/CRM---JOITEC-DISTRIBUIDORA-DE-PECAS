@@ -19,7 +19,9 @@ import { ehDocumentoExterior } from '../documentoCliente.js'
 
 const execFileP = promisify(execFile)
 
-export type ItemProposta = { ficha: string | null; descricao: string; qtd: number; valor: number; valor2?: number | null }
+// valor null = deixado em branco (João, 2026-12-04): a célula sai vazia, com a
+// formatação do modelo, pra completar à mão no PowerPoint — antes saía "0,00".
+export type ItemProposta = { ficha: string | null; descricao: string; qtd: number; valor: number | null; valor2?: number | null }
 export type DadosGeracao = {
   conjunto: string
   numero: string
@@ -119,13 +121,17 @@ function preencherCondicoes(xml: string, d: DadosGeracao): string {
       const modelo = linhas[iPrim]
       const nCols = celulas(modelo).length
       const novas = d.itens.map((it, i) => {
-        const vals = [dois(i + 1), dois(it.qtd), it.descricao, brl(it.valor)]
+        const vals = [dois(i + 1), dois(it.qtd), it.descricao, it.valor != null ? brl(it.valor) : '']
         if (nCols >= 5) vals.push(it.valor2 != null ? brl(it.valor2) : '')
         return preencherLinha(modelo, vals)
       })
-      const total = d.itens.reduce((s, it) => s + it.valor, 0)
+      // Algum item sem valor → total também em branco (seria um total errado).
+      const faltaValor = d.itens.some((it) => it.valor == null)
+      const faltaValor2 = d.pagamento.tipo === 'dupla' && d.itens.some((it) => it.valor2 == null)
+      const total = d.itens.reduce((s, it) => s + (it.valor ?? 0), 0)
       const total2 = d.itens.reduce((s, it) => s + (it.valor2 ?? 0), 0)
       const credito = d.pagamento.credito ?? 0
+      const rs = (v: number, falta = faltaValor) => (falta ? '' : `R$ ${brl(v)}`)
       // Linhas depois dos itens: TOTAL (e, no modelo de crédito, "Crédito
       // ref. Compressor" e "TOTAL FINAL"). Preenche a(s) última(s) célula(s).
       const rodape = linhas.slice(iUlt + 1).map((tr) => {
@@ -136,15 +142,15 @@ function preencherCondicoes(xml: string, d: DadosGeracao): string {
           vazias[cs.length - 1] = v
           return preencherLinha(tr, vazias)
         }
-        if (/TOTAL FINAL/i.test(t)) return ultimo(`R$ ${brl(total - credito)}`)
+        if (/TOTAL FINAL/i.test(t)) return ultimo(rs(total - credito))
         if (/Crédito/i.test(t)) return ultimo(credito ? `- R$ ${brl(credito)}` : '')
         if (/TOTAL/i.test(t)) {
           if (d.pagamento.tipo === 'dupla' && cs.length >= 3) {
-            vazias[cs.length - 2] = `R$ ${brl(total)}`
-            vazias[cs.length - 1] = `R$ ${brl(total2)}`
+            vazias[cs.length - 2] = rs(total)
+            vazias[cs.length - 1] = rs(total2, faltaValor2)
             return preencherLinha(tr, vazias)
           }
-          return ultimo(`R$ ${brl(total)}`)
+          return ultimo(rs(total))
         }
         return tr
       })

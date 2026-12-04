@@ -751,7 +751,9 @@ const ABAS = [
 
 function Editor({ id, clienteId, propostaId = null, onFechar, onCriado }: { id: number | null; clienteId: number | null; propostaId?: number | null; onFechar: () => void; onCriado: (id: number) => void }) {
   const utils = trpc.useUtils()
-  const ctx = trpc.cadastrosClientes.contexto.useQuery()
+  // `incompleto`: o SAP ainda não tinha respondido as listas — busca de novo
+  // em 3 s (a tela já abre com o resto). 2026-12-04.
+  const ctx = trpc.cadastrosClientes.contexto.useQuery(undefined, { refetchInterval: (q) => (q.state.data?.incompleto ? 3000 : false) })
   const existente = trpc.cadastrosClientes.obter.useQuery({ id: id ?? 0 }, { enabled: id != null })
   const doCliente = trpc.cadastrosClientes.doCliente.useQuery({ clienteId: clienteId ?? 0 }, { enabled: id == null && clienteId != null })
   const doProposta = trpc.cadastrosClientes.doProposta.useQuery({ propostaId: propostaId ?? 0 }, { enabled: id == null && clienteId == null && propostaId != null, retry: false })

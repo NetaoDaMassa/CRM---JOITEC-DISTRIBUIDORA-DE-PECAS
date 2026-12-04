@@ -4,7 +4,7 @@
 // digitado fica salvo na proposta (próxima versão já vem preenchida).
 import { useEffect, useMemo, useState } from 'react'
 import toast from 'react-hot-toast'
-import { ArrowDown, ArrowUp, FileDown, FileText, Plus, Search, Trash2, AlertTriangle } from 'lucide-react'
+import { ArrowDown, ArrowUp, Download, FileDown, FileText, Plus, Search, Trash2, AlertTriangle } from 'lucide-react'
 import { trpc } from '../lib/trpc'
 import Modal from './ui/Modal'
 import Button from './ui/Button'
@@ -12,6 +12,7 @@ import { Input } from './ui/Input'
 import Select from './ui/Select'
 import { parseValorBr, formatarValorInput } from '../lib/valorBr'
 import { formatarDocumento } from '../lib/documentoCliente'
+import { conjuntoDoCard, itensDoCard, lerItensCard } from '../lib/itensCardParaProposta'
 
 type Item = { ficha: string | null; descricao: string; qtd: string; valor: string; valor2: string }
 type TipoPg = 'normal' | 'dupla' | 'credito'
@@ -19,6 +20,7 @@ type Cliente = { razao: string; cnpj: string; ie: string; endereco: string; bair
 
 const CLIENTE_VAZIO: Cliente = { razao: '', cnpj: '', ie: '', endereco: '', bairro: '', cidade: '', contato: '', email: '', telefone: '' }
 const FAMILIAS: Record<string, string> = { compressor: 'Compressores', secador: 'Secadores', separador: 'Separadores de condensado', filtro: 'Filtros', outro: 'Outros' }
+const valorTxt = (v: number | null | undefined) => (v == null ? '' : formatarValorInput(v))
 const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 
 export default function GerarPropostaModal({ propostaId, open, onClose }: { propostaId: number; open: boolean; onClose: () => void }) {
@@ -55,7 +57,7 @@ export default function GerarPropostaModal({ propostaId, open, onClose }: { prop
       setNumero(s.numero ?? '')
       setData(s.data || dados.sugestao.data)
       setCliente({ ...CLIENTE_VAZIO, ...(s.cliente ?? {}), cnpj: s.cliente?.cnpj || formatarDocumento(dados.sugestao.cnpj) })
-      setItens((s.itens ?? []).map((it) => ({ ficha: it.ficha, descricao: it.descricao, qtd: String(it.qtd), valor: formatarValorInput(it.valor), valor2: it.valor2 != null ? formatarValorInput(it.valor2) : '' })))
+      setItens((s.itens ?? []).map((it) => ({ ficha: it.ficha, descricao: it.descricao, qtd: String(it.qtd), valor: valorTxt(it.valor), valor2: valorTxt(it.valor2) })))
       if (s.pagamento) {
         setTipoPg(s.pagamento.tipo)
         setCondicao(s.pagamento.condicao)
@@ -71,6 +73,13 @@ export default function GerarPropostaModal({ propostaId, open, onClose }: { prop
       setCliente({ ...CLIENTE_VAZIO, razao: dados.sugestao.clienteNome, telefone: dados.sugestao.clienteWhatsapp, cnpj: formatarDocumento(dados.sugestao.cnpj) })
       setAssinatura([...dados.sugestao.assinatura, '', ''].slice(0, 2))
     }
+    // Sem itens ainda → já traz os "Itens selecionados" do card (e o conjunto
+    // do compressor), pra não digitar de novo (João, 2026-12-04).
+    const doCard = lerItensCard(dados.sugestao.produtosCard)
+    if (!(s?.itens?.length) && doCard.length) {
+      setItens(itensDoCard(doCard, modelos.fichas).map((it) => ({ ...it, qtd: String(it.qtd), valor: '', valor2: '' })))
+      if (!s?.conjunto) setConjunto(conjuntoDoCard(doCard, modelos.conjuntos) ?? '')
+    }
     setCarregado(true)
   }, [open, dados, modelos, carregado])
 
@@ -81,9 +90,19 @@ export default function GerarPropostaModal({ propostaId, open, onClose }: { prop
     const c = modelos?.conjuntos.find((x) => x.id === id)
     setConjunto(id)
     if (!c) return
-    const temValor = itens.some((it) => it.valor.trim())
-    if (itens.length && temValor && !window.confirm('Trocar o conjunto troca a lista de itens pela do novo conjunto (os valores digitados saem). Continuar?')) return
+    // Já tem itens (do card ou digitados): pergunta se troca pelos do conjunto
+    // ou só troca a capa/apresentação e mantém a lista.
+    if (itens.length && !window.confirm('Usar os itens padrão desse conjunto?\n\nOK = troca a lista de itens pela do conjunto (valores digitados saem)\nCancelar = mantém os itens de agora e só troca a capa')) return
     setItens(c.itens.map((it) => ({ ficha: it.ficha, descricao: it.descricao, qtd: String(it.qtd), valor: '', valor2: '' })))
+  }
+
+  const itensCard = useMemo(() => lerItensCard(dados?.sugestao.produtosCard), [dados])
+  function trazerDoCard() {
+    if (!modelos || !itensCard.length) return
+    if (itens.length && !window.confirm('Trocar a lista de itens pelos itens selecionados no card? (valores digitados saem)')) return
+    setItens(itensDoCard(itensCard, modelos.fichas).map((it) => ({ ...it, qtd: String(it.qtd), valor: '', valor2: '' })))
+    if (!conjunto) setConjunto(conjuntoDoCard(itensCard, modelos.conjuntos) ?? '')
+    toast.success('Itens do card trazidos — confira e coloque os valores')
   }
 
   function mudarItem(i: number, campo: keyof Item, v: string) {
@@ -133,6 +152,7 @@ export default function GerarPropostaModal({ propostaId, open, onClose }: { prop
   const total = itens.reduce((s, it) => s + (parseValorBr(it.valor) || 0), 0)
   const total2 = itens.reduce((s, it) => s + (parseValorBr(it.valor2) || 0), 0)
   const valorCredito = parseValorBr(credito) || 0
+  const semValor = itens.filter((it) => !it.valor.trim()).length
 
   function montarDados() {
     return {
@@ -144,8 +164,9 @@ export default function GerarPropostaModal({ propostaId, open, onClose }: { prop
         ficha: it.ficha,
         descricao: it.descricao.trim(),
         qtd: Math.max(1, Math.round(Number(it.qtd) || 1)),
-        valor: parseValorBr(it.valor) || 0,
-        valor2: tipoPg === 'dupla' ? parseValorBr(it.valor2) || 0 : null,
+        // Em branco = sai vazio no PowerPoint/PDF pra completar depois (não "0,00").
+        valor: it.valor.trim() ? parseValorBr(it.valor) || 0 : null,
+        valor2: tipoPg === 'dupla' && it.valor2.trim() ? parseValorBr(it.valor2) || 0 : null,
       })),
       pagamento: { tipo: tipoPg, condicao, entrega, frete, validade, credito: tipoPg === 'credito' ? valorCredito : null },
       assinatura: assinatura.map((l) => l.trim()).filter(Boolean),
@@ -188,6 +209,7 @@ export default function GerarPropostaModal({ propostaId, open, onClose }: { prop
     if (!itens.length) return toast.error('A proposta precisa de pelo menos 1 item')
     if (itens.some((it) => !it.descricao.trim())) return toast.error('Todo item precisa de descrição')
     if (!/^\d{2}\/\d{2}\/\d{4}$/.test(data.trim())) return toast.error('Data no formato dd/mm/aaaa')
+    if (formato === 'pdf' && semValor && !window.confirm(`${semValor} ${semValor === 1 ? 'item está' : 'itens estão'} sem valor — no PDF vão sair em branco (e o total também). Gerar mesmo assim?\n\nDica: "Baixar PowerPoint" deixa você completar os valores no próprio PowerPoint.`)) return
     gerarMut.mutate({ propostaId, dados: montarDados(), formato })
   }
 
@@ -259,7 +281,14 @@ export default function GerarPropostaModal({ propostaId, open, onClose }: { prop
             <div className={sec}>
               <div className="flex items-center justify-between">
                 <p className={tit}>Itens</p>
-                <p className="text-xs text-dark-500">Cada item com ficha técnica ganha uma página (ITEM 01, 02…)</p>
+                <div className="flex items-center gap-3">
+                  <p className="text-xs text-dark-500 hidden sm:block">Cada item com ficha técnica ganha uma página (ITEM 01, 02…)</p>
+                  {itensCard.length > 0 && (
+                    <Button size="sm" variant="secondary" onClick={trazerDoCard}>
+                      <Download size={13} className="mr-1" /> Trazer itens do card ({itensCard.length})
+                    </Button>
+                  )}
+                </div>
               </div>
               {itens.length === 0 && <p className="text-xs text-dark-500 text-center py-2">Escolha o conjunto acima pra trazer os itens</p>}
               {itens.map((it, i) => {
@@ -341,6 +370,11 @@ export default function GerarPropostaModal({ propostaId, open, onClose }: { prop
                 <div className="w-48">
                   <Input label="Crédito ref. compressor (R$)" value={credito} onChange={(e) => setCredito(e.target.value)} inputMode="decimal" placeholder="0,00" />
                 </div>
+              )}
+              {semValor > 0 && (
+                <p className="text-xs text-amber-400">
+                  {semValor} {semValor === 1 ? 'item sem valor' : 'itens sem valor'}: sai em branco (o total também) — dá pra completar direto no PowerPoint baixado.
+                </p>
               )}
               <div className="rounded-lg bg-dark-900 px-3 py-2 text-sm flex flex-wrap gap-x-6 gap-y-1">
                 <span className="text-dark-400">

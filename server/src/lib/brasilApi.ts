@@ -29,9 +29,26 @@ export interface CnpjLookupResult {
 // BrasilAPI: gratuita, sem chave, dados públicos da Receita Federal. Não traz
 // Inscrição Estadual (cada SEFAZ estadual tem a sua própria base, sem API
 // nacional unificada) — esse campo continua manual.
+//
+// Cache de 12h + limite de 8s (2026-12-04): sem limite, quando a BrasilAPI
+// demorava (ou devolvia 429 por excesso de consultas) a tela de cadastro
+// vinda da proposta ficava parada esperando. Só resultado bom vai pro cache.
+const cacheCnpj = new Map<string, { em: number; valor: CnpjLookupResult }>()
 export async function buscarCnpj(cnpj: string): Promise<CnpjLookupResult | null> {
   const limpo = limparCnpj(cnpj)
+  const emCache = cacheCnpj.get(limpo)
+  if (emCache && Date.now() - emCache.em < 12 * 3600_000) return emCache.valor
+  const r = await buscarCnpjBrasilApi(limpo)
+  if (r) {
+    if (cacheCnpj.size > 2000) cacheCnpj.clear()
+    cacheCnpj.set(limpo, { em: Date.now(), valor: r })
+  }
+  return r
+}
+
+async function buscarCnpjBrasilApi(limpo: string): Promise<CnpjLookupResult | null> {
   const res = await fetch(`https://brasilapi.com.br/api/cnpj/v1/${limpo}`, {
+    signal: AbortSignal.timeout(8000),
     headers: {
       Accept: 'application/json',
       // Sem User-Agent de navegador, o WAF da BrasilAPI bloqueia com 403

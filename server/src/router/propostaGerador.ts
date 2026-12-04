@@ -53,7 +53,7 @@ const DadosSchema = z.object({
         ficha: z.string().nullable(),
         descricao: z.string().trim().min(1, 'Todo item precisa de descrição'),
         qtd: z.number().int().min(1),
-        valor: z.number().min(0),
+        valor: z.number().min(0).nullable(),
         valor2: z.number().min(0).nullable().optional(),
       })
     )
@@ -95,7 +95,7 @@ export const propostaGeradorRouter = router({
     return {
       disponivel: true as const,
       conjuntos: c.conjuntos.map((x) => ({ id: x.id, nome: x.nome, itens: x.itens })),
-      fichas: c.fichas.map((f) => ({ id: f.id, familia: f.familia, titulo: f.titulo, codigo: f.codigo, descricao: f.descricao })),
+      fichas: c.fichas.map((f) => ({ id: f.id, familia: f.familia, titulo: f.titulo, modelo: f.modelo, codigo: f.codigo, descricao: f.descricao })),
       avisos: c.avisos,
       temDupla: !!c.condicoes.dupla,
       temCredito: !!c.condicoes.credito,
@@ -187,13 +187,14 @@ export const propostaGeradorRouter = router({
         tamanhoBytes: pdf.length,
         enviadoPor: ctx.user.id,
       })
-      const total = d.itens.reduce((s, it) => s + it.valor * 1, 0)
+      const total = d.itens.reduce((s, it) => s + (it.valor ?? 0), 0)
+      const semValor = d.itens.filter((it) => it.valor == null).length
       await db.insert(propostaHistorico).values({
         propostaId: p.id,
         userId: ctx.user.id,
         etapaAnterior: p.stage,
         etapaNova: p.stage,
-        nota: `Proposta gerada pelo CRM (${conjunto.nome}, ${d.itens.length} ${d.itens.length === 1 ? 'item' : 'itens'}, total R$ ${total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })})`,
+        nota: `Proposta gerada pelo CRM (${conjunto.nome}, ${d.itens.length} ${d.itens.length === 1 ? 'item' : 'itens'}, ${semValor ? `${semValor} sem valor` : `total R$ ${total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`})`,
       })
       await db.update(propostas).set({ updatedAt: agoraSqlite() }).where(eq(propostas.id, p.id))
       return { formato: 'pdf' as const, arquivoId: Number(r.lastInsertRowid), nome, nomeArmazenado: armazenado }

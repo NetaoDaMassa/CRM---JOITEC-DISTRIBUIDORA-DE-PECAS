@@ -354,10 +354,41 @@ async function opcoesSap() {
   return { ...l, vendedores: vend.filter((v) => v.ativo).map((v) => ({ v: v.codigo, l: v.nome })).sort((a, b) => a.l.localeCompare(b.l, 'pt-BR')) }
 }
 
+// Tela de cadastro demorando pra abrir (João, 2026-12-04): as listas do SAP
+// (formas de pagamento, segmentos/territórios, vendedores) ficam num cache em
+// memória que zera a cada deploy, e toda conversa com o SAP entra numa fila
+// única (comSessaoSap) atrás das rotinas automáticas — com o cache frio a
+// tela esperava a vez na fila + 3 logins. Agora: o servidor deixa as listas
+// prontas ao subir e renova a cada 40 min; e a tela nunca espera mais que
+// ESPERA_SAP_MS — se o SAP não respondeu ainda, abre com o que tem e
+// `incompleto` faz a tela buscar de novo em seguida.
+const ESPERA_SAP_MS = 2500
+const TEMPO_ESGOTADO = Symbol('tempo')
+function noMaximo<T>(p: Promise<T>, ms: number): Promise<T | typeof TEMPO_ESGOTADO> {
+  return Promise.race([p, new Promise<typeof TEMPO_ESGOTADO>((ok) => setTimeout(() => ok(TEMPO_ESGOTADO), ms))])
+}
+
+export async function aquecerListasCadastroSap() {
+  if (!sapConfigurado()) return
+  try {
+    await Promise.all([listasCadastroSap(), formasPagamentoDaFilial(3).catch(() => []), vendedoresSap().catch(() => [])])
+  } catch (e) {
+    console.error('[cadastro-sap] aquecer listas:', e instanceof Error ? e.message : e)
+  }
+}
+
 export const cadastrosClientesRouter = router({
   contexto: cadastroProcedure.query(async ({ ctx }) => {
-    const [l, formas, vendSap, sap] = await Promise.all([listasSap(), formasPagamentoDaFilial(ctx.filial).catch(() => []), vendedorSapDe(ctx.user.id), opcoesSap()])
-    return { ...OPCOES, ...l, ...sap, formas, vendedorTemSap: vendSap != null, vendedorSap: vendSap, filialPadrao: ctx.filial, veTudo: ctx.veTudo }
+    const [l, formasR, vendSap, sapR] = await Promise.all([
+      listasSap(),
+      noMaximo(formasPagamentoDaFilial(ctx.filial).catch(() => []), ESPERA_SAP_MS),
+      vendedorSapDe(ctx.user.id),
+      noMaximo(opcoesSap(), ESPERA_SAP_MS),
+    ])
+    const incompleto = formasR === TEMPO_ESGOTADO || sapR === TEMPO_ESGOTADO
+    const formas = formasR === TEMPO_ESGOTADO ? [] : formasR
+    const sap = sapR === TEMPO_ESGOTADO ? { segmentos: [], territorios: [], vendedores: [] as { v: number; l: string }[] } : sapR
+    return { ...OPCOES, ...l, ...sap, formas, incompleto, vendedorTemSap: vendSap != null, vendedorSap: vendSap, filialPadrao: ctx.filial, veTudo: ctx.veTudo }
   }),
 
   // CEP → rua/bairro/cidade/UF.
@@ -508,7 +539,14 @@ export const cadastrosClientesRouter = router({
   doProposta: cadastroProcedure.input(z.object({ propostaId: z.number().int() })).query(async ({ ctx, input }) => {
     const { p, doc, codigoL, pre } = await propostaParaCadastro(input.propostaId, ctx)
     const aberto = pre?.cadastroSapId ? await db.query.cadastrosClientesSap.findFirst({ where: eq(cadastrosClientesSap.id, pre.cadastroSapId) }) : undefined
-    const [receita, ie] = await Promise.all([doc.length === 14 ? buscarCnpj(doc).catch(() => null) : null, doc.length === 14 ? buscarInscricaoEstadual(doc).catch(() => null) : null])
+    // Receita/IE são só pra adiantar o preenchimento: no máximo 5 s cada,
+    // senão abre sem eles (o vendedor ainda tem o botão de consultar CNPJ).
+    const [receitaR, ieR] = await Promise.all([
+      doc.length === 14 ? noMaximo(buscarCnpj(doc).catch(() => null), 5000) : null,
+      doc.length === 14 ? noMaximo(buscarInscricaoEstadual(doc).catch(() => null), 5000) : null,
+    ])
+    const receita = receitaR === TEMPO_ESGOTADO ? null : receitaR
+    const ie = ieR === TEMPO_ESGOTADO ? null : ieR
     const fone = so(p.clienteWhatsapp ?? '').replace(/^55(?=\d{10,11}$)/, '')
     const end = { cep: so(receita?.cep ?? ''), tipoLogradouro: 'Rua', rua: receita?.logradouro ?? '', numero: receita?.numero ?? '', complemento: receita?.complemento ?? '', bairro: receita?.bairro ?? '', cidade: receita?.municipio ?? '', uf: receita?.uf ?? '' }
     const dados: Partial<DadosCadastro> = {

@@ -26,6 +26,7 @@ import type { ScheduledTask } from 'node-cron'
 import { sincronizarFotosMidia } from './fotosProdutos.js'
 import { registrarLigacoesCobranca } from './cobrancaLigacoes.js'
 import { avisarMensagensSemResposta } from './chatSemResposta.js'
+import { aquecerListasCadastroSap } from '../router/cadastrosClientes.js'
 
 // Reescrito parcialmente nos blocos 6 (reset mensal), 8 (notificações), 13
 // (backup) e 14 (resumo diário).
@@ -203,6 +204,11 @@ export function startScheduler() {
   // a próxima hora cheia (importante logo após importar clientes novos).
   runChecks().catch((err) => console.error('[scheduler] erro ao processar checagens iniciais:', err))
   console.log('[scheduler] reset mensal + notificações rodando a cada hora')
+
+  // Tela de Cadastro de clientes (SAP) abrir rápido (2026-12-04): listas do
+  // SAP prontas logo depois de subir e renovadas antes de vencerem.
+  setTimeout(() => void aquecerListasCadastroSap(), 30_000)
+  cron.schedule('*/40 * * * *', () => void aquecerListasCadastroSap())
 
   // GoTo (Joitec): ligação cujo relatório deu erro ao buscar → tenta de novo.
   cron.schedule('*/5 * * * *', () => {
