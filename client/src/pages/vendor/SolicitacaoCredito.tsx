@@ -151,6 +151,21 @@ function FormularioNovaSolicitacao() {
   const [clienteBalcao, setClienteBalcao] = useState(false)
   const [anexos, setAnexos] = useState<Anexo[]>([])
   const [enviandoArquivo, setEnviandoArquivo] = useState(false)
+  // Odin Compressores (2026-12-04): pedidos de crédito feitos pelas propostas
+  // — a Agatha (chave credito_propostas_odin) faz a solicitação daqui.
+  const [pedidoPropostaId, setPedidoPropostaId] = useState<number | null>(null)
+  const { data: filaPropostas } = trpc.pedidosCreditoProposta.fila.useQuery(undefined, { enabled: podeSoCnpj, refetchInterval: 60_000 })
+  function usarPedido(p: NonNullable<typeof filaPropostas>[number]) {
+    const doc = (p.cnpj ?? '').replace(/\D/g, '')
+    setPedidoPropostaId(p.id)
+    setTipo(p.tipo)
+    setSemCadastro(true)
+    setCnpj(doc)
+    setNomeEmpresa(p.clienteNome)
+    setValorPedido(p.valorPedido ? String(p.valorPedido).replace('.', ',') : '')
+    setObservacoes([`Pedido pela proposta #${p.propostaId} (${p.solicitante}, vendedor ${p.vendedor})`, p.observacao].filter(Boolean).join(' — '))
+    if (doc.length !== 14) toast('A proposta não tem CNPJ completo — digite o CNPJ do cliente.', { icon: 'ℹ️' })
+  }
 
   const criarMut = trpc.solicitacaoCredito.solicitar.useMutation({
     onSuccess() {
@@ -163,7 +178,9 @@ function FormularioNovaSolicitacao() {
       setObservacoes('')
       setClienteBalcao(false)
       setAnexos([])
+      setPedidoPropostaId(null)
       utils.solicitacaoCredito.meusPedidos.invalidate()
+      utils.pedidosCreditoProposta.fila.invalidate()
     },
     onError: (e) => toast.error(e.message),
   })
@@ -201,12 +218,34 @@ function FormularioNovaSolicitacao() {
       observacoes: observacoes.trim() || undefined,
       anexos: anexos.length ? anexos : undefined,
       clienteBalcao,
+      pedidoPropostaId: pedidoPropostaId ?? undefined,
     })
   }
 
   return (
     <div className="bg-dark-800 border border-dark-600 rounded-2xl p-4 space-y-3">
       <p className="text-sm font-medium text-dark-100">Nova solicitação de crédito</p>
+
+      {!!filaPropostas?.length && (
+        <div className="rounded-xl border border-gold-600/50 bg-gold-900/10 p-3 space-y-2">
+          <p className="text-sm font-semibold text-gold-300">Pedidos das propostas esperando você ({filaPropostas.length})</p>
+          {filaPropostas.map((p) => (
+            <div key={p.id} className={`flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-xs ${pedidoPropostaId === p.id ? 'border-gold-500 bg-dark-700' : 'border-dark-600 bg-dark-900/60'}`}>
+              <div className="flex-1 min-w-[200px]">
+                <p className="text-dark-100 font-medium">
+                  {p.tipo === 'limite' ? 'Limite' : 'Consulta'} · {p.clienteNome} <span className="text-dark-400">· proposta #{p.propostaId}</span>
+                </p>
+                <p className="text-dark-400">
+                  {p.solicitante} pediu{p.valorPedido ? ` · pedido de ${formatarMoeda(p.valorPedido)}` : ''}{p.cnpj ? ` · ${p.cnpj}` : ' · sem CNPJ'}{p.observacao ? ` — ${p.observacao}` : ''}
+                </p>
+              </div>
+              <Button size="sm" variant={pedidoPropostaId === p.id ? 'primary' : 'secondary'} onClick={() => usarPedido(p)}>
+                {pedidoPropostaId === p.id ? 'Preenchido abaixo' : 'Fazer a solicitação'}
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div>
         <p className="text-sm text-dark-200 font-medium mb-1.5">O que você precisa?</p>

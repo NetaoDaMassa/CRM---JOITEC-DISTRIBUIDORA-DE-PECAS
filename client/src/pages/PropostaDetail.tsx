@@ -12,6 +12,7 @@ import ProductSelector from '../components/ProductSelector'
 import GerarPropostaModal from '../components/GerarPropostaModal'
 import CampoCnpjProposta from '../components/propostas/CampoCnpjProposta'
 import CompletarCadastroOdin from '../components/propostas/CompletarCadastroOdin'
+import CreditoDaProposta from '../components/propostas/CreditoDaProposta'
 import { documentoValido, formatarDocumento, normalizarDocumento } from '../lib/documentoCliente'
 import { formatDateTime } from '../lib/utils'
 
@@ -118,6 +119,7 @@ export default function PropostaDetail({ propostaId, onClose }: { propostaId: nu
             </Button>
           </div>
         )}
+        <CreditoDaProposta propostaId={propostaId} podeAgir={podeAgir} />
         <CompletarCadastroOdin propostaId={propostaId} stage={stage} podeAgir={podeAgir} />
         {isAdmin && (
           <div className="flex justify-end px-6 mt-2">

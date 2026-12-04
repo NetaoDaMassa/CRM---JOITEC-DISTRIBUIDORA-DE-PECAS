@@ -6302,3 +6302,28 @@ export const preCadastrosOdin = sqliteTable(
     docUq: uniqueIndex('uq_pre_cadastro_odin_doc').on(t.empresaId, t.documento),
   })
 )
+
+// Odin Compressores (João, 2026-12-04): pedido de consulta/limite de crédito
+// feito pela proposta → a Agatha (chave credito_propostas_odin) faz a
+// solicitação de verdade em Consulta/Solicitação de Crédito.
+export const pedidosCreditoProposta = sqliteTable(
+  'pedidos_credito_proposta',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    empresaId: integer('empresa_id').notNull().references(() => empresas.id, { onDelete: 'cascade' }),
+    propostaId: integer('proposta_id').notNull().references(() => propostas.id, { onDelete: 'cascade' }),
+    solicitanteId: integer('solicitante_id').references(() => users.id, { onDelete: 'set null' }),
+    tipo: text('tipo', { enum: ['consulta', 'limite'] }).notNull().default('consulta'),
+    valorPedido: real('valor_pedido'),
+    observacao: text('observacao'),
+    status: text('status', { enum: ['aguardando', 'feito', 'cancelado'] }).notNull().default('aguardando'),
+    solicitacaoCreditoId: integer('solicitacao_credito_id').references(() => solicitacoesCredito.id, { onDelete: 'set null' }),
+    feitoPorId: integer('feito_por_id').references(() => users.id, { onDelete: 'set null' }),
+    feitoEm: text('feito_em'),
+    createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
+  },
+  (t) => ({
+    statusIdx: index('idx_pedidos_credito_proposta_status').on(t.empresaId, t.status),
+    propostaIdx: index('idx_pedidos_credito_proposta_proposta').on(t.propostaId),
+  })
+)

@@ -5,6 +5,7 @@ import { TRPCError } from '@trpc/server'
 import { db } from '../db/client.js'
 import { solicitacoesCredito, solicitacaoCreditoAnexos, solicitacaoCreditoRespostas, liberacoesCredito, clientes, empresas, users, cotacoesCrmHistorico, notifications, leads, propostas } from '../db/schema.js'
 import { agoraSqlite } from '../lib/dataBr.js'
+import { marcarPedidoPropostaFeito } from './pedidosCreditoProposta.js'
 import { buildHistoricoCliente } from './clientes.js'
 import { QUEM_LIBERA } from './liberacaoCredito.js'
 import { businessHoursElapsedMs, toLocalDateKey, toUtcISO } from '../lib/businessHours.js'
@@ -252,6 +253,8 @@ export const solicitacaoCreditoRouter = router({
         observacoes: z.string().trim().optional(),
         anexos: z.array(anexoInput).optional(),
         clienteBalcao: z.boolean().optional(),
+        // Odin Compressores: a Agatha fazendo um pedido que veio da proposta.
+        pedidoPropostaId: z.number().int().optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -313,6 +316,7 @@ export const solicitacaoCreditoRouter = router({
         clienteBalcao: !!input.clienteBalcao,
       })
       const solicitacaoId = Number(result.lastInsertRowid)
+      if (input.pedidoPropostaId) await marcarPedidoPropostaFeito(input.pedidoPropostaId, solicitacaoId, ctx.user, ctx.empresaId)
 
       if (input.anexos?.length) {
         await db.insert(solicitacaoCreditoAnexos).values(

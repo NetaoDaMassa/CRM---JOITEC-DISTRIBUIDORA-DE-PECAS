@@ -27,6 +27,7 @@ import { marketingFluxoRouter } from './marketingFluxo.js'
 import { requisicaoPostoRouter } from './requisicaoPosto.js'
 import { liberacaoCreditoRouter } from './liberacaoCredito.js'
 import { solicitacaoCreditoRouter } from './solicitacaoCredito.js'
+import { pedidosCreditoPropostaRouter } from './pedidosCreditoProposta.js'
 import { chatRouter } from './chat.js'
 import { cartaoRouter } from './cartao.js'
 import { suframaRouter } from './suframa.js'
@@ -146,6 +147,7 @@ export const appRouter = router({
   cobrancaSap: cobrancaSapRouter,
   liberacaoCredito: liberacaoCreditoRouter,
   solicitacaoCredito: solicitacaoCreditoRouter,
+  pedidosCreditoProposta: pedidosCreditoPropostaRouter,
   chat: chatRouter,
   cartao: cartaoRouter,
   instagram: instagramRouter,
