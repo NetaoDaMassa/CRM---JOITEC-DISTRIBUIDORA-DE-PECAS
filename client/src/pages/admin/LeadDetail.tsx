@@ -259,6 +259,17 @@ export default function LeadDetail() {
       toast.error(err.message)
     },
   })
+  const valorGanhoMut = trpc.leads.valorGanhoPosProposta.useMutation({
+    onSuccess() {
+      toast.success('Valor do pedido salvo')
+      setGanhoOpen(false)
+      setValorGanho('')
+      utils.leads.get.invalidate({ id: leadId })
+    },
+    onError(err) {
+      toast.error(err.message)
+    },
+  })
   const marcarGanhoMut = trpc.leads.marcarGanhoPosProposta.useMutation({
     onSuccess() {
       toast.success('Lead marcado como Ganho')
@@ -389,8 +400,13 @@ export default function LeadDetail() {
               Marcar como Ganho
             </Button>
           )}
+          {(podeGerenciarTudo || isOwner) && lead.convertidoParaProposta && lead.status === 'ganho' && (
+            <Button size="sm" onClick={() => { setValorGanho(lead.finalOrderValue ? String(lead.finalOrderValue).replace('.', ',') : ''); setGanhoOpen(true) }}>
+              {lead.finalOrderValue ? `Valor do pedido: ${formatarMoeda(lead.finalOrderValue)}` : 'Informar valor do pedido'}
+            </Button>
+          )}
           {ganhoOpen && lead.convertidoParaProposta && (
-            <Modal open onClose={() => setGanhoOpen(false)} title="Marcar lead como Ganho" size="sm">
+            <Modal open onClose={() => setGanhoOpen(false)} title={lead.status === 'ganho' ? 'Valor do pedido' : 'Marcar lead como Ganho'} size="sm">
               <div className="space-y-3">
                 <Input label="Valor do pedido (R$) *" inputMode="decimal" placeholder="Ex.: 15.900,00" value={valorGanho} onChange={(e) => setValorGanho(e.target.value)} autoFocus />
                 <p className="text-xs text-dark-400">O valor fica no lead e vai pro pedido desta proposta (se o pedido ainda estiver sem valor).</p>
@@ -398,14 +414,15 @@ export default function LeadDetail() {
                   <Button variant="secondary" size="sm" onClick={() => setGanhoOpen(false)}>Cancelar</Button>
                   <Button
                     size="sm"
-                    loading={marcarGanhoMut.isPending}
+                    loading={marcarGanhoMut.isPending || valorGanhoMut.isPending}
                     onClick={() => {
                       const valor = parseValorBr(valorGanho)
                       if (!(valor > 0)) return toast.error('Informe o valor do pedido')
-                      marcarGanhoMut.mutate({ id: lead.id, valor })
+                      if (lead.status === 'ganho') valorGanhoMut.mutate({ id: lead.id, valor })
+                      else marcarGanhoMut.mutate({ id: lead.id, valor })
                     }}
                   >
-                    Marcar como Ganho
+                    {lead.status === 'ganho' ? 'Salvar valor' : 'Marcar como Ganho'}
                   </Button>
                 </div>
               </div>
