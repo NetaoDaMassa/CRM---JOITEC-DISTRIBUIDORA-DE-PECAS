@@ -48,6 +48,7 @@ import {
   getMissingRequiredFields,
   getLeadEffectiveDate,
   empresaSemSap,
+  leadSemCodigoSap,
 } from '../lib/leadsStatus.js'
 import { travarDuplicado } from '../lib/clienteDuplicado.js'
 
@@ -846,7 +847,7 @@ export const leadsRouter = router({
       if (!isStatusAllowedForCompany(input.status, slug)) {
         throw new Error('Essa etapa não está disponível para a sua empresa')
       }
-      if (getMissingRequiredFields(input.status, input).includes('codSap') && !empresaSemSap(slug)) {
+      if (getMissingRequiredFields(input.status, input).includes('codSap') && !leadSemCodigoSap(slug)) {
         throw new Error(`${STATUS_FIELD_LABELS.codSap} é obrigatório para essa etapa`)
       }
 

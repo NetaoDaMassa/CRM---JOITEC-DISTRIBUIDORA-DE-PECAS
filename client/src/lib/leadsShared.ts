@@ -115,6 +115,13 @@ export function empresaSemSap(slug: string | null | undefined): boolean {
   return !!slug && (slug.startsWith('compretec') || slug === 'comprefer')
 }
 
+// Odin Compressores (João, 2026-12-04): o lead não pede mais Código SAP em
+// Em Negociação — o cadastro do cliente agora é feito por dentro do CRM
+// (proposta → Agatha → Cadastro de clientes SAP → financeiro).
+export function leadSemCodigoSap(slug: string | null | undefined): boolean {
+  return empresaSemSap(slug) || slug === 'odin-compressores'
+}
+
 export const LEAD_REQUIRED_FIELDS_BY_STATUS: Record<LeadStatus, LeadStatusFieldKey[]> = {
   novo: [],
   novo_consumidor_final: [],
