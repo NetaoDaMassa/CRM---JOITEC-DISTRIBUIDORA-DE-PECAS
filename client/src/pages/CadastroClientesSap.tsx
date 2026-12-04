@@ -211,12 +211,20 @@ export default function CadastroClientesSap() {
   const [params, setParams] = useSearchParams()
   const [aberto, setAberto] = useState<number | 'novo' | null>(null)
   const clienteParam = Number(params.get('cliente')) || null
+  // Odin Compressores: "Completar cadastro" do Fechado da proposta.
+  const propostaParam = Number(params.get('proposta')) || null
   // Aviso "Cadastro devolvido" → "Corrigir agora" abre o cadastro daquele cliente.
   const abrirClienteParam = Number(params.get('abrirCliente')) || null
+  const abrirCadastroParam = Number(params.get('abrirCadastro')) || null
+  useEffect(() => {
+    if (!abrirCadastroParam) return
+    setAberto(abrirCadastroParam)
+    setParams({})
+  }, [abrirCadastroParam, setParams])
   const { data: meusParaAbrir } = trpc.cadastrosClientes.meus.useQuery(undefined, { enabled: !!abrirClienteParam })
   useEffect(() => {
-    if (clienteParam) setAberto('novo')
-  }, [clienteParam])
+    if (clienteParam || propostaParam) setAberto('novo')
+  }, [clienteParam, propostaParam])
   useEffect(() => {
     if (!abrirClienteParam || !meusParaAbrir) return
     const doCliente = meusParaAbrir.filter((c) => c.clienteId === abrirClienteParam)
@@ -226,9 +234,9 @@ export default function CadastroClientesSap() {
   }, [abrirClienteParam, meusParaAbrir, setParams])
   const fechar = () => {
     setAberto(null)
-    if (clienteParam) setParams({})
+    if (clienteParam || propostaParam) setParams({})
   }
-  if (aberto != null) return <Editor id={aberto === 'novo' ? null : aberto} clienteId={aberto === 'novo' ? clienteParam : null} onFechar={fechar} onCriado={(id) => setAberto(id)} />
+  if (aberto != null) return <Editor id={aberto === 'novo' ? null : aberto} clienteId={aberto === 'novo' ? clienteParam : null} propostaId={propostaParam} onFechar={fechar} onCriado={(id) => setAberto(id)} />
   return <Lista onAbrir={setAberto} />
 }
 
@@ -741,11 +749,12 @@ const ABAS = [
   { v: 'anexos', l: 'Anexos' },
 ] as const
 
-function Editor({ id, clienteId, onFechar, onCriado }: { id: number | null; clienteId: number | null; onFechar: () => void; onCriado: (id: number) => void }) {
+function Editor({ id, clienteId, propostaId = null, onFechar, onCriado }: { id: number | null; clienteId: number | null; propostaId?: number | null; onFechar: () => void; onCriado: (id: number) => void }) {
   const utils = trpc.useUtils()
   const ctx = trpc.cadastrosClientes.contexto.useQuery()
   const existente = trpc.cadastrosClientes.obter.useQuery({ id: id ?? 0 }, { enabled: id != null })
   const doCliente = trpc.cadastrosClientes.doCliente.useQuery({ clienteId: clienteId ?? 0 }, { enabled: id == null && clienteId != null })
+  const doProposta = trpc.cadastrosClientes.doProposta.useQuery({ propostaId: propostaId ?? 0 }, { enabled: id == null && clienteId == null && propostaId != null, retry: false })
   const [d, setD] = useState<Dados>(VAZIO)
   const [carregado, setCarregado] = useState(false)
   const [aba, setAba] = useState<(typeof ABAS)[number]['v']>('fiscal')
@@ -778,8 +787,22 @@ function Editor({ id, clienteId, onFechar, onCriado }: { id: number | null; clie
       const p = doCliente.data.dados as Partial<Dados>
       setD({ ...VAZIO, ...p, cobranca: { ...ENDERECO_VAZIO, ...p.cobranca }, entrega: { ...ENDERECO_VAZIO, ...p.entrega } })
       setCarregado(true)
+    } else if (id == null && clienteId == null && propostaId != null) {
+      if (doProposta.error) {
+        toast.error(doProposta.error.message)
+        onFechar()
+        return
+      }
+      if (!doProposta.data) return
+      if (doProposta.data.cadastroAberto) {
+        onCriado(doProposta.data.cadastroAberto)
+        return
+      }
+      const p = doProposta.data.dados as Partial<Dados>
+      setD({ ...VAZIO, ...p, respComercial: doProposta.data.respComercial ?? null, cobranca: { ...ENDERECO_VAZIO, ...p.cobranca }, entrega: { ...ENDERECO_VAZIO, ...p.entrega } })
+      setCarregado(true)
     } else if (id == null && clienteId == null) setCarregado(true)
-  }, [id, clienteId, existente.data, doCliente.data, carregado, onCriado])
+  }, [id, clienteId, propostaId, existente.data, doCliente.data, doProposta.data, doProposta.error, carregado, onCriado, onFechar])
 
   const status = existente.data?.status ?? 'rascunho'
   const travado = status === 'aguardando' || status === 'aprovado'
@@ -893,7 +916,7 @@ function Editor({ id, clienteId, onFechar, onCriado }: { id: number | null; clie
   const excluir = trpc.cadastrosClientes.excluir.useMutation()
 
   const gravar = async () => {
-    const r = await salvar.mutateAsync({ id: id ?? undefined, clienteId: id == null ? clienteId ?? undefined : undefined, dados: d })
+    const r = await salvar.mutateAsync({ id: id ?? undefined, clienteId: id == null ? clienteId ?? undefined : undefined, propostaId: id == null && clienteId == null ? propostaId ?? undefined : undefined, dados: d })
     utils.cadastrosClientes.meus.invalidate()
     utils.cadastrosClientes.analise.invalidate()
     return r.id

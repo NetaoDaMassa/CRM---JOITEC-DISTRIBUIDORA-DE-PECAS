@@ -13,7 +13,8 @@ import { TRPCError } from '@trpc/server'
 import { router, protectedProcedure, temFeature } from './_base.js'
 import { db } from '../db/client.js'
 import { noPiloto } from '../lib/pilotoFinanceiro.js'
-import { cadastrosClientesSap, carteiraHistorico, clientes, vendas, empresas, funilMensal, notifications, permissoesAdmin, sapListasPreco, sapPrazosPagamento, users } from '../db/schema.js'
+import { cadastrosClientesSap, carteiraHistorico, clientes, vendas, empresas, funilMensal, notifications, permissoesAdmin, preCadastrosOdin, propostas, sapListasPreco, sapPrazosPagamento, users } from '../db/schema.js'
+import { garantirCodigoL } from '../lib/preCadastroOdin.js'
 import { agoraSqlite, mesReferenciaAtual } from '../lib/dataBr.js'
 import { buscarCep, buscarCnpj } from '../lib/brasilApi.js'
 import { buscarInscricaoEstadual } from '../lib/inscricaoEstadual.js'
@@ -185,8 +186,29 @@ async function acharLinha(id: number, empresaId?: number) {
   return l
 }
 
-function podeMexer(l: Linha, ctx: { user: { id: number }; veTudo: boolean }) {
-  if (!ctx.veTudo && l.vendedorId !== ctx.user.id) throw new TRPCError({ code: 'FORBIDDEN', message: 'Cadastro de outro vendedor' })
+async function podeMexer(l: Linha, ctx: { user: { id: number }; veTudo: boolean }) {
+  if (ctx.veTudo || l.vendedorId === ctx.user.id) return
+  // Odin Compressores: cadastro que veio do Fechado da proposta — quem cuida
+  // das propostas (Agatha) completa no lugar do vendedor.
+  const pre = await db.query.preCadastrosOdin.findFirst({ where: eq(preCadastrosOdin.cadastroSapId, l.id), columns: { propostaId: true } })
+  if (pre?.propostaId && (await temFeature(ctx.user.id, 'propostas_odin'))) return
+  throw new TRPCError({ code: 'FORBIDDEN', message: 'Cadastro de outro vendedor' })
+}
+
+// Jornada da Odin Compressores (João, 2026-12-04: "estávamos fazendo cadastro
+// em muitos lugares diferentes"): proposta em Fechado → "Completar cadastro"
+// abre ESTA tela já preenchida com a proposta; daqui vai pro SAP e pra Isa.
+// O cadastro fica no nome do vendedor da proposta (carteira dele) e ligado ao
+// pré-cadastro (código L) do CNPJ.
+async function propostaParaCadastro(propostaId: number, ctx: { empresaId: number; user: { id: number }; veTudo: boolean }) {
+  const p = await db.query.propostas.findFirst({ where: and(eq(propostas.id, propostaId), eq(propostas.empresaId, ctx.empresaId)) })
+  if (!p) throw new TRPCError({ code: 'NOT_FOUND', message: 'Proposta não encontrada' })
+  if (!ctx.veTudo && p.vendedorId !== ctx.user.id && !(await temFeature(ctx.user.id, 'propostas_odin'))) throw new TRPCError({ code: 'FORBIDDEN', message: 'Proposta de outro vendedor' })
+  if (p.stage !== 'fechado' && p.stage !== 'convertido') throw new TRPCError({ code: 'BAD_REQUEST', message: 'O cadastro é completado quando a proposta está em Fechado' })
+  const doc = so(p.cnpj ?? '')
+  const codigoL = doc && !(p.cnpj ?? '').startsWith('RUC') ? await garantirCodigoL({ empresaId: ctx.empresaId, documento: doc, nome: p.clienteNome, vendedorId: p.vendedorId, criadoPorId: ctx.user.id, propostaId: p.id }) : null
+  const pre = doc ? await db.query.preCadastrosOdin.findFirst({ where: and(eq(preCadastrosOdin.empresaId, ctx.empresaId), eq(preCadastrosOdin.documento, doc)) }) : undefined
+  return { p, doc, codigoL, pre }
 }
 
 const statusFiscalDe = (d: DadosCadastro): 'isento' | 'normal' | 'consumidor_final' =>
@@ -472,7 +494,7 @@ export const cadastrosClientesRouter = router({
 
   obter: cadastroProcedure.input(z.object({ id: z.number().int() })).query(async ({ ctx, input }) => {
     const l = await acharLinha(input.id, ctx.empresaId)
-    podeMexer(l, ctx)
+    await podeMexer(l, ctx)
     return { ...resumo(l, await nomesUsuarios([l.vendedorId])), dados: lerDados(l), historico: lerHistorico(l) }
   }),
 
@@ -483,13 +505,43 @@ export const cadastrosClientesRouter = router({
     return { cliente: { id: c.id, codigo: c.codigo, razaoSocial: c.razaoSocial }, dados: dadosDoCliente(c), cadastroAberto: aberto?.id ?? null }
   }),
 
+  doProposta: cadastroProcedure.input(z.object({ propostaId: z.number().int() })).query(async ({ ctx, input }) => {
+    const { p, doc, codigoL, pre } = await propostaParaCadastro(input.propostaId, ctx)
+    const aberto = pre?.cadastroSapId ? await db.query.cadastrosClientesSap.findFirst({ where: eq(cadastrosClientesSap.id, pre.cadastroSapId) }) : undefined
+    const [receita, ie] = await Promise.all([doc.length === 14 ? buscarCnpj(doc).catch(() => null) : null, doc.length === 14 ? buscarInscricaoEstadual(doc).catch(() => null) : null])
+    const fone = so(p.clienteWhatsapp ?? '').replace(/^55(?=\d{10,11}$)/, '')
+    const end = { cep: so(receita?.cep ?? ''), tipoLogradouro: 'Rua', rua: receita?.logradouro ?? '', numero: receita?.numero ?? '', complemento: receita?.complemento ?? '', bairro: receita?.bairro ?? '', cidade: receita?.municipio ?? '', uf: receita?.uf ?? '' }
+    const dados: Partial<DadosCadastro> = {
+      pessoa: doc.length === 11 ? 'fisica' : 'juridica',
+      nome: receita?.razaoSocial || p.clienteNome,
+      fantasia: receita?.nomeFantasia ?? '',
+      cnpj: doc.length === 14 ? doc : '',
+      cpf: doc.length === 11 ? doc : '',
+      ie: ie?.sugerida ?? '',
+      dddCelular: fone.length >= 10 ? fone.slice(0, 2) : '',
+      celular: fone.length >= 10 ? fone.slice(2) : fone,
+      email: receita?.email ?? '',
+      observacoes: `Pré-cadastro ${codigoL ?? ''} · proposta #${p.id}`.replace('  ', ' '),
+      cobranca: end,
+      entrega: end,
+      entregaIgual: true,
+    }
+    return {
+      proposta: { id: p.id, clienteNome: p.clienteNome, vendedorId: p.vendedorId },
+      codigoL,
+      dados,
+      respComercial: await vendedorSapDe(p.vendedorId),
+      cadastroAberto: aberto?.id ?? null,
+    }
+  }),
+
   salvar: cadastroProcedure
-    .input(z.object({ id: z.number().int().optional(), clienteId: z.number().int().optional(), dados: dadosSchema }))
+    .input(z.object({ id: z.number().int().optional(), clienteId: z.number().int().optional(), propostaId: z.number().int().optional(), dados: dadosSchema }))
     .mutation(async ({ ctx, input }) => {
       const dados = JSON.stringify(input.dados)
       if (input.id) {
         const l = await acharLinha(input.id, ctx.empresaId)
-        podeMexer(l, ctx)
+        await podeMexer(l, ctx)
         if (l.status === 'aguardando' || l.status === 'aprovado') throw new TRPCError({ code: 'BAD_REQUEST', message: l.status === 'aprovado' ? 'Cadastro já aprovado' : 'Cadastro esperando o financeiro — não dá pra mudar agora' })
         await db.update(cadastrosClientesSap).set({ dados, updatedAt: agoraSqlite() }).where(eq(cadastrosClientesSap.id, l.id))
         return { id: l.id }
@@ -497,6 +549,22 @@ export const cadastrosClientesRouter = router({
       if (input.clienteId) {
         const c = await db.query.clientes.findFirst({ where: and(eq(clientes.id, input.clienteId), eq(clientes.empresaId, ctx.empresaId)) })
         if (!c || (!ctx.veTudo && c.vendedorAtualId !== ctx.user.id)) throw new TRPCError({ code: 'FORBIDDEN', message: 'Cliente fora da sua carteira' })
+      }
+      if (input.propostaId) {
+        const { p, codigoL, pre } = await propostaParaCadastro(input.propostaId, ctx)
+        if (pre?.cadastroSapId) {
+          const ja = await db.query.cadastrosClientesSap.findFirst({ where: eq(cadastrosClientesSap.id, pre.cadastroSapId) })
+          if (ja) {
+            if (ja.status === 'rascunho' || ja.status === 'devolvido') await db.update(cadastrosClientesSap).set({ dados, updatedAt: agoraSqlite() }).where(eq(cadastrosClientesSap.id, ja.id))
+            return { id: ja.id }
+          }
+        }
+        const [nova] = await db
+          .insert(cadastrosClientesSap)
+          .values({ empresaId: ctx.empresaId, vendedorId: p.vendedorId, clienteId: null, dados, historico: JSON.stringify([{ em: agoraSqlite(), por: ctx.user.name, acao: 'Começou o cadastro', detalhe: `Pré-cadastro ${codigoL ?? ''} da proposta #${p.id} (Fechado)` }]) })
+          .returning({ id: cadastrosClientesSap.id })
+        if (pre) await db.update(preCadastrosOdin).set({ cadastroSapId: nova.id }).where(eq(preCadastrosOdin.id, pre.id))
+        return { id: nova.id }
       }
       const [nova] = await db
         .insert(cadastrosClientesSap)
@@ -507,7 +575,7 @@ export const cadastrosClientesRouter = router({
 
   excluir: cadastroProcedure.input(z.object({ id: z.number().int() })).mutation(async ({ ctx, input }) => {
     const l = await acharLinha(input.id, ctx.empresaId)
-    podeMexer(l, ctx)
+    await podeMexer(l, ctx)
     if (l.status !== 'rascunho' || l.cardCode) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Só dá pra apagar rascunho que ainda não foi ao SAP' })
     await db.delete(cadastrosClientesSap).where(eq(cadastrosClientesSap.id, l.id))
     return { ok: true }
@@ -516,7 +584,7 @@ export const cadastrosClientesRouter = router({
   // Envia ao SAP (cria inativo) ou reenvia corrigido (devolvido).
   enviar: cadastroProcedure.input(z.object({ id: z.number().int() })).mutation(async ({ ctx, input }) => {
     const l = await acharLinha(input.id, ctx.empresaId)
-    podeMexer(l, ctx)
+    await podeMexer(l, ctx)
     if (l.status === 'aguardando' || l.status === 'aprovado') throw new TRPCError({ code: 'BAD_REQUEST', message: 'Já foi enviado' })
     // Piloto do financeiro: regras novas (isento automático, celular e e-mail
     // do financeiro) só pra cadastro de vendedor do piloto.
@@ -574,6 +642,9 @@ export const cadastrosClientesRouter = router({
         updatedAt: agoraSqlite(),
       })
       .where(eq(cadastrosClientesSap.id, l.id))
+    // Veio da proposta (Odin Compressores): a proposta fica com o código do SAP.
+    const pre = await db.query.preCadastrosOdin.findFirst({ where: eq(preCadastrosOdin.cadastroSapId, l.id) })
+    if (pre?.propostaId) await db.update(propostas).set({ codSap: cardCode, updatedAt: agoraSqlite() }).where(and(eq(propostas.id, pre.propostaId), eq(propostas.empresaId, l.empresaId)))
     for (const uid of await aprovadores())
       if (uid !== ctx.user.id) await avisar(uid, null, reenvio ? 'Cadastro corrigido para aprovar' : 'Cadastro de cliente para aprovar', `${ctx.user.name} ${reenvio ? 'corrigiu' : 'cadastrou'} ${d.nome.toUpperCase()} (${cardCode}). Confira em Aprovação de cadastros.`, 'cadastro_para_aprovar')
     return { cardCode, clienteId }

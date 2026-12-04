@@ -45,6 +45,9 @@ export default function PropostaDetail({ propostaId, onClose }: { propostaId: nu
     onSuccess: (r) => { toast.success('Convertida em pedido!'); setModalConverterAberto(false); onClose(); window.location.assign(isAdmin ? `/admin/ordens/${r.ordemId}` : `/vendedor/ordens/${r.ordemId}`) },
     onError: (e) => toast.error(e.message),
   })
+  // Cliente que nasceu do "Completar cadastro" (enviado à Isa) já vem escolhido no Converter.
+  const { data: preCad } = trpc.preCadastroOdin.doProposta.useQuery({ propostaId }, { retry: false })
+  const clienteDoCadastro = preCad?.cadastro?.clienteId ?? null
   const { data: clientesResultado } = trpc.clientes.list.useQuery({ q: buscaCliente, pagina: 1 }, { enabled: buscaCliente.trim().length >= 2 })
   const excluirMut = trpc.propostas.excluir.useMutation({
     onSuccess: () => { toast.success('Proposta excluída'); onClose(); utils.propostas.listar.invalidate() },
@@ -102,7 +105,7 @@ export default function PropostaDetail({ propostaId, onClose }: { propostaId: nu
               </Button>
             )}
             {isAdmin && stage === 'fechado' && (
-              <Button size="sm" onClick={() => setModalConverterAberto(true)}>
+              <Button size="sm" onClick={() => { if (clienteDoCadastro && !clienteId) { setClienteId(String(clienteDoCadastro)); setBuscaCliente(preCad?.cadastro?.cardCode ? `${proposta.clienteNome} (${preCad.cadastro.cardCode})` : proposta.clienteNome) } setModalConverterAberto(true) }}>
                 Converter em Pedido
               </Button>
             )}
