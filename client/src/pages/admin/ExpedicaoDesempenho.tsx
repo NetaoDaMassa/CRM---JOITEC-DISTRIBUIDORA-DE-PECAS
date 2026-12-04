@@ -19,18 +19,21 @@ const pct = (v: number) => `${(v * 100).toLocaleString('pt-BR', { maximumFractio
 const num = (n: number) => n.toLocaleString('pt-BR')
 const traco = (n: number) => (n ? num(n) : <span className="text-dark-500">—</span>)
 
+type Aba = 'desempenho' | 'abc' | 'limite'
+
 export default function ExpedicaoDesempenho() {
   const hoje = hojeBr()
   const [de, setDe] = useState(`${hoje.slice(0, 8)}01`)
   const [ate, setAte] = useState(hoje)
-  const [aba, setAba] = useState<'desempenho' | 'abc'>(() => {
+  const [aba, setAba] = useState<Aba>(() => {
     try {
-      return localStorage.getItem('expedicao-desempenho-aba') === 'abc' ? 'abc' : 'desempenho'
+      const a = localStorage.getItem('expedicao-desempenho-aba')
+      return a === 'abc' || a === 'limite' ? a : 'desempenho'
     } catch {
       return 'desempenho'
     }
   })
-  const trocarAba = (a: 'desempenho' | 'abc') => {
+  const trocarAba = (a: Aba) => {
     setAba(a)
     try {
       localStorage.setItem('expedicao-desempenho-aba', a)
@@ -43,7 +46,9 @@ export default function ExpedicaoDesempenho() {
   // (João, 2026-11-16) — Odin Tubos e as outras continuam com a coluna única.
   const { empresaAtivaId } = useAuth()
   const { data: empresas } = trpc.empresas.list.useQuery()
-  const porEtapa = empresas?.find((e) => e.id === empresaAtivaId)?.slug === 'joitec'
+  const slugAtivo = empresas?.find((e) => e.id === empresaAtivaId)?.slug
+  const porEtapa = slugAtivo === 'joitec'
+  const ehOdinTubos = slugAtivo === 'odin-tubos'
   const atalho = (d: string, a: string) => (setDe(d), setAte(a))
   const mesPassado = (() => {
     const d = new Date(`${hoje.slice(0, 8)}01T12:00:00Z`)
@@ -88,6 +93,7 @@ export default function ExpedicaoDesempenho() {
         {([
           { v: 'desempenho', l: 'Desempenho' },
           { v: 'abc', l: 'Curva ABC de erros' },
+          ...(ehOdinTubos ? ([{ v: 'limite', l: 'Limite de erros' }] as const) : []),
         ] as const).map((t) => (
           <button
             key={t.v}
@@ -100,7 +106,9 @@ export default function ExpedicaoDesempenho() {
         ))}
       </div>
 
-      {aba === 'abc' ? (
+      {aba === 'limite' && ehOdinTubos ? (
+        <LimiteErros de={de} ate={ate} />
+      ) : aba === 'abc' ? (
         <CurvaAbcErros de={de} ate={ate} />
       ) : (
       <>
@@ -567,6 +575,183 @@ function CurvaAbcErros({ de, ate }: { de: string; ate: string }) {
             </table>
           </div>
         )}
+      </div>
+    </div>
+  )
+}
+
+// Limite de erros por mês — estoque da Odin Tubos (João, 2026-12-04):
+//   separador: até 15 erros em conexões e 5 em tubos (packs)
+//   conferente: até 10 erros em conexões e 5 em tubos (packs)
+// Erro de separação = anotado na conferência; erro de conferência = anotado
+// na embalagem (mesma regra do "Erro de"). Erros de embalagem/despacho não
+// entram. Tubo = descrição "TUBO PPR..." (mesma regra da expedição); o resto
+// é conexão. Cada erro anotado conta 1.
+const LIMITES = {
+  separador: { rotulo: 'Separador', etapa: 'conferencia', conexao: 15, tubo: 5 },
+  conferente: { rotulo: 'Conferente', etapa: 'embalagem', conexao: 10, tubo: 5 },
+} as const
+type Funcao = keyof typeof LIMITES
+const ehTuboPpr = (d: string | null | undefined) => /^TUBO\s+(DE\s+)?PPR\b/i.test((d ?? '').trimStart())
+
+function Barra({ n, limite }: { n: number; limite: number }) {
+  const passou = n > limite
+  const perto = !passou && n >= limite * 0.8
+  const cor = passou ? 'bg-red-500' : perto ? 'bg-amber-500' : 'bg-green-500'
+  const txt = passou ? 'text-red-300' : perto ? 'text-amber-300' : 'text-green-300'
+  return (
+    <div className="min-w-[140px]">
+      <div className="flex justify-between text-sm">
+        <span className={`font-mono font-semibold ${txt}`}>
+          {n} <span className="text-dark-500 font-normal">/ {limite}</span>
+        </span>
+        {passou && <span className="text-[11px] text-red-300">passou {n - limite}</span>}
+      </div>
+      <div className="h-2 rounded bg-dark-900 overflow-hidden mt-1">
+        <div className={`h-full ${cor}`} style={{ width: `${Math.min(100, limite ? (n / limite) * 100 : 0)}%` }} />
+      </div>
+    </div>
+  )
+}
+
+function LimiteErros({ de, ate }: { de: string; ate: string }) {
+  const { data, isLoading } = trpc.expedicao.errosPeriodo.useQuery({ de, ate })
+  const [aberto, setAberto] = useState<string | null>(null)
+  const dataHora = (utc: string) => new Date(`${utc.replace(' ', 'T')}Z`).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+  const mesInteiro = de.slice(0, 7) === ate.slice(0, 7) && de.endsWith('-01')
+
+  type Erro = NonNullable<typeof data>[number]
+  type Linha = { chave: string; nome: string; funcao: Funcao; conexao: Erro[]; tubo: Erro[] }
+  const linhas = new Map<string, Linha>()
+  const itens: Record<'conexao' | 'tubo', Map<string, { desc: string; n: number }>> = { conexao: new Map(), tubo: new Map() }
+  for (const e of data ?? []) {
+    const funcao = (Object.keys(LIMITES) as Funcao[]).find((f) => LIMITES[f].etapa === e.etapa)
+    if (!funcao || ehErroDeEmbalagem(e.tipo)) continue
+    const nome = e.responsavelNome ?? 'Sem responsável'
+    const chave = `${funcao}:${e.responsavelId ?? 0}`
+    let l = linhas.get(chave)
+    if (!l) linhas.set(chave, (l = { chave, nome, funcao, conexao: [], tubo: [] }))
+    const cat = ehTuboPpr(e.descricao) ? 'tubo' : 'conexao'
+    l[cat].push(e)
+    const k = (e.itemCodigo || e.descricao || 'Sem item').trim().toUpperCase()
+    const it = itens[cat].get(k) ?? { desc: [e.itemCodigo, e.descricao].filter(Boolean).join(' — ') || 'Sem item', n: 0 }
+    it.n++
+    itens[cat].set(k, it)
+  }
+  const passou = (l: Linha) => l.conexao.length > LIMITES[l.funcao].conexao || l.tubo.length > LIMITES[l.funcao].tubo
+  const ordenadas = [...linhas.values()].sort((a, b) => a.funcao.localeCompare(b.funcao) * -1 || b.conexao.length + b.tubo.length - (a.conexao.length + a.tubo.length))
+  const fora = ordenadas.filter(passou).length
+  const tot = (f: Funcao, c: 'conexao' | 'tubo') => ordenadas.filter((l) => l.funcao === f).reduce((s, l) => s + l[c].length, 0)
+
+  return (
+    <div className="space-y-4">
+      <div className="bg-dark-800 border border-dark-600 rounded-2xl p-4 space-y-2">
+        <h2 className="text-base font-semibold text-dark-100">Limite de erros por mês — Odin Tubos</h2>
+        <p className="text-xs text-dark-400">
+          Separador: até <b className="text-dark-200">15</b> erros em conexões e <b className="text-dark-200">5</b> em tubos (packs). Conferente: até{' '}
+          <b className="text-dark-200">10</b> em conexões e <b className="text-dark-200">5</b> em tubos (packs). Erro de separação = achado na conferência; erro de conferência = achado na
+          embalagem. Cada erro anotado conta 1. Erros de embalagem/despacho não entram.
+        </p>
+        {!mesInteiro && <p className="text-xs text-amber-300">O limite é por mês — use "Este mês" ou "Mês passado" lá em cima para comparar certo.</p>}
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-3 pt-1">
+          <Kpi titulo="Fora do limite" valor={num(fora)} sub={fora === 1 ? 'pessoa' : 'pessoas'} />
+          <Kpi titulo="Separação — conexões" valor={num(tot('separador', 'conexao'))} />
+          <Kpi titulo="Separação — tubos" valor={num(tot('separador', 'tubo'))} />
+          <Kpi titulo="Conferência — conexões" valor={num(tot('conferente', 'conexao'))} />
+          <Kpi titulo="Conferência — tubos" valor={num(tot('conferente', 'tubo'))} />
+        </div>
+      </div>
+
+      <div className="bg-dark-800 border border-dark-600 rounded-2xl p-4 overflow-x-auto">
+        {isLoading ? (
+          <div className="h-40 animate-pulse" />
+        ) : ordenadas.length === 0 ? (
+          <p className="text-sm text-dark-400">Nenhum erro de separação ou conferência anotado neste período. 🎉</p>
+        ) : (
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-xs text-dark-400 text-left">
+                <th className="py-2 pr-3 font-medium">Situação</th>
+                <th className="py-2 pr-3 font-medium">Pessoa</th>
+                <th className="py-2 pr-3 font-medium">Função</th>
+                <th className="py-2 pr-3 font-medium">Conexões</th>
+                <th className="py-2 pr-3 font-medium">Tubos (packs)</th>
+                <th className="py-2 pr-3 font-medium" />
+              </tr>
+            </thead>
+            <tbody>
+              {ordenadas.map((l) => {
+                const lim = LIMITES[l.funcao]
+                const p = passou(l)
+                const todos = [...l.conexao, ...l.tubo].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+                return (
+                  <Fragment key={l.chave}>
+                    <tr className="border-t border-dark-700 align-middle">
+                      <td className="py-2 pr-3">
+                        <span className={`text-xs rounded-full border px-2 py-0.5 ${p ? 'bg-red-900/30 text-red-300 border-red-800/50' : 'bg-green-900/30 text-green-300 border-green-800/50'}`}>
+                          {p ? 'Passou do limite' : 'Dentro do limite'}
+                        </span>
+                      </td>
+                      <td className="py-2 pr-3 text-dark-100 font-medium">{l.nome}</td>
+                      <td className="py-2 pr-3 text-dark-300">{lim.rotulo}</td>
+                      <td className="py-2 pr-3"><Barra n={l.conexao.length} limite={lim.conexao} /></td>
+                      <td className="py-2 pr-3"><Barra n={l.tubo.length} limite={lim.tubo} /></td>
+                      <td className="py-2 pr-3 text-right">
+                        <button type="button" className="text-xs text-gold-300 hover:underline" onClick={() => setAberto(aberto === l.chave ? null : l.chave)}>
+                          {aberto === l.chave ? 'Fechar' : 'Ver erros'}
+                        </button>
+                      </td>
+                    </tr>
+                    {aberto === l.chave && (
+                      <tr>
+                        <td colSpan={6} className="pb-3">
+                          <div className="rounded-lg bg-dark-900/60 border border-dark-700 divide-y divide-dark-700">
+                            {todos.map((e) => (
+                              <div key={e.id} className="px-3 py-1.5 text-xs flex flex-wrap gap-x-3 gap-y-0.5">
+                                <span className="text-dark-500">{dataHora(e.createdAt)}</span>
+                                <span className={ehTuboPpr(e.descricao) ? 'text-sky-300' : 'text-violet-300'}>{ehTuboPpr(e.descricao) ? 'Tubo' : 'Conexão'}</span>
+                                <span className="text-red-300">{labelTipoErro(e.tipo)}</span>
+                                <span className="text-dark-200">{[e.itemCodigo, e.descricao].filter(Boolean).join(' — ') || 'Sem item'}</span>
+                                {e.quantidade != null && <span className="text-dark-400">qtd {e.quantidade}</span>}
+                                <span className="text-dark-400">{e.clienteNome}{e.pedidosSap ? ` · pedido ${e.pedidosSap}` : ''}</span>
+                                {e.observacao && <span className="text-dark-400 italic">“{e.observacao}”</span>}
+                              </div>
+                            ))}
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                )
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      <div className="grid md:grid-cols-2 gap-4">
+        {(['conexao', 'tubo'] as const).map((c) => {
+          const top = [...itens[c].values()].sort((a, b) => b.n - a.n).slice(0, 10)
+          const max = top[0]?.n ?? 0
+          return (
+            <div key={c} className="bg-dark-800 border border-dark-600 rounded-2xl p-4 space-y-2">
+              <h3 className="text-sm font-semibold text-dark-100">{c === 'tubo' ? 'Tubos que mais erram' : 'Conexões que mais erram'}</h3>
+              {top.length === 0 ? (
+                <p className="text-xs text-dark-400">Nenhum erro.</p>
+              ) : (
+                top.map((it) => (
+                  <div key={it.desc} className="flex items-center gap-2 text-xs">
+                    <span className="flex-1 truncate text-dark-200" title={it.desc}>{it.desc}</span>
+                    <span className="w-24 h-2 rounded bg-dark-900 overflow-hidden">
+                      <span className={`block h-full ${c === 'tubo' ? 'bg-sky-500/70' : 'bg-violet-500/70'}`} style={{ width: `${max ? (it.n / max) * 100 : 0}%` }} />
+                    </span>
+                    <span className="w-6 text-right font-mono text-dark-200">{it.n}</span>
+                  </div>
+                ))
+              )}
+            </div>
+          )
+        })}
       </div>
     </div>
   )
