@@ -445,7 +445,7 @@ export default function Expedicao() {
                       ) : (
                         p.substituiId && <p className="text-[10px] text-dark-400 mt-1">↻ recriado (substitui um card descartado)</p>
                       )}
-                      {p.observacaoSap && <p className="text-[11px] text-amber-300/90 mt-1 line-clamp-1">🚚 {p.observacaoSap}</p>}
+                      {p.observacaoSap && <p className="text-[11px] text-amber-300/90 mt-1 line-clamp-2" title={p.observacaoSap}>🚚 {p.observacaoSap.replace(/\n+/g, ' · ')}</p>}
                       {quemAgora(p) && <p className="text-[11px] text-cyan-300 mt-1">{quemAgora(p)}</p>}
                       {(p.separacaoFim || p.conferenciaFim || p.embalagemFim) && (
                         <p className="text-[11px] text-dark-300 mt-1 leading-snug">
@@ -850,7 +850,7 @@ function PedidoModal({ pedido: p, colaboradores, onClose }: { pedido: Pedido; co
             )}
           </div>
         )}
-        {p.observacaoSap && <p className="text-sm font-medium text-amber-200 bg-amber-900/20 border border-amber-700/40 rounded-lg px-3 py-2">🚚 {p.observacaoSap}</p>}
+        {p.observacaoSap && <p className="text-sm font-medium text-amber-200 bg-amber-900/20 border border-amber-700/40 rounded-lg px-3 py-2 whitespace-pre-line">🚚 {p.observacaoSap}</p>}
         {p.pausadoEm && (
           <p className="text-sm font-semibold text-dark-100 bg-dark-700 border border-dark-500 rounded-lg px-3 py-2">
             ⏸ Pausado desde {hora(p.pausadoEm)} — {p.pausaMotivo}. Ninguém consegue iniciar etapa até retomar.
@@ -1874,7 +1874,7 @@ function imprimirFolha(p: Pedido, itens: ItemDetalhe[]) {
 <style>body{font-family:Arial,sans-serif;color:#111;margin:24px}h1{margin:0;font-size:20px}.sub{color:#555;font-size:12px}
 .topo{display:flex;justify-content:space-between;border-bottom:2px solid #111;padding-bottom:8px}.n{font-size:24px;font-weight:700;text-align:right}
 .info{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px 16px;margin:12px 0;font-size:13px}.info b{display:block;font-size:10px;color:#555;text-transform:uppercase}
-.obs{background:#fef3c7;border:1px solid #f59e0b;padding:6px 10px;font-weight:700;margin-bottom:10px;font-size:13px}
+.obs{background:#fef3c7;border:1px solid #f59e0b;padding:6px 10px;font-weight:700;margin-bottom:10px;font-size:13px;white-space:pre-line}
 table{width:100%;border-collapse:collapse;font-size:12.5px}th{font-size:10px;text-transform:uppercase;color:#555;text-align:left;border-bottom:1.5px solid #111;padding:5px}
 td{border-bottom:1px solid #ccc;padding:7px 5px}.c{text-align:center}.r{text-align:right}.q{font-size:15px;font-weight:700}.mono{font-family:monospace}
 .loc{font-family:monospace;font-size:14px}.dep{font-size:10px;color:#666}.box{display:inline-block;width:16px;height:16px;border:1.5px solid #111}.escr{display:inline-block;width:50px;border-bottom:1px solid #111;height:16px}

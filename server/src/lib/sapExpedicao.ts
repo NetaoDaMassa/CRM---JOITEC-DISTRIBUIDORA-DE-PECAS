@@ -57,6 +57,23 @@ interface PedidoSap {
   DocumentLines: { LineNum: number; ItemCode: string | null; ItemDescription: string | null; WarehouseCode: string | null; TreeType?: string | null; UoMCode?: string | null; UnitsOfMeasurment?: number | null }[]
 }
 
+// Observação do card = campo "Observações" do pedido de venda no SAP, do
+// jeito que está escrito (quebras de linha mantidas). Antes vinha só das
+// observações do picking, que nem sempre copiam o pedido (João, 2026-12-07:
+// "em alguns pedidos aparece, outros não"). Observação própria do picking,
+// se tiver e for diferente, vai embaixo.
+export function observacaoDoPedido(pedidos: { DocNum: number; Comments: string | null }[], remarksPicking: string | null): string | null {
+  const limpa = (t: string | null) => (t ?? '').replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').trim()
+  const comTexto = pedidos.map((p) => ({ num: p.DocNum, txt: limpa(p.Comments) })).filter((p) => p.txt)
+  const unicos = [...new Map(comTexto.map((p) => [p.txt, p])).values()]
+  const partes = unicos.length > 1 ? unicos.map((p) => `Pedido ${p.num}:\n${p.txt}`) : unicos.map((p) => p.txt)
+  const pick = limpa(remarksPicking)
+  const junto = partes.join('\n\n')
+  const norm = (t: string) => t.replace(/\s+/g, ' ').toLowerCase()
+  if (pick && !norm(junto).includes(norm(pick))) partes.push(junto ? `Picking:\n${pick}` : pick)
+  return partes.join('\n\n') || null
+}
+
 export interface SyncExpedicaoResultado {
   listasNoSap: number
   novas: number
@@ -160,6 +177,7 @@ async function rodarSincronizacaoExpedicao(): Promise<SyncExpedicaoResultado> {
       historico: expedicaoPedidos.historico,
       inicioPrazo: expedicaoPedidos.inicioPrazo,
       alteracaoSap: expedicaoPedidos.alteracaoSap,
+      observacaoSap: expedicaoPedidos.observacaoSap,
     })
     .from(expedicaoPedidos)
   const ativos = existentes.filter((e) => e.etapa !== 'descartado')
@@ -232,6 +250,29 @@ async function rodarSincronizacaoExpedicao(): Promise<SyncExpedicaoResultado> {
         mudouQtd.length ? `quantidade alterada: ${mudouQtd.map(([k, g]) => `${g.d.slice(0, 30)} ${g.q} → ${agora.get(k)}`).join('; ').slice(0, 160)}` : '',
       ].filter(Boolean)
       alterados.push({ id: e.id, resumo: `Picking ${l.Absoluteentry} alterado no SAP: ${partes.join(' · ')}` })
+    }
+    // Observação dos cards na fila acompanha o pedido no SAP (vendedor pode
+    // escrever "6 VOLUMES / CARGO BRASIL…" depois do picking).
+    {
+      const naFila = ativos.filter((e) => !e.historico && !['coletado', 'descartado', 'cancelado'].includes(e.etapa))
+      const remarksPorLista = new Map(listas.map((l) => [l.Absoluteentry, l.Remarks]))
+      const ordens = [...new Set(naFila.flatMap((e) => e.orderEntriesSap.split(',').map(Number)))].filter((n) => n > 0)
+      const comentarios = new Map<number, { DocNum: number; Comments: string | null }>()
+      for (let i = 0; i < ordens.length; i += 15) {
+        const filtro = ordens.slice(i, i + 15).map((e) => `DocEntry eq ${e}`).join(' or ')
+        for (const o of await sap.getTodos<{ DocEntry: number; DocNum: number; Comments: string | null }>(`/Orders?$filter=${filtro}&$select=DocEntry,DocNum,Comments`, 50)) comentarios.set(o.DocEntry, o)
+      }
+      for (const e of naFila) {
+        const peds = e.orderEntriesSap.split(',').map(Number).map((o) => comentarios.get(o)).filter((x): x is { DocNum: number; Comments: string | null } => !!x)
+        if (!peds.length) continue
+        // Picking antigo (fora da janela): sem as observações do picking, só atualiza se o card estava vazio.
+        if (!remarksPorLista.has(e.pickListSap) && e.observacaoSap) continue
+        const nova = observacaoDoPedido(peds, remarksPorLista.get(e.pickListSap) ?? null)
+        if (nova && nova !== e.observacaoSap) {
+          await db.update(expedicaoPedidos).set({ observacaoSap: nova }).where(eq(expedicaoPedidos.id, e.id))
+          e.observacaoSap = nova
+        }
+      }
     }
     resultado.trocadosDeEmpresa = await corrigirEmpresaDosIntocados(sap, empresaPorSlug, automacao, odinTubos)
 
@@ -315,7 +356,7 @@ async function rodarSincronizacaoExpedicao(): Promise<SyncExpedicaoResultado> {
           clienteCodigo: principal.CardCode,
           clienteNome: principal.CardName,
           vendedorSap: vendedores.get(principal.SalesPersonCode) ?? null,
-          observacaoSap: l.Remarks?.replace(/\r+/g, ' · ').trim() || null,
+          observacaoSap: observacaoDoPedido(doPedido, l.Remarks),
           enderecoEntrega: principal.Address2?.replace(/\r+/g, ' · ').replace(/ · BRASIL$/i, '').trim() || null,
           pickingGeradoPor: l.Name,
           dataPicking,
