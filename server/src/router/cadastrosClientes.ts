@@ -679,12 +679,30 @@ export const cadastrosClientesRouter = router({
     const vendSap = await vendedorSapDe(l.vendedorId)
     const autor = ctx.user.name
     let cardCode = l.cardCode
+    let adotado = false
     try {
       if (!cardCode) {
         const existe = await procurarNoSap(d)
-        if (existe) throw new TRPCError({ code: 'CONFLICT', message: `Já existe no SAP: ${existe.nome} (${existe.codigo}, ${existe.tipo}${existe.ativo ? '' : ', inativo'}). Peça ao gestor pra trazer em "Clientes do SAP".` })
-        const formas = (await formasPagamentoDaFilial(ctx.filial).catch(() => [])).map((f) => f.codigo)
-        cardCode = await criarClienteSap(d, vendSap, formas)
+        // Cliente INATIVO no SAP feito por fora do CRM (ex.: C012797 RAFAEL
+        // BONIFACIO, 2026-12-07): em vez de travar, o cadastro aproveita esse
+        // código — corrige com os dados da tela e vai pra fila da Isa.
+        const outroCadastro = existe ? await db.query.cadastrosClientesSap.findFirst({ where: and(eq(cadastrosClientesSap.cardCode, existe.codigo), sql`${cadastrosClientesSap.id} <> ${l.id}`) }) : undefined
+        if (existe && existe.tipo === 'cliente' && !existe.ativo && !outroCadastro) {
+          await corrigirClienteSap(existe.codigo, d, vendSap)
+          cardCode = existe.codigo
+          adotado = true
+        } else if (existe) {
+          const msg =
+            existe.tipo === 'lead'
+              ? `${existe.codigo} (${existe.nome}) está como Lead no SAP. Fale com a Isa para transformar em cliente.`
+              : !existe.ativo
+                ? `${existe.codigo} (${existe.nome}) já foi cadastrado pelo CRM e está esperando a aprovação do financeiro.`
+                : `Já existe no SAP e está ativo: ${existe.nome} (${existe.codigo}). Use o botão "Puxar para a minha carteira" (Banco SAP de Cadastros).`
+          throw new TRPCError({ code: 'CONFLICT', message: msg })
+        } else {
+          const formas = (await formasPagamentoDaFilial(ctx.filial).catch(() => [])).map((f) => f.codigo)
+          cardCode = await criarClienteSap(d, vendSap, formas)
+        }
       } else {
         await corrigirClienteSap(cardCode, d, vendSap)
       }
@@ -705,7 +723,7 @@ export const cadastrosClientesRouter = router({
         clienteId,
         erroSap: null,
         enviadoEm: agoraSqlite(),
-        historico: comHistorico(l, autor, reenvio ? 'Corrigiu e reenviou ao SAP' : 'Enviou ao SAP', `${cardCode} criado inativo — esperando aprovação do financeiro${vendSap == null ? ' · vendedor sem ligação com o SAP (o financeiro escolhe o vendedor no SAP)' : ''}`),
+        historico: comHistorico(l, autor, reenvio ? 'Corrigiu e reenviou ao SAP' : 'Enviou ao SAP', `${cardCode} ${adotado ? 'já existia inativo no SAP (feito fora do CRM) — atualizado com este cadastro' : 'criado inativo'} — esperando aprovação do financeiro${vendSap == null ? ' · vendedor sem ligação com o SAP (o financeiro escolhe o vendedor no SAP)' : ''}`),
         updatedAt: agoraSqlite(),
       })
       .where(eq(cadastrosClientesSap.id, l.id))

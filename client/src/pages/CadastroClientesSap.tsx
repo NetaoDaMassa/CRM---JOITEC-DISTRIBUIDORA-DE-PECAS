@@ -883,7 +883,7 @@ function Editor({ id, clienteId, propostaId = null, onFechar, onCriado }: { id: 
           : r.noSap.tipo === 'lead'
             ? 'Está como Lead no SAP (Portal One). Fale com a Isa para transformar em cliente.'
             : !r.noSap.ativo
-              ? 'Ainda está esperando aprovação do financeiro (inativo no SAP). Assim que a Isa aprovar, você consegue puxar.'
+              ? 'Está inativo no SAP (ainda não aprovado). Pode preencher e Enviar: o CRM aproveita esse código e manda para a Isa aprovar.'
               : ''
         setBanco({ codigo: r.noSap.codigo, nome: r.noSap.nome, podePuxar, motivo })
       }
