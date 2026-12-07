@@ -41,6 +41,7 @@ const FEATURES = juntarRepetidas([
   { feature: 'expedicao_descartar', label: 'Controle do Estoque — descartar pedido' },
   { feature: 'painel_logistica', label: 'Painel de TV Controle Logístico' },
   { feature: 'loja_rastreamento', label: 'Site / loja — comportamento dos visitantes' },
+  { feature: 'importacoes_aprovar', label: 'Importações 2.0 — aprovar pedidos (dono)' },
   // ETAPA 2 de Garantias (oficina/avaliação técnica) — não tem item de menu
   // próprio (fica numa aba dentro do processo), entra na mão igual
   // 'funil_excluir_card'. Pedido do João, 2026-10-02.

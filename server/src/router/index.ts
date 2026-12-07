@@ -46,6 +46,7 @@ import { activityRouter } from './activity.js'
 import { caixaRouter } from './caixa.js'
 import { comprasRouter } from './compras.js'
 import { comprasProcessoRouter } from './comprasProcesso.js'
+import { importacoesRouter } from './importacoes.js'
 import { metaConversoesRouter } from './metaConversoes.js'
 import { permissoesRouter } from './permissoes.js'
 import { acessosRouter } from './acessos.js'
@@ -158,6 +159,7 @@ export const appRouter = router({
   caixa: caixaRouter,
   compras: comprasRouter,
   comprasProcesso: comprasProcessoRouter,
+  importacoes: importacoesRouter,
   metaConversoes: metaConversoesRouter,
   permissoes: permissoesRouter,
   acessos: acessosRouter,

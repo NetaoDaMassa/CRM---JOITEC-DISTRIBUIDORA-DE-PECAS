@@ -13,7 +13,7 @@ import { migrate } from 'drizzle-orm/libsql/migrator'
 import { db } from './db/client.js'
 import { and, eq, isNull, sql } from 'drizzle-orm'
 import { podeOuvirLigacao } from './router/pabx.js'
-import { contabilidadeArquivos, adminEmpresasExtras, pabxLigacoesProcessadas, marketingArquivos, propostaArquivos, instagramAccounts, googleDriveConexao, users as usersTabela, expedicaoPedidos, expedicaoFotos, empresas, vendas, clientes, funilMensal, itemFotos, ordens, ordemFaturamento } from './db/schema.js'
+import { contabilidadeArquivos, adminEmpresasExtras, pabxLigacoesProcessadas, marketingArquivos, propostaArquivos, instagramAccounts, googleDriveConexao, users as usersTabela, expedicaoPedidos, expedicaoFotos, empresas, vendas, clientes, funilMensal, itemFotos, ordens, ordemFaturamento, impProcessos, impDocumentos, impHistorico } from './db/schema.js'
 import { temFeature } from './router/_base.js'
 import { isentoAguardandoPagamento } from './router/expedicao.js'
 import { podeTrocarFotoProduto } from './router/fotosProdutos.js'
@@ -31,6 +31,8 @@ import { backfillPermissoesRelatorios, backfillPermissaoPainelTv, backfillPermis
 import { seedFuncaoTemplatesPadrao, backfillFuncaoRh } from './lib/funcaoTemplatesSeed.js'
 import { careersRouter } from './routes/careers.js'
 import { trackingRouter, TRACKER_JS } from './routes/tracking.js'
+import { acessoImportacoes } from './lib/importacoesAcesso.js'
+import { lerItensInvoice, lerPlanilhaProcessos } from './lib/importacoesPlanilhas.js'
 import { lojaEventosRouter } from './routes/lojaEventos.js'
 import { brevoRouter } from './routes/brevo.js'
 import { woocommerceRouter } from './routes/woocommerce.js'
@@ -126,6 +128,7 @@ app.use(cors({ origin: process.env.CLIENT_URL ?? 'http://localhost:5173', creden
 // Arquivos para contabilidade: nunca saem pelo link público de /uploads —
 // só pela rota /contabilidade-arquivo/:id, que checa a permissão.
 app.use('/uploads/privado-contabilidade', (_req, res) => res.status(404).end())
+app.use('/uploads/privado-importacoes', (_req, res) => res.status(404).end())
 app.use('/uploads', express.static(path.resolve(UPLOADS_DIR)))
 
 // Resolve qual empresa vale pra esta requisição: normalmente é a empresa do
@@ -559,6 +562,84 @@ app.get('/contabilidade-arquivo/:id', async (req, res) => {
   res.setHeader('Content-Disposition', `${req.query.baixar ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(a.nomeOriginal)}`)
   if (a.tipoArquivo) res.setHeader('Content-Type', a.tipoArquivo)
   res.sendFile(path.resolve(DIR_CONTABILIDADE, a.nomeArmazenado))
+})
+
+// Importações 2.0 (João, 2026-12-07) — documentos do processo (PI, BL,
+// invoice, DI…) numa pasta privada, só pela rota que checa a permissão; e
+// leitura dos Excels (itens da invoice / planilha de processos) em memória.
+const DIR_IMPORTACOES = path.resolve(UPLOADS_DIR, 'privado-importacoes')
+fs.mkdirSync(DIR_IMPORTACOES, { recursive: true })
+const uploadImportacao = multer({
+  storage: multer.diskStorage({
+    destination: DIR_IMPORTACOES,
+    filename: (_req, file, cb) => cb(null, `imp-${randomUUID()}${path.extname(file.originalname).toLowerCase()}`),
+  }),
+  limits: { fileSize: 50 * 1024 * 1024, files: 20 },
+})
+app.post('/upload/importacao-documento', async (req, res, next) => {
+  const user = authenticate(req)
+  if (!user) return res.status(401).json({ error: 'Não autenticado' })
+  if (!(await acessoImportacoes(user)).operar) return res.status(403).json({ error: 'Sem permissão' })
+  next()
+}, uploadImportacao.array('files'), async (req, res) => {
+  const user = authenticate(req)!
+  const processoId = Number(req.body?.processoId)
+  const tipo = String(req.body?.tipo ?? 'outro').slice(0, 40)
+  const files = (req.files as Express.Multer.File[] | undefined) ?? []
+  const apagar = () => files.forEach((f) => fs.promises.unlink(f.path).catch(() => {}))
+  if (!files.length) return res.status(400).json({ error: 'Nenhum arquivo enviado' })
+  const proc = processoId ? await db.query.impProcessos.findFirst({ where: eq(impProcessos.id, processoId) }) : null
+  if (!proc || proc.deletedAt) {
+    apagar()
+    return res.status(404).json({ error: 'Processo não encontrado' })
+  }
+  for (const f of files) {
+    const nome = corrigirNomeArquivo(f.originalname)
+    await db.insert(impDocumentos).values({ processoId, tipo, nomeOriginal: nome, nomeArmazenado: f.filename, tipoArquivo: f.mimetype, tamanho: f.size, enviadoPor: user.id })
+    await db.insert(impHistorico).values({ processoId, userId: user.id, tipo: 'documento', texto: `Anexou "${nome}"` })
+  }
+  res.json({ ok: true, total: files.length })
+})
+app.get('/importacao-documento/:id', async (req, res) => {
+  const user = authenticate(req)
+  if (!user) return res.status(401).json({ error: 'Não autenticado' })
+  if (!(await acessoImportacoes(user)).ver) return res.status(403).json({ error: 'Sem permissão' })
+  const d = await db.query.impDocumentos.findFirst({ where: eq(impDocumentos.id, Number(req.params.id)) })
+  if (!d) return res.status(404).json({ error: 'Arquivo não encontrado' })
+  res.setHeader('Content-Disposition', `${req.query.baixar ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(d.nomeOriginal)}`)
+  if (d.tipoArquivo) res.setHeader('Content-Type', d.tipoArquivo)
+  res.sendFile(path.resolve(DIR_IMPORTACOES, d.nomeArmazenado))
+})
+const uploadPlanilhaImp = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } })
+app.post('/upload/importacao-planilha', async (req, res, next) => {
+  const user = authenticate(req)
+  if (!user) return res.status(401).json({ error: 'Não autenticado' })
+  if (!(await acessoImportacoes(user)).operar) return res.status(403).json({ error: 'Sem permissão' })
+  next()
+}, uploadPlanilhaImp.array('files', 50), (req, res) => {
+  const files = (req.files as Express.Multer.File[] | undefined) ?? []
+  if (!files.length) return res.status(400).json({ error: 'Nenhum arquivo enviado' })
+  // Planilha de processos: um arquivo. Invoices: vários de uma vez, cada um
+  // isolado (um arquivo ruim não derruba os outros).
+  if (req.body?.tipo === 'processos') {
+    try {
+      return res.json({ ...lerPlanilhaProcessos(files[0].buffer), nomeArquivo: corrigirNomeArquivo(files[0].originalname) })
+    } catch (err) {
+      console.error('[upload/importacao-planilha]', err)
+      return res.status(400).json({ error: 'Não consegui abrir esse arquivo. Confirme se é um Excel (.xlsx ou .xls) válido.' })
+    }
+  }
+  res.json({
+    arquivos: files.map((f) => {
+      const nomeArquivo = corrigirNomeArquivo(f.originalname)
+      try {
+        return { ...lerItensInvoice(f.buffer), nomeArquivo, erro: null }
+      } catch (err) {
+        console.error('[upload/importacao-planilha]', nomeArquivo, err)
+        return { nomeArquivo, erro: 'Não consegui abrir esse arquivo. Confirme se é um Excel (.xlsx ou .xls) válido.' }
+      }
+    }),
+  })
 })
 
 // Foto de um produto (módulo Fotos dos produtos, João 2026-11-10): admin

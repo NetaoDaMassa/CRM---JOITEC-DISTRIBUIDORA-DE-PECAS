@@ -138,6 +138,8 @@ import AprovarCompras from './pages/compras/AprovarCompras'
 import FornecedoresCompras from './pages/compras/Fornecedores'
 import DashboardCompras from './pages/compras/DashboardCompras'
 import RelatoriosCompras from './pages/compras/RelatoriosCompras'
+import Importacoes from './pages/importacoes/Importacoes'
+import ImportacaoDetalhe from './pages/importacoes/ImportacaoDetalhe'
 
 function AuthGuard({ children }: { children: React.ReactNode }) {
   const { user, isLoading } = useAuth()
@@ -364,6 +366,8 @@ export default function App() {
           <Route path="admin/faturamento-geral" element={<AdminGuard><FeatureGuard feature="faturamento_geral"><FaturamentoGeral /></FeatureGuard></AdminGuard>} />
           <Route path="admin/cartao-credito" element={<AdminGuard><FeatureGuard feature="cartao_credito"><CartaoCredito /></FeatureGuard></AdminGuard>} />
           <Route path="admin/compras" element={<AdminGuard><FeatureGuard feature="compras"><AdminCompras /></FeatureGuard></AdminGuard>} />
+          <Route path="admin/importacoes" element={<AdminGuard><FeatureGuard feature={['importacoes', 'importacoes_aprovar']}><Importacoes /></FeatureGuard></AdminGuard>} />
+          <Route path="admin/importacoes/:id" element={<AdminGuard><FeatureGuard feature={['importacoes', 'importacoes_aprovar']}><ImportacaoDetalhe /></FeatureGuard></AdminGuard>} />
           <Route path="admin/compras-solicitar" element={<AdminGuard><FeatureGuard feature={['compras_solicitar', 'compras_gestao', 'compras_aprovar', 'compras_relatorios']}><SolicitarCompra /></FeatureGuard></AdminGuard>} />
           <Route path="admin/compras-quadro" element={<AdminGuard><FeatureGuard feature={['compras_gestao', 'compras_aprovar', 'compras_relatorios']}><ComprasQuadro /></FeatureGuard></AdminGuard>} />
           <Route path="admin/compras-aprovar" element={<AdminGuard><FeatureGuard feature="compras_aprovar"><AprovarCompras /></FeatureGuard></AdminGuard>} />

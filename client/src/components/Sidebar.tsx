@@ -8,6 +8,7 @@ import {
   ChevronDown, ChevronLeft, Folder, Layers, Package, FileText, Store, Warehouse, MapPinned, Settings2, ClipboardList, FileSpreadsheet, Handshake, Zap, X, Fuel, Building2, CreditCard, Instagram, Mail, Unlock, QrCode, Link2, BadgePercent, FolderLock, BellRing, FlaskConical,
   PiggyBank, CircleDollarSign, Gauge, CalendarRange, BookUser, BookOpen, Radar, Columns3, PieChart, ChartColumnDecreasing, TrendingUp, TrendingDown, FileBarChart, BadgeCheck, ClipboardCheck, UserX, HandCoins, BadgeDollarSign, Timer, ShoppingCart, ShoppingBag, PackageOpen, ScrollText, MonitorPlay, NotebookText, KeyRound, Scale, PhoneCall, UserRoundPlus, UserCheck,
   Shuffle, Clapperboard, HardHat,
+  Anchor,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
@@ -136,6 +137,7 @@ export const ADMIN_LINKS = [
   // vendedor concedido usa a de VENDOR_LINKS. Pedido do João, 2026-09-23.
   { to: '/admin/cartao-credito', label: 'Cartão de Crédito', icon: CreditCard, feature: 'cartao_credito' },
   { to: '/admin/compras', label: 'Importações e nacionais', icon: Ship, feature: 'compras' },
+  { to: '/admin/importacoes', label: 'Importações 2.0', icon: Anchor, feature: 'importacoes' },
   // Setor de Compras — processo completo (solicitação → cotação → negociação
   // → aprovação → pedido → recebimento → finalizado). Setor único do grupo:
   // quem tem gestão/aprovação/relatórios vê as compras de todas as empresas.

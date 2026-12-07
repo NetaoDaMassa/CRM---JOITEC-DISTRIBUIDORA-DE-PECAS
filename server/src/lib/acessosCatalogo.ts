@@ -132,6 +132,7 @@ export const CATALOGO: ItemCatalogo[] = [
   { id: 'compras_aprovar', area: 'Compras', nome: 'Aprovar compras', niveis: { 3: ['compras_aprovar'] } },
   { id: 'compras_relatorios', area: 'Compras', nome: 'Dashboard e relatórios de compras', niveis: { 1: ['compras_relatorios'] } },
   { id: 'compras', area: 'Compras', nome: 'Importações e nacionais', niveis: { 2: ['compras'] } },
+  { id: 'importacoes', area: 'Compras', nome: 'Importações 2.0', dica: 'Gerencia: aprova os pedidos (dono)', niveis: { 2: ['importacoes'], 3: ['importacoes_aprovar'] } },
 
   // Marketing
   { id: 'solicitar_design', area: 'Marketing', nome: 'Solicitar arte', niveis: { 2: ['solicitar_design'] } },

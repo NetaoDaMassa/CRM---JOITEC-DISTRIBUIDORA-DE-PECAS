@@ -27,6 +27,7 @@ import { sincronizarFotosMidia } from './fotosProdutos.js'
 import { registrarLigacoesCobranca } from './cobrancaLigacoes.js'
 import { avisarMensagensSemResposta } from './chatSemResposta.js'
 import { aquecerListasCadastroSap } from '../router/cadastrosClientes.js'
+import { avisosDiariosImportacoes } from '../router/importacoes.js'
 
 // Reescrito parcialmente nos blocos 6 (reset mensal), 8 (notificações), 13
 // (backup) e 14 (resumo diário).
@@ -185,6 +186,10 @@ export function startScheduler() {
     console.log('[scheduler] DESLIGADO (DESLIGAR_AGENDADOR=1)')
     return
   }
+  // Importações 2.0 — alertas (free time, ETA, pagamentos, aprovação…) no sininho.
+  cron.schedule('0 7 * * 1-5', () => {
+    avisosDiariosImportacoes().catch((err) => console.error('[importacoes] avisos diários:', err))
+  }, { timezone: 'America/Sao_Paulo' })
   // Módulo Marketing: Instagram das marcas direto da Meta, de hora em hora
   // (sem token configurado não faz nada).
   // Marketing: toda segunda 6h10 cria as peças que faltam para a meta da

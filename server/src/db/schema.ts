@@ -6474,3 +6474,180 @@ export const pedidosCreditoProposta = sqliteTable(
     propostaIdx: index('idx_pedidos_credito_proposta_proposta').on(t.propostaId),
   })
 )
+
+// ─── Importações 2.0 (João, 2026-12-07) ────────────────────────────────────
+// Controle completo das importações do grupo (procedimento de 13 etapas +
+// planilha "Controle de Importações" de ~/Downloads/importacoes): processo →
+// itens → pagamentos/câmbio → custos da DI (custo de entrada por peça) →
+// documentos → histórico. Setor único do grupo (sem escopo de empresa
+// ativa): empresaId diz de qual empresa é o processo (null = várias).
+// Convive com a tela antiga "Importações e nacionais" (compras_invoices).
+export const IMP_STATUS = [
+  'em_preparacao',
+  'cotacao',
+  'aguardando_aprovacao',
+  'aprovado',
+  'enviado_fornecedor',
+  'pedido_po',
+  'proforma_pi',
+  'sinal_pago',
+  'producao',
+  'inspecao',
+  'embarcado',
+  'em_transito',
+  'no_porto',
+  'desembaraco',
+  'recebido',
+  'cancelado',
+] as const
+
+export const impProcessos = sqliteTable(
+  'imp_processos',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    // "ODIN 017.26" — prefixo da empresa + sequência + ano (2 dígitos)
+    codigo: text('codigo').notNull(),
+    prefixo: text('prefixo').notNull(),
+    sequencia: integer('sequencia').notNull(),
+    ano: integer('ano').notNull(),
+    empresaId: integer('empresa_id').references(() => empresas.id, { onDelete: 'set null' }),
+    fornecedor: text('fornecedor'),
+    importador: text('importador'), // trading (ex.: IZE)
+    status: text('status', { enum: IMP_STATUS }).notNull().default('em_preparacao'),
+    statusDesde: text('status_desde').notNull().default(sql`(datetime('now'))`),
+    responsavelId: integer('responsavel_id').references(() => users.id, { onDelete: 'set null' }),
+    poPi: text('po_pi'),
+    numeroInvoice: text('numero_invoice'),
+    incoterm: text('incoterm', { enum: ['EXW', 'FOB', 'CFR', 'CIF', 'DDP'] }),
+    modal: text('modal', { enum: ['maritimo', 'aereo', 'rodoviario'] }).notNull().default('maritimo'),
+    valorFobUsd: real('valor_fob_usd'),
+    condicaoPagamento: text('condicao_pagamento'),
+    prazoProducaoDias: integer('prazo_producao_dias'),
+    // Datas YYYY-MM-DD
+    dataPedido: text('data_pedido'),
+    etdPrevisto: text('etd_previsto'),
+    etdReal: text('etd_real'),
+    etaPrevisto: text('eta_previsto'),
+    etaReal: text('eta_real'),
+    dataRecebimento: text('data_recebimento'),
+    freeTimeDias: integer('free_time_dias'),
+    container: text('container'),
+    bl: text('bl'),
+    navio: text('navio'),
+    portoOrigem: text('porto_origem'),
+    portoDestino: text('porto_destino'),
+    despachante: text('despachante'),
+    numeroDi: text('numero_di'),
+    dataDi: text('data_di'),
+    canal: text('canal', { enum: ['verde', 'amarelo', 'vermelho', 'cinza'] }),
+    observacoes: text('observacoes'),
+    // Última atualização da produção (cobrar a cada 15 dias)
+    producaoAtualizadaEm: text('producao_atualizada_em'),
+    aprovadoPor: integer('aprovado_por').references(() => users.id, { onDelete: 'set null' }),
+    aprovadoEm: text('aprovado_em'),
+    ajustePedido: text('ajuste_pedido'),
+    motivoCancelamento: text('motivo_cancelamento'),
+    criadoPor: integer('criado_por').references(() => users.id, { onDelete: 'set null' }),
+    deletedAt: text('deleted_at'),
+    createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
+    updatedAt: text('updated_at').notNull().default(sql`(datetime('now'))`),
+  },
+  (t) => ({
+    codigoUnico: uniqueIndex('imp_processos_codigo_unique').on(t.codigo),
+    statusIdx: index('idx_imp_processos_status').on(t.status),
+  })
+)
+
+export const impItens = sqliteTable(
+  'imp_itens',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    processoId: integer('processo_id').notNull().references(() => impProcessos.id, { onDelete: 'cascade' }),
+    // Pedido por fornecedor pode juntar itens de várias empresas
+    empresaId: integer('empresa_id').references(() => empresas.id, { onDelete: 'set null' }),
+    codigo: text('codigo'),
+    codigoSap: text('codigo_sap'),
+    descricao: text('descricao').notNull(),
+    ncm: text('ncm'),
+    quantidade: real('quantidade').notNull().default(0),
+    precoUnitUsd: real('preco_unit_usd').notNull().default(0),
+    custoEstimadoUnit: real('custo_estimado_unit'),
+    // Nº da invoice de onde o item veio (reimportar a mesma invoice troca só
+    // os itens dela; um processo pode ter várias invoices).
+    invoice: text('invoice'),
+    // Linha de frete/seguro que vem dentro da invoice (CIF): entra no valor
+    // aduaneiro, não é peça.
+    eFrete: integer('e_frete', { mode: 'boolean' }).notNull().default(false),
+    ordem: integer('ordem').notNull().default(0),
+    createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
+  },
+  (t) => ({ processoIdx: index('idx_imp_itens_processo').on(t.processoId) })
+)
+
+export const impPagamentos = sqliteTable(
+  'imp_pagamentos',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    processoId: integer('processo_id').notNull().references(() => impProcessos.id, { onDelete: 'cascade' }),
+    tipo: text('tipo', { enum: ['sinal', 'saldo', 'frete_internacional', 'impostos', 'despesas_brasil', 'outro'] }).notNull(),
+    moeda: text('moeda', { enum: ['USD', 'BRL'] }).notNull().default('USD'),
+    valor: real('valor').notNull(),
+    vencimento: text('vencimento'),
+    pago: integer('pago', { mode: 'boolean' }).notNull().default(false),
+    dataPagamento: text('data_pagamento'),
+    cambio: real('cambio'),
+    observacao: text('observacao'),
+    createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
+  },
+  (t) => ({ processoIdx: index('idx_imp_pagamentos_processo').on(t.processoId) })
+)
+
+// Uma linha por processo: extrato da DI/DUIMP + notas das despesas.
+export const impCustos = sqliteTable('imp_custos', {
+  processoId: integer('processo_id').primaryKey().references(() => impProcessos.id, { onDelete: 'cascade' }),
+  cambioDi: real('cambio_di'),
+  freteUsd: real('frete_usd'),
+  seguroUsd: real('seguro_usd'),
+  ii: real('ii'),
+  ipi: real('ipi'),
+  pis: real('pis'),
+  cofins: real('cofins'),
+  icms: real('icms'),
+  taxasPortuarias: real('taxas_portuarias'),
+  armazenagem: real('armazenagem'),
+  despachante: real('despachante'),
+  freteInterno: real('frete_interno'),
+  outras: real('outras'),
+  updatedAt: text('updated_at').notNull().default(sql`(datetime('now'))`),
+})
+
+export const impDocumentos = sqliteTable(
+  'imp_documentos',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    processoId: integer('processo_id').notNull().references(() => impProcessos.id, { onDelete: 'cascade' }),
+    tipo: text('tipo').notNull(),
+    nomeOriginal: text('nome_original').notNull(),
+    nomeArmazenado: text('nome_armazenado').notNull(),
+    tipoArquivo: text('tipo_arquivo'),
+    tamanho: integer('tamanho'),
+    enviadoPor: integer('enviado_por').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
+  },
+  (t) => ({ processoIdx: index('idx_imp_documentos_processo').on(t.processoId) })
+)
+
+export const impHistorico = sqliteTable(
+  'imp_historico',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    processoId: integer('processo_id').notNull().references(() => impProcessos.id, { onDelete: 'cascade' }),
+    userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+    tipo: text('tipo', { enum: ['status', 'edicao', 'comentario', 'aprovacao', 'documento', 'pagamento', 'custos', 'itens'] }).notNull(),
+    deStatus: text('de_status'),
+    paraStatus: text('para_status'),
+    texto: text('texto'),
+    createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
+  },
+  (t) => ({ processoIdx: index('idx_imp_historico_processo').on(t.processoId) })
+)

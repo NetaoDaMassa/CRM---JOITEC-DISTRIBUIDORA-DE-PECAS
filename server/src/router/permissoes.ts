@@ -54,6 +54,9 @@ export const FEATURES_ADMIN = [
   'compras_gestao',
   'compras_aprovar',
   'compras_relatorios',
+  // Importações 2.0 (João, 2026-12-07): opera / aprova (dono).
+  'importacoes',
+  'importacoes_aprovar',
   'lixeira',
   'configuracoes',
   'backup',
@@ -317,6 +320,9 @@ export const FEATURES_VENDEDOR = [
   'compras_gestao',
   'compras_aprovar',
   'compras_relatorios',
+  // Importações 2.0 — mesmas chaves de FEATURES_ADMIN.
+  'importacoes',
+  'importacoes_aprovar',
   // Chat Grupo Odin — mesma chave de FEATURES_ADMIN acima.
   'chat',
 ] as const
