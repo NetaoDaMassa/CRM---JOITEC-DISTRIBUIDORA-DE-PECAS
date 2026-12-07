@@ -1429,6 +1429,13 @@
       "when": 1795880600000,
       "tag": "0203_pedidos_credito_proposta",
       "breakpoints": true
+    },
+    {
+      "idx": 204,
+      "version": "6",
+      "when": 1795880700000,
+      "tag": "0204_agenda_convites_salas",
+      "breakpoints": true
     }
   ]
 }

@@ -35,6 +35,8 @@ import AdminBackup from './pages/admin/Backup'
 import AdminMetas from './pages/admin/Metas'
 import AdminKanban from './pages/admin/Kanban'
 import AdminCalendario from './pages/admin/Calendario'
+import MinhaAgenda from './pages/MinhaAgenda'
+import SalasReuniao from './pages/SalasReuniao'
 import AdminPermissoes from './pages/admin/Permissoes'
 import AdminAcessos from './pages/admin/Acessos'
 import AdminFuncoes from './pages/admin/Funcoes'
@@ -63,7 +65,6 @@ import Negociacoes from './pages/admin/Negociacoes'
 
 import VendorDashboard from './pages/vendor/Dashboard'
 import VendorKanban from './pages/vendor/Kanban'
-import VendorCalendario from './pages/vendor/Calendario'
 import FilaHoje from './pages/vendor/FilaHoje'
 import SolicitarDesign from './pages/vendor/SolicitarDesign'
 import RequisicaoPosto from './pages/admin/RequisicaoPosto'
@@ -334,6 +335,8 @@ export default function App() {
           <Route path="admin/kanban" element={<AdminGuard><FeatureGuard feature="kanban"><AdminKanban /></FeatureGuard></AdminGuard>} />
           <Route path="admin/demandas" element={<AdminGuard><FeatureGuard feature="demandas"><Demandas /></FeatureGuard></AdminGuard>} />
           <Route path="admin/calendario" element={<AdminGuard><FeatureGuard feature="agenda"><AdminCalendario /></FeatureGuard></AdminGuard>} />
+          <Route path="admin/minha-agenda" element={<AdminGuard><MinhaAgenda /></AdminGuard>} />
+          <Route path="admin/salas-reuniao" element={<AdminGuard><SalasReuniao /></AdminGuard>} />
           <Route path="admin/clientes" element={<AdminGuard><FeatureGuard feature="clientes"><Clientes /></FeatureGuard></AdminGuard>} />
           <Route path="admin/boletos-carteira" element={<AdminGuard><BoletosCarteira /></AdminGuard>} />
           <Route path="admin/conferencia-sap" element={<AdminGuard><ConferenciaSap /></AdminGuard>} />
@@ -468,7 +471,8 @@ export default function App() {
           <Route path="vendedor/relatorios/:slug" element={<DetalheRelatorio />} />
           <Route path="vendedor/banco-clientes" element={<AdminBancoClientes />} />
           <Route path="vendedor/faturamento-geral" element={<FaturamentoGeral />} />
-          <Route path="vendedor/calendario" element={<VendorCalendario />} />
+          <Route path="vendedor/calendario" element={<MinhaAgenda />} />
+          <Route path="vendedor/salas-reuniao" element={<SalasReuniao />} />
           <Route path="vendedor/solicitar-design" element={<SolicitarDesign />} />
           <Route path="vendedor/pedir-marketing" element={<PedirMarketing />} />
           <Route path="vendedor/cartao-credito" element={<CartaoCredito />} />

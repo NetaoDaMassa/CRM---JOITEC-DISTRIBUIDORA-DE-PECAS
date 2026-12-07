@@ -12,7 +12,15 @@ import LegendaIcones from './LegendaIcones'
 const TIPO_LABEL: Record<string, string> = { ligacao: 'Ligação', visita: 'Visita', reuniao: 'Reunião', outro: 'Outro' }
 const TIPO_ICONE: Record<string, string> = { ligacao: '📞', visita: '🚗', reuniao: '🤝', outro: '📌' }
 const DIAS_SEMANA = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb']
-const RECORRENCIA_LABEL: Record<string, string> = { nenhuma: 'Não repetir', diaria: 'Todo dia', semanal: 'Toda semana', quinzenal: 'A cada 2 semanas', mensal: 'Todo mês' }
+const RECORRENCIA_LABEL: Record<string, string> = {
+  nenhuma: 'Não repetir',
+  diaria: 'Todo dia',
+  dias_uteis: 'Todo dia útil (seg a sex)',
+  semanal: 'Toda semana',
+  quinzenal: 'A cada 2 semanas',
+  mensal: 'Todo mês (mesmo dia)',
+  mensal_semana: 'Todo mês (ex: toda 1ª segunda)',
+}
 
 type Modo = 'mes' | 'semana' | 'dia'
 type Compromisso = {
@@ -25,6 +33,18 @@ type Compromisso = {
   recorrenciaGrupoId: number | null
   cliente: { id: number; razaoSocial: string } | null
   vendedor: { id: number; name: string } | null
+  duracaoMin?: number
+  sala?: { id: number; nome: string } | null
+  participantes?: { userId: number; resposta: string; user: { id: number; name: string } | null }[]
+}
+
+const RESPOSTA_ICONE: Record<string, string> = { sim: '✅', nao: '❌', talvez: '❔', pendente: '⏳' }
+const RESPOSTA_LABEL: Record<string, string> = { sim: 'Vou', nao: 'Não vou', talvez: 'Talvez', pendente: 'Sem resposta' }
+
+function horaFim(dataHora: string, duracaoMin: number): string {
+  const d = new Date(dataHora.replace(' ', 'T') + 'Z')
+  d.setMinutes(d.getMinutes() + duracaoMin)
+  return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
 }
 
 function chaveData(d: Date): string {
@@ -81,6 +101,9 @@ function CompromissoCard({
   onExcluir,
   onDragStart,
   compacto,
+  meuId,
+  onResponder,
+  onEditar,
 }: {
   c: Compromisso
   mostrarVendedor: boolean
@@ -88,27 +111,69 @@ function CompromissoCard({
   onExcluir: (escopo: 'somente_este' | 'futuros' | 'todos') => void
   onDragStart: (e: React.DragEvent) => void
   compacto?: boolean
+  meuId?: number
+  onResponder?: (resposta: 'sim' | 'nao' | 'talvez', escopo: 'somente_este' | 'futuros') => void
+  onEditar?: () => void
 }) {
   const [confirmandoExclusao, setConfirmandoExclusao] = useState(false)
+  // Convidado (não foi quem marcou): só responde, não mexe.
+  const souConvidado = !!meuId && !!c.vendedor && c.vendedor.id !== meuId && (c.participantes ?? []).some((p) => p.userId === meuId)
+  const minhaResposta = souConvidado ? c.participantes!.find((p) => p.userId === meuId)!.resposta : null
+  const participantes = c.participantes ?? []
 
   return (
     <div
-      draggable
-      onDragStart={onDragStart}
-      className={`rounded-lg border p-2 text-sm cursor-grab active:cursor-grabbing ${
-        c.concluido ? 'border-dark-700 opacity-50' : 'border-dark-600'
+      draggable={!souConvidado}
+      onDragStart={souConvidado ? undefined : onDragStart}
+      className={`rounded-lg border p-2 text-sm ${souConvidado ? '' : 'cursor-grab active:cursor-grabbing'} ${
+        c.concluido || minhaResposta === 'nao' ? 'border-dark-700 opacity-50' : souConvidado ? 'border-purple-600/50 bg-purple-950/10' : 'border-dark-600'
       }`}
     >
       <div className={compacto ? 'space-y-1' : 'flex items-start justify-between gap-2'}>
         <div className="min-w-0">
           <p className={`text-dark-100 font-medium ${compacto ? 'truncate' : ''}`}>
-            {TIPO_ICONE[c.tipo]} {horaLocal(c.dataHora)} · {c.titulo}
+            {TIPO_ICONE[c.tipo]} {horaLocal(c.dataHora)}
+            {c.duracaoMin ? `–${horaFim(c.dataHora, c.duracaoMin)}` : ''} · {c.titulo}
           </p>
+          {c.sala && <p className="text-xs text-amber-300 truncate">🚪 {c.sala.nome}</p>}
           {c.cliente && <p className="text-xs text-dark-400 truncate">Cliente: {c.cliente.razaoSocial}</p>}
-          {c.vendedor && mostrarVendedor && <p className="text-xs text-dark-400 truncate">Vendedor: {c.vendedor.name}</p>}
+          {souConvidado && c.vendedor && <p className="text-xs text-purple-300 truncate">Convite de {c.vendedor.name}</p>}
+          {c.vendedor && mostrarVendedor && !souConvidado && <p className="text-xs text-dark-400 truncate">Marcado por: {c.vendedor.name}</p>}
+          {participantes.length > 0 && !compacto && (
+            <p className="text-xs text-dark-400 mt-0.5">
+              👥{' '}
+              {participantes.map((p, i) => (
+                <span key={p.userId} title={RESPOSTA_LABEL[p.resposta]}>
+                  {i > 0 && ', '}
+                  {RESPOSTA_ICONE[p.resposta]} {p.user?.name ?? ''}
+                </span>
+              ))}
+            </p>
+          )}
+          {participantes.length > 0 && compacto && <p className="text-xs text-dark-400">👥 {participantes.length}</p>}
           {!compacto && c.descricao && <p className="text-xs text-dark-300 mt-1">{c.descricao}</p>}
         </div>
+        {souConvidado ? (
+          <div className={compacto ? 'flex flex-wrap gap-1 text-xs' : 'flex shrink-0 flex-col items-end gap-1 text-xs'}>
+            {(['sim', 'talvez', 'nao'] as const).map((r) => (
+              <button
+                key={r}
+                onClick={() => onResponder?.(r, c.recorrenciaGrupoId ? 'futuros' : 'somente_este')}
+                className={`whitespace-nowrap rounded px-1.5 py-0.5 ${
+                  minhaResposta === r ? 'bg-purple-600/40 text-purple-100' : 'text-purple-300 hover:text-purple-100'
+                }`}
+              >
+                {RESPOSTA_ICONE[r]} {RESPOSTA_LABEL[r]}
+              </button>
+            ))}
+          </div>
+        ) : (
         <div className={compacto ? 'flex flex-wrap gap-2 text-xs' : 'flex shrink-0 gap-2 text-xs'}>
+          {onEditar && !c.concluido && (
+            <button onClick={onEditar} className="text-blue-400 hover:text-blue-300">
+              Editar
+            </button>
+          )}
           {!c.concluido && (
             <button onClick={onConcluir} className="text-green-400 hover:text-green-300">
               Concluir
@@ -133,6 +198,7 @@ function CompromissoCard({
             </button>
           )}
         </div>
+        )}
       </div>
     </div>
   )
@@ -149,6 +215,7 @@ export default function CalendarBoard({ vendedorId }: { vendedorId?: number }) {
   const [dataRef, setDataRef] = useState(() => new Date())
   const [diaSelecionado, setDiaSelecionado] = useState<string>(chaveData(new Date()))
   const [novoAberto, setNovoAberto] = useState(false)
+  const [editando, setEditando] = useState<Compromisso | null>(null)
   const [arrastandoSobre, setArrastandoSobre] = useState<string | null>(null)
 
   const mesRef = new Date(dataRef.getFullYear(), dataRef.getMonth(), 1)
@@ -228,6 +295,16 @@ export default function CalendarBoard({ vendedorId }: { vendedorId?: number }) {
     },
     onError: (err) => toast.error(err.message),
   })
+
+  const responderMut = trpc.compromissos.responder.useMutation({
+    onSuccess(_d, v) {
+      toast.success(v.escopo === 'futuros' ? 'Resposta enviada (vale pra toda a série)' : 'Resposta enviada')
+      invalidarTudo()
+      utils.compromissos.convitesPendentes.invalidate()
+    },
+    onError: (err) => toast.error(err.message),
+  })
+  const { data: convitesPendentes } = trpc.compromissos.convitesPendentes.useQuery()
 
   const atualizarMut = trpc.compromissos.atualizar.useMutation({
     onSuccess: invalidarTudo,
@@ -319,6 +396,31 @@ export default function CalendarBoard({ vendedorId }: { vendedorId?: number }) {
         </div>
       </div>
 
+      {!!convitesPendentes?.length && (vendedorId === undefined || vendedorId === user?.id) && (
+        <div className="rounded-xl border border-purple-600/40 bg-purple-950/20 p-3 space-y-2">
+          <p className="text-sm font-semibold text-purple-200">📨 {convitesPendentes.length} convite(s) esperando sua resposta</p>
+          {convitesPendentes.slice(0, 5).map((cv) => (
+            <div key={cv.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+              <span className="text-dark-200">
+                {new Date(cv.dataHora.replace(' ', 'T') + 'Z').toLocaleString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · <b>{cv.titulo}</b>{' '}
+                <span className="text-dark-400">— {cv.dono}{cv.recorrenciaGrupoId ? ' (repete)' : ''}</span>
+              </span>
+              <span className="flex gap-1 text-xs">
+                {(['sim', 'talvez', 'nao'] as const).map((r) => (
+                  <button
+                    key={r}
+                    onClick={() => responderMut.mutate({ id: cv.id, resposta: r, escopo: cv.recorrenciaGrupoId ? 'futuros' : 'somente_este' })}
+                    className="rounded px-2 py-1 bg-dark-800 text-purple-200 hover:bg-purple-700/40"
+                  >
+                    {RESPOSTA_ICONE[r]} {RESPOSTA_LABEL[r]}
+                  </button>
+                ))}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
       {modo === 'mes' && (
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-4 items-start">
           <div className="grid grid-cols-7 gap-1.5">
@@ -393,6 +495,9 @@ export default function CalendarBoard({ vendedorId }: { vendedorId?: number }) {
                   onConcluir={() => atualizarMut.mutate({ id: c.id, concluido: true })}
                   onExcluir={(escopo) => excluirMut.mutate({ id: c.id, escopo })}
                   onDragStart={(e) => e.dataTransfer.setData('text/plain', String(c.id))}
+                  meuId={user?.id}
+                  onResponder={(resposta, escopo) => responderMut.mutate({ id: c.id, resposta, escopo })}
+                  onEditar={() => setEditando(c as Compromisso)}
                 />
               ))}
               {(leadsPorDia.get(diaSelecionado) ?? []).map((l) => (
@@ -447,6 +552,9 @@ export default function CalendarBoard({ vendedorId }: { vendedorId?: number }) {
                     onConcluir={() => atualizarMut.mutate({ id: c.id, concluido: true })}
                     onExcluir={(escopo) => excluirMut.mutate({ id: c.id, escopo })}
                     onDragStart={(e) => e.dataTransfer.setData('text/plain', String(c.id))}
+                    meuId={user?.id}
+                    onResponder={(resposta, escopo) => responderMut.mutate({ id: c.id, resposta, escopo })}
+                    onEditar={() => setEditando(c as Compromisso)}
                   />
                 ))}
                 {(leadsPorDia.get(chave) ?? []).map((l) => (
@@ -492,6 +600,9 @@ export default function CalendarBoard({ vendedorId }: { vendedorId?: number }) {
                 onConcluir={() => atualizarMut.mutate({ id: c.id, concluido: true })}
                 onExcluir={(escopo) => excluirMut.mutate({ id: c.id, escopo })}
                 onDragStart={(e) => e.dataTransfer.setData('text/plain', String(c.id))}
+                meuId={user?.id}
+                onResponder={(resposta, escopo) => responderMut.mutate({ id: c.id, resposta, escopo })}
+                onEditar={() => setEditando(c as Compromisso)}
               />
             ))}
           {(leadsPorDia.get(dataInicio) ?? []).map((l) => (
@@ -510,14 +621,19 @@ export default function CalendarBoard({ vendedorId }: { vendedorId?: number }) {
         </div>
       )}
 
-      {novoAberto && (
+      {(novoAberto || editando) && (
         <NovoCompromissoModal
           diaSelecionado={modo === 'mes' ? diaSelecionado : dataInicio}
           vendedorId={vendedorId}
-          onClose={() => setNovoAberto(false)}
+          editando={editando ?? undefined}
+          onClose={() => {
+            setNovoAberto(false)
+            setEditando(null)
+          }}
           onCriado={() => {
             invalidarTudo()
             setNovoAberto(false)
+            setEditando(null)
           }}
         />
       )}
@@ -525,11 +641,29 @@ export default function CalendarBoard({ vendedorId }: { vendedorId?: number }) {
   )
 }
 
+const DURACOES = [
+  { value: '15', label: '15 min' },
+  { value: '30', label: '30 min' },
+  { value: '45', label: '45 min' },
+  { value: '60', label: '1 hora' },
+  { value: '90', label: '1h30' },
+  { value: '120', label: '2 horas' },
+  { value: '180', label: '3 horas' },
+  { value: '240', label: '4 horas' },
+  { value: '480', label: 'Dia todo (8h)' },
+]
+
+function utcParaLocal(dataHora: string): { data: string; hora: string } {
+  const d = new Date(dataHora.replace(' ', 'T') + 'Z')
+  return { data: chaveData(d), hora: `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }
+}
+
 export function NovoCompromissoModal({
   diaSelecionado,
   vendedorId,
   clienteIdFixo,
   clienteNomeFixo,
+  editando,
   onClose,
   onCriado,
 }: {
@@ -537,27 +671,58 @@ export function NovoCompromissoModal({
   vendedorId?: number
   clienteIdFixo?: number
   clienteNomeFixo?: string
+  editando?: Compromisso
   onClose: () => void
   onCriado: () => void
 }) {
-  const [tipo, setTipo] = useState('ligacao')
-  const [titulo, setTitulo] = useState('')
-  const [descricao, setDescricao] = useState('')
-  const [data, setData] = useState(diaSelecionado)
-  const [hora, setHora] = useState('09:00')
+  const { user } = useAuth()
+  const inicial = editando ? utcParaLocal(editando.dataHora) : null
+  const [tipo, setTipo] = useState(editando?.tipo ?? 'ligacao')
+  const [titulo, setTitulo] = useState(editando?.titulo ?? '')
+  const [descricao, setDescricao] = useState(editando?.descricao ?? '')
+  const [data, setData] = useState(inicial?.data ?? diaSelecionado)
+  const [hora, setHora] = useState(inicial?.hora ?? '09:00')
+  const [duracao, setDuracao] = useState(String(editando?.duracaoMin ?? 60))
+  const [salaId, setSalaId] = useState<string>(editando?.sala ? String(editando.sala.id) : '')
+  const [participantes, setParticipantes] = useState<number[]>(editando?.participantes?.map((p) => p.userId) ?? [])
+  const [buscaPessoa, setBuscaPessoa] = useState('')
   const [busca, setBusca] = useState('')
   const [clienteId, setClienteId] = useState<number | undefined>(clienteIdFixo)
   const [recorrencia, setRecorrencia] = useState('nenhuma')
   const [recorrenciaAte, setRecorrenciaAte] = useState('')
+  const [escopo, setEscopo] = useState<'somente_este' | 'futuros'>('somente_este')
 
   const { data: clientesEncontrados } = trpc.clientes.list.useQuery(
     { q: busca, pagina: 1, vendedorId },
-    { enabled: busca.length >= 2 }
+    { enabled: busca.length >= 2 && !editando }
+  )
+  const { data: salas } = trpc.compromissos.salas.listar.useQuery()
+  const { data: pessoas } = trpc.compromissos.pessoas.useQuery()
+  const donoId = editando?.vendedor?.id ?? vendedorId ?? user?.id
+
+  const dataHoraUtc = data && hora ? dataHoraLocalParaUtcString(data, hora) : ''
+  const { data: checagem } = trpc.compromissos.verificarHorario.useQuery(
+    { dataHora: dataHoraUtc, duracaoMin: Number(duracao), salaId: salaId ? Number(salaId) : null, participantesIds: participantes, ignorarId: editando?.id },
+    { enabled: !!dataHoraUtc && (!!salaId || participantes.length > 0) }
   )
 
+  const pessoasFiltradas = useMemo(() => {
+    const q = buscaPessoa.trim().toLowerCase()
+    if (q.length < 2) return []
+    return (pessoas ?? []).filter((p) => p.id !== donoId && !participantes.includes(p.id) && p.name.toLowerCase().includes(q)).slice(0, 8)
+  }, [buscaPessoa, pessoas, participantes, donoId])
+  const nomePessoa = (id: number) => pessoas?.find((p) => p.id === id)?.name ?? editando?.participantes?.find((p) => p.userId === id)?.user?.name ?? `#${id}`
+
   const criarMut = trpc.compromissos.criar.useMutation({
+    onSuccess: (r) => {
+      toast.success(r.ocorrencias > 1 ? `Série agendada (${r.ocorrencias} vezes)` : 'Compromisso agendado')
+      onCriado()
+    },
+    onError: (err) => toast.error(err.message),
+  })
+  const atualizarMut = trpc.compromissos.atualizar.useMutation({
     onSuccess: () => {
-      toast.success(recorrencia === 'nenhuma' ? 'Compromisso agendado' : 'Série de compromissos agendada')
+      toast.success('Compromisso atualizado')
       onCriado()
     },
     onError: (err) => toast.error(err.message),
@@ -566,12 +731,24 @@ export function NovoCompromissoModal({
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (!titulo.trim()) return toast.error('O título é obrigatório.')
-    if (recorrencia !== 'nenhuma' && !recorrenciaAte) return toast.error('Escolha até quando repetir.')
-    criarMut.mutate({
+    if (checagem?.sala) return toast.error('A sala já está ocupada nesse horário.')
+    const comum = {
       tipo: tipo as any,
       titulo,
       descricao: descricao || undefined,
-      dataHora: dataHoraLocalParaUtcString(data, hora),
+      duracaoMin: Number(duracao),
+      salaId: salaId ? Number(salaId) : null,
+      participantesIds: participantes,
+    }
+    if (editando) {
+      const mudouHora = dataHoraUtc !== editando.dataHora
+      atualizarMut.mutate({ id: editando.id, ...comum, ...(mudouHora ? { dataHora: dataHoraUtc } : {}), escopo: mudouHora ? 'somente_este' : escopo })
+      return
+    }
+    if (recorrencia !== 'nenhuma' && !recorrenciaAte) return toast.error('Escolha até quando repetir.')
+    criarMut.mutate({
+      ...comum,
+      dataHora: dataHoraUtc,
       clienteId,
       vendedorId,
       recorrencia: recorrencia as any,
@@ -584,13 +761,14 @@ export function NovoCompromissoModal({
       <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={onClose} />
       <form
         onSubmit={handleSubmit}
-        className="relative w-full max-w-md bg-dark-800 border border-dark-600 rounded-2xl shadow-2xl p-5 space-y-3 max-h-[90vh] overflow-y-auto"
+        className="relative w-full max-w-lg bg-dark-800 border border-dark-600 rounded-2xl shadow-2xl p-5 space-y-3 max-h-[90vh] overflow-y-auto"
       >
-        <h2 className="font-heading text-lg text-gold-400">Agendar compromisso</h2>
+        <h2 className="font-heading text-lg text-gold-400">{editando ? 'Editar compromisso' : 'Agendar compromisso'}</h2>
 
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-3 gap-2">
           <Input label="Data" type="date" value={data} onChange={(e) => setData(e.target.value)} />
           <Input label="Hora" type="time" value={hora} onChange={(e) => setHora(e.target.value)} />
+          <Select label="Duração" value={duracao} onChange={(e) => setDuracao(e.target.value)} options={DURACOES} />
         </div>
 
         <Select
@@ -600,14 +778,73 @@ export function NovoCompromissoModal({
           options={[
             { value: 'ligacao', label: 'Ligação' },
             { value: 'visita', label: 'Visita' },
-            { value: 'reuniao', label: 'Reunião' },
+            { value: 'reuniao', label: 'Reunião / feedback / treinamento' },
             { value: 'outro', label: 'Outro' },
           ]}
         />
 
-        <Input label="Título" value={titulo} onChange={(e) => setTitulo(e.target.value)} placeholder="Ligar de volta, visitar loja..." />
+        <Input label="Título" value={titulo} onChange={(e) => setTitulo(e.target.value)} placeholder="Feedback mensal, reunião do financeiro, treinamento..." />
 
-        {clienteIdFixo ? (
+        {/* Convidados — qualquer pessoa do grupo */}
+        <div className="flex flex-col gap-1">
+          <label className="text-sm text-dark-200 font-medium">Convidar pessoas (opcional)</label>
+          {participantes.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {participantes.map((id) => (
+                <span key={id} className="inline-flex items-center gap-1 rounded-full bg-purple-700/30 text-purple-100 text-xs px-2 py-0.5">
+                  {nomePessoa(id)}
+                  <button type="button" onClick={() => setParticipantes((l) => l.filter((x) => x !== id))} className="text-purple-300 hover:text-white">
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+          <Input value={buscaPessoa} onChange={(e) => setBuscaPessoa(e.target.value)} placeholder="Digite o nome da pessoa..." />
+          {pessoasFiltradas.length > 0 && (
+            <div className="max-h-40 overflow-y-auto border border-dark-600 rounded-lg">
+              {pessoasFiltradas.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => {
+                    setParticipantes((l) => [...l, p.id])
+                    setBuscaPessoa('')
+                  }}
+                  className="w-full text-left px-2 py-1.5 text-sm text-dark-200 hover:bg-dark-700"
+                >
+                  {p.name} <span className="text-xs text-dark-500">· {p.empresaNome}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {!!checagem?.ocupados.length && (
+            <p className="text-xs text-amber-300">
+              ⚠️ Já têm compromisso nesse horário: {checagem.ocupados.map((o) => `${o.nome} (${o.titulo})`).join(', ')}
+            </p>
+          )}
+        </div>
+
+        {/* Sala de reunião */}
+        <div className="flex flex-col gap-1">
+          <Select
+            label="Sala de reunião (opcional)"
+            value={salaId}
+            onChange={(e) => setSalaId(e.target.value)}
+            options={[{ value: '', label: 'Sem sala' }, ...(salas ?? []).map((sl) => ({ value: String(sl.id), label: sl.nome + (sl.local ? ` — ${sl.local}` : '') }))]}
+          />
+          {salaId && checagem?.sala && (
+            <p className="text-xs text-red-400">
+              🚫 Sala ocupada: {checagem.sala.titulo} ({checagem.sala.dono}) em {checagem.sala.quando}
+            </p>
+          )}
+          {salaId && checagem && !checagem.sala && <p className="text-xs text-green-400">✅ Sala livre nesse horário</p>}
+          {!salas?.length && <p className="text-[11px] text-dark-500">Nenhuma sala cadastrada ainda (o administrador cadastra em Salas de reunião).</p>}
+        </div>
+
+        {editando ? (
+          editando.cliente && <p className="text-sm text-dark-300">Cliente: <span className="font-medium text-dark-100">{editando.cliente.razaoSocial}</span></p>
+        ) : clienteIdFixo ? (
           <p className="text-sm text-dark-300">
             Cliente: <span className="font-medium text-dark-100">{clienteNomeFixo}</span>
           </p>
@@ -645,20 +882,34 @@ export function NovoCompromissoModal({
 
         <Textarea label="Descrição (opcional)" rows={2} value={descricao} onChange={(e) => setDescricao(e.target.value)} />
 
-        <div className="grid grid-cols-2 gap-2 pt-2 border-t border-dark-700">
-          <Select
-            label="Repetir"
-            value={recorrencia}
-            onChange={(e) => setRecorrencia(e.target.value)}
-            options={Object.entries(RECORRENCIA_LABEL).map(([value, label]) => ({ value, label }))}
-          />
-          {recorrencia !== 'nenhuma' && (
-            <Input label="Repetir até" type="date" min={data} value={recorrenciaAte} onChange={(e) => setRecorrenciaAte(e.target.value)} />
-          )}
-        </div>
+        {editando ? (
+          editando.recorrenciaGrupoId && (
+            <Select
+              label="Aplicar a mudança em"
+              value={escopo}
+              onChange={(e) => setEscopo(e.target.value as any)}
+              options={[
+                { value: 'somente_este', label: 'Só este dia' },
+                { value: 'futuros', label: 'Este e os próximos da série (exceto data/hora)' },
+              ]}
+            />
+          )
+        ) : (
+          <div className="grid grid-cols-2 gap-2 pt-2 border-t border-dark-700">
+            <Select
+              label="Repetir"
+              value={recorrencia}
+              onChange={(e) => setRecorrencia(e.target.value)}
+              options={Object.entries(RECORRENCIA_LABEL).map(([value, label]) => ({ value, label }))}
+            />
+            {recorrencia !== 'nenhuma' && (
+              <Input label="Repetir até" type="date" min={data} value={recorrenciaAte} onChange={(e) => setRecorrenciaAte(e.target.value)} />
+            )}
+          </div>
+        )}
 
         <div className="flex gap-2 pt-2">
-          <Button type="submit" loading={criarMut.isPending}>
+          <Button type="submit" loading={criarMut.isPending || atualizarMut.isPending}>
             Salvar
           </Button>
           <Button type="button" variant="secondary" onClick={onClose}>

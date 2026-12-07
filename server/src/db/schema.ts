@@ -1110,13 +1110,18 @@ export const compromissos = sqliteTable(
     // (funil_mensal por exemplo não é "virtual"). `recorrenciaGrupoId` liga
     // todas as ocorrências da mesma série (é o id da primeira ocorrência) —
     // só a primeira tem esse campo igual ao próprio id.
-    recorrencia: text('recorrencia', { enum: ['nenhuma', 'diaria', 'semanal', 'quinzenal', 'mensal'] }).notNull().default('nenhuma'),
+    recorrencia: text('recorrencia', { enum: ['nenhuma', 'diaria', 'dias_uteis', 'semanal', 'quinzenal', 'mensal', 'mensal_semana'] }).notNull().default('nenhuma'),
     recorrenciaGrupoId: integer('recorrencia_grupo_id'),
+    // Agenda com convidados + sala (0204): duração pra saber quando a sala
+    // fica livre de novo; sala opcional.
+    duracaoMin: integer('duracao_min').notNull().default(60),
+    salaId: integer('sala_id').references((): AnySQLiteColumn => salasReuniao.id, { onDelete: 'set null' }),
     createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
     updatedAt: text('updated_at').notNull().default(sql`(datetime('now'))`),
     deletedAt: text('deleted_at'),
   },
   (t) => ({
+    salaDataIdx: index('idx_compromissos_sala_data').on(t.salaId, t.dataHora),
     // Toda navegação do calendário (mês/semana/dia) filtra por vendedor +
     // intervalo de data — sem índice composto isso varria a tabela inteira
     // a cada troca de mês/semana.
@@ -2425,9 +2430,45 @@ export const notificationsRelations = relations(notifications, ({ one }) => ({
   cliente: one(clientes, { fields: [notifications.clienteId], references: [clientes.id] }),
 }))
 
-export const compromissosRelations = relations(compromissos, ({ one }) => ({
+// Salas de reunião do grupo (0204) — reservadas pela agenda, sem choque de horário.
+export const salasReuniao = sqliteTable('salas_reuniao', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  nome: text('nome').notNull(),
+  local: text('local'),
+  capacidade: integer('capacidade'),
+  ativo: integer('ativo', { mode: 'boolean' }).notNull().default(true),
+  createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
+})
+
+// Convidados de um compromisso (0204). O dono continua sendo
+// compromissos.vendedorId; o convidado vê na agenda dele e responde.
+export const compromissoParticipantes = sqliteTable(
+  'compromisso_participantes',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    compromissoId: integer('compromisso_id').notNull().references(() => compromissos.id, { onDelete: 'cascade' }),
+    userId: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    resposta: text('resposta', { enum: ['pendente', 'sim', 'nao', 'talvez'] }).notNull().default('pendente'),
+    respondidoEm: text('respondido_em'),
+    notificado: integer('notificado', { mode: 'boolean' }).notNull().default(false),
+    createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
+  },
+  (t) => ({
+    uq: uniqueIndex('uq_compromisso_participante').on(t.compromissoId, t.userId),
+    userIdx: index('idx_compromisso_participantes_user').on(t.userId),
+  })
+)
+
+export const compromissoParticipantesRelations = relations(compromissoParticipantes, ({ one }) => ({
+  compromisso: one(compromissos, { fields: [compromissoParticipantes.compromissoId], references: [compromissos.id] }),
+  user: one(users, { fields: [compromissoParticipantes.userId], references: [users.id] }),
+}))
+
+export const compromissosRelations = relations(compromissos, ({ one, many }) => ({
   vendedor: one(users, { fields: [compromissos.vendedorId], references: [users.id] }),
   cliente: one(clientes, { fields: [compromissos.clienteId], references: [clientes.id] }),
+  sala: one(salasReuniao, { fields: [compromissos.salaId], references: [salasReuniao.id] }),
+  participantes: many(compromissoParticipantes),
 }))
 
 export const devolucaoChamadosRelations = relations(devolucaoChamados, ({ one, many }) => ({

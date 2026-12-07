@@ -43,7 +43,7 @@ export default function LembretesCompromisso() {
       notif.onclick = () => {
         window.focus()
         const basePath = user?.role === 'admin' ? '/admin' : '/vendedor'
-        navigate(`${basePath}/calendario`)
+        navigate(user?.role === 'admin' ? '/admin/minha-agenda' : '/vendedor/calendario')
         notif.close()
       }
       marcarMut.mutate({ id: c.id })

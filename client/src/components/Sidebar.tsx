@@ -4,7 +4,7 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard, Users, BarChart3, FileClock, PackageCheck, Medal, UsersRound, Truck, MousePointerClick,
   KanbanSquare, LogOut, ArrowRightLeft, Trash2,
-  Sun, Moon, Target, Settings, Tv, Goal, MonitorSmartphone, DatabaseBackup, CalendarDays, MessageSquareText, ListChecks, Megaphone, Send, Landmark, Wrench, Search, CheckSquare, Palette, Wallet, Banknote, Ship, ShieldCheck, Receipt, RotateCcw, Cog, PackageSearch, Briefcase, Contact, MessageCircle, Smartphone, Activity, UserPlus, MapPin,
+  Sun, Moon, Target, DoorOpen, CalendarClock, Settings, Tv, Goal, MonitorSmartphone, DatabaseBackup, CalendarDays, MessageSquareText, ListChecks, Megaphone, Send, Landmark, Wrench, Search, CheckSquare, Palette, Wallet, Banknote, Ship, ShieldCheck, Receipt, RotateCcw, Cog, PackageSearch, Briefcase, Contact, MessageCircle, Smartphone, Activity, UserPlus, MapPin,
   ChevronDown, ChevronLeft, Folder, Layers, Package, FileText, Store, Warehouse, MapPinned, Settings2, ClipboardList, FileSpreadsheet, Handshake, Zap, X, Fuel, Building2, CreditCard, Instagram, Mail, Unlock, QrCode, Link2, BadgePercent, FolderLock, BellRing, FlaskConical,
   PiggyBank, CircleDollarSign, Gauge, CalendarRange, BookUser, BookOpen, Radar, Columns3, PieChart, ChartColumnDecreasing, TrendingUp, TrendingDown, FileBarChart, BadgeCheck, ClipboardCheck, UserX, HandCoins, BadgeDollarSign, Timer, ShoppingCart, ShoppingBag, PackageOpen, ScrollText, MonitorPlay, NotebookText, KeyRound, Scale, PhoneCall, UserRoundPlus, UserCheck,
   Shuffle, Clapperboard, HardHat,
@@ -56,7 +56,7 @@ const EMPRESAS_ANALYTICS_MARKETING = ['joitec', 'odin-tubos', 'odin-compressores
 // 'boletos_carteira' (2026-10-30): cada vendedor só vê os boletos dos
 // próprios clientes, então fica liberado pra todos (Joitec e Odin Tubos).
 // 'conferencia_sap' (2026-10-30): idem — o vendedor só vê as próprias vendas.
-export const FEATURES_SEMPRE_LIBERADAS = new Set(['arquivos', 'boletos_carteira', 'conferencia_sap', 'chat', 'minhas_ligacoes', 'servicos'])
+export const FEATURES_SEMPRE_LIBERADAS = new Set(['minha_agenda', 'arquivos', 'boletos_carteira', 'conferencia_sap', 'chat', 'minhas_ligacoes', 'servicos'])
 // Piloto do financeiro (2026-11-16): o item com essa chave aparece só pra
 // quem está no piloto (Piloto do financeiro, superAdmin edita).
 const FEATURES_DO_PILOTO = new Set(['pedir_link_pagamento'])
@@ -95,7 +95,10 @@ export const ADMIN_LINKS = [
   { to: '/admin/servicos', label: 'Serviços', icon: HardHat, somenteEmpresas: ['compretec-loja-fisica'], feature: 'servicos' },
   { to: '/admin/demandas', label: 'Demandas', icon: ClipboardList, feature: 'demandas' },
   { to: '/admin/pos-venda', label: 'Fila de Pós-venda', icon: Wrench, somenteEmpresa: SO_ODIN_COMPRESSORES, feature: 'pos_venda' },
-  { to: '/admin/calendario', label: 'Agenda', icon: CalendarDays, feature: 'agenda' },
+  // Agenda pessoal + salas (João, 2026-12-07) — liberado pra todos.
+  { to: '/admin/minha-agenda', label: 'Minha agenda', icon: CalendarDays, feature: 'minha_agenda' },
+  { to: '/admin/salas-reuniao', label: 'Salas de reunião', icon: DoorOpen, feature: 'minha_agenda' },
+  { to: '/admin/calendario', label: 'Agenda da equipe', icon: CalendarClock, feature: 'agenda' },
   { to: '/admin/clientes', label: 'Clientes', icon: BookUser, feature: 'clientes' },
   { to: '/admin/boletos-carteira', label: 'Boletos da carteira', icon: FileClock, somenteEmpresas: ['joitec', 'odin-tubos', 'odin-compressores'], feature: 'boletos_carteira' },
   { to: '/admin/conferencia-sap', label: 'Conferência SAP × CRM', icon: Scale, somenteEmpresas: ['joitec', 'odin-tubos', 'joitec-automacao'], feature: 'conferencia_sap' },
@@ -268,7 +271,9 @@ export const VENDOR_LINKS = [
   // SLUGS_SERVICOS em server/src/lib/servicos.ts).
   { to: '/vendedor/servicos', label: 'Serviços', icon: HardHat, somenteEmpresas: ['compretec-loja-fisica'], feature: 'servicos' },
   { to: '/vendedor/demandas', label: 'Demandas', icon: ClipboardList, feature: 'demandas' },
-  { to: '/vendedor/calendario', label: 'Minha Agenda', icon: CalendarDays, feature: 'agenda' },
+  // Minha agenda pra todos (João, 2026-12-07) — antes dependia de 'agenda'.
+  { to: '/vendedor/calendario', label: 'Minha agenda', icon: CalendarDays, feature: 'minha_agenda' },
+  { to: '/vendedor/salas-reuniao', label: 'Salas de reunião', icon: DoorOpen, feature: 'minha_agenda' },
   { to: '/vendedor/clientes', label: 'Meus Clientes', icon: BookUser, feature: 'clientes' },
   { to: '/vendedor/boletos-carteira', label: 'Boletos da minha carteira', icon: FileClock, somenteEmpresas: ['joitec', 'odin-tubos', 'odin-compressores'], feature: 'boletos_carteira' },
   { to: '/vendedor/conferencia-sap', label: 'Conferência SAP × CRM', icon: Scale, somenteEmpresas: ['joitec', 'odin-tubos', 'joitec-automacao'], feature: 'conferencia_sap' },
