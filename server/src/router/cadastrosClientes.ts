@@ -180,6 +180,15 @@ async function vendedorSapDe(userId: number | null): Promise<number | null> {
   return achado ? Number(achado[0]) : null
 }
 
+// Gestor/admin (ex.: Agatta na Odin Compressores) escolhe pra qual vendedor
+// vai a carteira — João, 2026-12-07. Precisa ser usuário ativo da empresa.
+async function vendedorEscolhido(ctx: { veTudo: boolean; empresaId: number }, vendedorId: number | undefined): Promise<number | null> {
+  if (vendedorId == null || !ctx.veTudo) return null
+  const u = await db.query.users.findFirst({ where: and(eq(users.id, vendedorId), eq(users.empresaId, ctx.empresaId), eq(users.isActive, true)), columns: { id: true } })
+  if (!u) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Vendedor escolhido não é desta empresa' })
+  return u.id
+}
+
 async function acharLinha(id: number, empresaId?: number) {
   const l = await db.query.cadastrosClientesSap.findFirst({ where: eq(cadastrosClientesSap.id, id) })
   if (!l || (empresaId != null && l.empresaId !== empresaId)) throw new TRPCError({ code: 'NOT_FOUND', message: 'Cadastro não encontrado' })
@@ -313,6 +322,7 @@ function resumo(l: Linha, nomes: Map<number, string>, empresasNome?: Map<number,
     documento: d.pessoa === 'juridica' ? d.cnpj : d.cpf,
     cidade: [d.cobranca.cidade, d.cobranca.uf].filter(Boolean).join(' / '),
     vendedor: l.vendedorId ? nomes.get(l.vendedorId) ?? '—' : '—',
+    vendedorId: l.vendedorId,
     empresa: empresasNome?.get(l.empresaId) ?? null,
     motivoDevolucao: l.motivoDevolucao,
     erroSap: l.erroSap,
@@ -388,7 +398,18 @@ export const cadastrosClientesRouter = router({
     const incompleto = formasR === TEMPO_ESGOTADO || sapR === TEMPO_ESGOTADO
     const formas = formasR === TEMPO_ESGOTADO ? [] : formasR
     const sap = sapR === TEMPO_ESGOTADO ? { segmentos: [], territorios: [], vendedores: [] as { v: number; l: string }[] } : sapR
-    return { ...OPCOES, ...l, ...sap, formas, incompleto, vendedorTemSap: vendSap != null, vendedorSap: vendSap, filialPadrao: ctx.filial, veTudo: ctx.veTudo }
+    // Lista de vendedores da empresa (só pra gestor/admin escolher a carteira),
+    // com o código do vendedor no SAP de cada um (preenche o Resp. comercial).
+    let vendedoresCrm: { id: number; nome: string; sap: number | null }[] = []
+    if (ctx.veTudo) {
+      const [us, ligados] = await Promise.all([
+        db.select({ id: users.id, nome: users.name }).from(users).where(and(eq(users.empresaId, ctx.empresaId), eq(users.isActive, true))),
+        vendedoresLigados(),
+      ])
+      const sapDe = new Map(Object.entries(ligados).map(([cod, uid]) => [uid, Number(cod)]))
+      vendedoresCrm = us.map((u) => ({ id: u.id, nome: u.nome, sap: sapDe.get(u.id) ?? null })).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
+    }
+    return { ...OPCOES, ...l, ...sap, formas, incompleto, vendedorTemSap: vendSap != null, vendedorSap: vendSap, filialPadrao: ctx.filial, veTudo: ctx.veTudo, vendedoresCrm, meuId: ctx.user.id }
   }),
 
   // CEP → rua/bairro/cidade/UF.
@@ -495,7 +516,8 @@ export const cadastrosClientesRouter = router({
   // Banco SAP de Cadastros (João, 2026-12-03): o CNPJ já foi cadastrado no
   // SAP por outra empresa do grupo → o vendedor puxa para a carteira dele nesta
   // empresa (não cria outro no SAP). Só cliente ativo (já aprovado pela Isa).
-  puxarDoBancoSap: cadastroProcedure.input(z.object({ pessoa: z.enum(['juridica', 'fisica']), documento: z.string() })).mutation(async ({ ctx, input }) => {
+  puxarDoBancoSap: cadastroProcedure.input(z.object({ pessoa: z.enum(['juridica', 'fisica']), documento: z.string(), vendedorId: z.number().int().optional() })).mutation(async ({ ctx, input }) => {
+    const escolhido = await vendedorEscolhido(ctx, input.vendedorId)
     const doc = so(input.documento)
     if (input.pessoa === 'juridica' ? !cnpjValido(doc) : !cpfValido(doc)) throw new TRPCError({ code: 'BAD_REQUEST', message: input.pessoa === 'juridica' ? 'CNPJ inválido' : 'CPF inválido' })
     if (!sapConfigurado()) throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'SAP não configurado' })
@@ -504,7 +526,7 @@ export const cadastrosClientesRouter = router({
     if (noSap.tipo !== 'cliente') throw new TRPCError({ code: 'BAD_REQUEST', message: `${noSap.codigo} está como Lead no SAP. Fale com a Isa para transformar em cliente.` })
     if (!noSap.ativo) throw new TRPCError({ code: 'BAD_REQUEST', message: `${noSap.codigo} ainda está esperando aprovação do financeiro.` })
     try {
-      const r = await cadastrarClienteSap(noSap.codigo, ctx.empresaId, ctx.user.role === 'admin' && !ctx.user.superAdmin ? null : ctx.user.id, ctx.user.id)
+      const r = await cadastrarClienteSap(noSap.codigo, ctx.empresaId, escolhido ?? (ctx.user.role === 'admin' && !ctx.user.superAdmin ? null : ctx.user.id), ctx.user.id)
       await registrarAuditoria({ tabela: 'clientes', registroId: r.id, acao: 'criar', alteradoPor: ctx.user.id, campo: 'origem', valorNovo: `Puxado do Banco SAP de Cadastros (${r.codigo})` })
       return r
     } catch (e) {
@@ -574,14 +596,20 @@ export const cadastrosClientesRouter = router({
   }),
 
   salvar: cadastroProcedure
-    .input(z.object({ id: z.number().int().optional(), clienteId: z.number().int().optional(), propostaId: z.number().int().optional(), dados: dadosSchema }))
+    .input(z.object({ id: z.number().int().optional(), clienteId: z.number().int().optional(), propostaId: z.number().int().optional(), dados: dadosSchema, vendedorId: z.number().int().optional() }))
     .mutation(async ({ ctx, input }) => {
       const dados = JSON.stringify(input.dados)
+      const escolhido = await vendedorEscolhido(ctx, input.vendedorId)
       if (input.id) {
         const l = await acharLinha(input.id, ctx.empresaId)
         await podeMexer(l, ctx)
         if (l.status === 'aguardando' || l.status === 'aprovado') throw new TRPCError({ code: 'BAD_REQUEST', message: l.status === 'aprovado' ? 'Cadastro já aprovado' : 'Cadastro esperando o financeiro — não dá pra mudar agora' })
-        await db.update(cadastrosClientesSap).set({ dados, updatedAt: agoraSqlite() }).where(eq(cadastrosClientesSap.id, l.id))
+        // Troca de vendedor só antes de ir ao SAP (depois o cliente já está na carteira).
+        const trocar = escolhido != null && escolhido !== l.vendedorId && !l.cardCode
+        await db
+          .update(cadastrosClientesSap)
+          .set({ dados, ...(trocar ? { vendedorId: escolhido, historico: comHistorico(l, ctx.user.name, 'Escolheu o vendedor', (await nomesUsuarios([escolhido])).get(escolhido) ?? '') } : {}), updatedAt: agoraSqlite() })
+          .where(eq(cadastrosClientesSap.id, l.id))
         return { id: l.id }
       }
       if (input.clienteId) {
@@ -606,7 +634,7 @@ export const cadastrosClientesRouter = router({
       }
       const [nova] = await db
         .insert(cadastrosClientesSap)
-        .values({ empresaId: ctx.empresaId, vendedorId: ctx.user.id, clienteId: input.clienteId ?? null, dados, historico: JSON.stringify([{ em: agoraSqlite(), por: ctx.user.name, acao: 'Começou o cadastro' }]) })
+        .values({ empresaId: ctx.empresaId, vendedorId: escolhido ?? ctx.user.id, clienteId: input.clienteId ?? null, dados, historico: JSON.stringify([{ em: agoraSqlite(), por: ctx.user.name, acao: 'Começou o cadastro' }]) })
         .returning({ id: cadastrosClientesSap.id })
       return { id: nova.id }
     }),

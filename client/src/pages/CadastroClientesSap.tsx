@@ -770,6 +770,8 @@ function Editor({ id, clienteId, propostaId = null, onFechar, onCriado }: { id: 
   const [aba, setAba] = useState<(typeof ABAS)[number]['v']>('fiscal')
   const [enderecoAba, setEnderecoAba] = useState<'cobranca' | 'entrega'>('cobranca')
   const [aviso, setAviso] = useState<{ tipo: 'erro' | 'info'; texto: string }[]>([])
+  // Gestor/admin escolhe pra qual vendedor vai a carteira (João, 2026-12-07 — Agatta).
+  const [vendedorId, setVendedorId] = useState<number | null>(null)
   // Banco SAP de Cadastros (João, 2026-12-03): o CNPJ já tem cadastro no SAP
   // (feito por outra empresa do grupo) → não cadastra de novo, puxa de lá.
   const [banco, setBanco] = useState<{ codigo: string; nome: string; podePuxar: boolean; motivo: string } | null>(null)
@@ -787,6 +789,7 @@ function Editor({ id, clienteId, propostaId = null, onFechar, onCriado }: { id: 
     if (id != null && existente.data) {
       const x = { ...VAZIO, ...(existente.data.dados as Dados) }
       x.anexos = x.anexos ?? []
+      setVendedorId(existente.data.vendedorId ?? null)
       setD({ ...x, contatos: contatosDe(x) })
       setCarregado(true)
     } else if (id == null && clienteId != null && doCliente.data) {
@@ -926,7 +929,7 @@ function Editor({ id, clienteId, propostaId = null, onFechar, onCriado }: { id: 
   const excluir = trpc.cadastrosClientes.excluir.useMutation()
 
   const gravar = async () => {
-    const r = await salvar.mutateAsync({ id: id ?? undefined, clienteId: id == null ? clienteId ?? undefined : undefined, propostaId: id == null && clienteId == null ? propostaId ?? undefined : undefined, dados: d })
+    const r = await salvar.mutateAsync({ id: id ?? undefined, clienteId: id == null ? clienteId ?? undefined : undefined, propostaId: id == null && clienteId == null ? propostaId ?? undefined : undefined, dados: d, vendedorId: vendedorId ?? undefined })
     utils.cadastrosClientes.meus.invalidate()
     utils.cadastrosClientes.analise.invalidate()
     return r.id
@@ -1051,6 +1054,21 @@ function Editor({ id, clienteId, propostaId = null, onFechar, onCriado }: { id: 
           <Input label="Nome fantasia" value={d.fantasia} disabled={travado} onChange={(e) => set('fantasia', e.target.value)} />
           <Select label="Grupo do cliente" value={d.grupoCliente} disabled={travado} onChange={(e) => set('grupoCliente', Number(e.target.value))} options={op.gruposCliente.map((g) => ({ value: g.v, label: g.l }))} />
           <Input label="Última consulta Serasa" type="date" value={d.ultimaConsultaSerasa} disabled={travado} onChange={(e) => set('ultimaConsultaSerasa', e.target.value)} />
+          {op.veTudo && op.vendedoresCrm.length > 0 && !(id == null && propostaId != null) && (
+            <Select
+              label="Vendedor (carteira no CRM)"
+              value={vendedorId ?? ''}
+              disabled={travado || !!existente.data?.cardCode}
+              placeholder="— eu mesmo —"
+              onChange={(e) => {
+                const v = e.target.value ? Number(e.target.value) : null
+                setVendedorId(v)
+                const sap = op.vendedoresCrm.find((x) => x.id === v)?.sap
+                if (sap != null) set('respComercial', sap)
+              }}
+              options={op.vendedoresCrm.map((v) => ({ value: v.id, label: v.nome }))}
+            />
+          )}
           {op.vendedores.length > 0 && (
             <Select
               label="Resp. comercial (vendedor no SAP)"
@@ -1098,7 +1116,7 @@ function Editor({ id, clienteId, propostaId = null, onFechar, onCriado }: { id: 
               <button
                 type="button"
                 disabled={puxar.isPending}
-                onClick={() => puxar.mutate({ pessoa: d.pessoa, documento: d.pessoa === 'juridica' ? d.cnpj : d.cpf })}
+                onClick={() => puxar.mutate({ pessoa: d.pessoa, documento: d.pessoa === 'juridica' ? d.cnpj : d.cpf, vendedorId: vendedorId ?? undefined })}
                 className="rounded-lg bg-amber-500 hover:bg-amber-400 text-dark-900 font-semibold text-sm px-3 py-2 disabled:opacity-50"
               >
                 {puxar.isPending ? 'Puxando…' : 'Puxar para a minha carteira'}
