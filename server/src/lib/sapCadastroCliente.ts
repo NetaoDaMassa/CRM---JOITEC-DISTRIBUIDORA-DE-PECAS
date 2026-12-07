@@ -363,7 +363,20 @@ export async function corrigirClienteSap(cardCode: string, d: DadosCadastro, ven
     // Filial já atribuída no SAP: mandar de novo dá "entry already exists"
     // (ODBC -2035, visto em 2026-11-12 no C012571).
     delete (corpo as { BPBranchAssignment?: unknown }).BPBranchAssignment
-    await sap.escrever('PATCH', `/BusinessPartners('${esc(cardCode)}')`, { ...corpo, Valid: 'tNO', Frozen: 'tYES' })
+    try {
+      await sap.escrever('PATCH', `/BusinessPartners('${esc(cardCode)}')`, { ...corpo, Valid: 'tNO', Frozen: 'tYES' })
+    } catch (e) {
+      // Cliente feito por fora do CRM (endereços/identificações com outros
+      // nomes): mandar as listas de novo dá "entry already exists" (ODBC
+      // -2035, C012797 em 2026-12-07). Tenta de novo só com os campos do
+      // cadastro, sem endereços e identificações fiscais — a Isa confere.
+      if (!/-2035|already exists/i.test(e instanceof Error ? e.message : String(e))) throw e
+      delete (corpo as { BPAddresses?: unknown }).BPAddresses
+      delete (corpo as { BPFiscalTaxIDCollection?: unknown }).BPFiscalTaxIDCollection
+      delete (corpo as { BilltoDefault?: unknown }).BilltoDefault
+      delete (corpo as { ShipToDefault?: unknown }).ShipToDefault
+      await sap.escrever('PATCH', `/BusinessPartners('${esc(cardCode)}')`, { ...corpo, Valid: 'tNO', Frozen: 'tYES' })
+    }
   })
 }
 
