@@ -113,6 +113,8 @@ function LimitesCartao() {
   const { data } = trpc.cartao.limites.useQuery()
   const [aberto, setAberto] = usePersistedState('cartaoCreditoRelatorio:limitesAberto', true)
   const [dataFech, setDataFech] = useState(hojeBrString())
+  // Só quem tem limite ou lançou nesta fatura; o resto (só tem acesso à tela) fica escondido.
+  const [verTodos, setVerTodos] = useState(false)
   const fech = trpc.cartao.salvarFechamento.useMutation({
     onSuccess: () => {
       toast.success('Fechamento salvo')
@@ -121,7 +123,9 @@ function LimitesCartao() {
     onError: (e) => toast.error(e.message),
   })
   if (!data) return null
-  const { ciclo, fechamentos, lista } = data
+  const { ciclo, fechamentos } = data
+  const lista = verTodos ? data.lista : data.lista.filter((p) => p.limite != null || p.qtd > 0)
+  const escondidos = data.lista.length - data.lista.filter((p) => p.limite != null || p.qtd > 0).length
   return (
     <div className="bg-dark-800 border border-dark-600 rounded-2xl overflow-hidden">
       <button type="button" onClick={() => setAberto(!aberto)} className="w-full p-4 flex items-center justify-between text-left">
@@ -173,13 +177,18 @@ function LimitesCartao() {
                 {!lista.length && (
                   <tr>
                     <td colSpan={5} className="px-3 py-3 text-xs text-dark-500">
-                      Ninguém com o Cartão de Crédito liberado ainda.
+                      Ninguém com limite definido nem gasto nesta fatura.
                     </td>
                   </tr>
                 )}
               </tbody>
             </table>
           </div>
+          {escondidos > 0 && (
+            <button type="button" onClick={() => setVerTodos(!verTodos)} className="m-3 text-xs text-gold-400 hover:underline print:hidden">
+              {verTodos ? 'Mostrar só quem tem limite ou gasto' : `Mostrar todos com acesso ao cartão (+${escondidos} sem limite e sem gasto)`}
+            </button>
+          )}
         </>
       )}
     </div>
