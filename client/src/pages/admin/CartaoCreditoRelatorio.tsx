@@ -10,6 +10,7 @@ import { Badge } from '../../components/ui/Badge'
 import { hojeBrString } from '../../lib/utils'
 import { formatarMoeda } from '../../lib/moeda'
 import BotaoImprimir from '../../components/relatorios/BotaoImprimir'
+import { parseValorBr } from '../../lib/valorBr'
 
 const CATEGORIA_LABEL: Record<string, string> = {
   combustivel: 'Combustível',
@@ -60,6 +61,131 @@ function BotaoPdf({ de, ate, vendedorId, rotulo }: { de: string; ate: string; ve
   )
 }
 
+// Limite de cada um + fechamento da fatura (João/Jessica, 2026-12-07). Quem
+// tem o relatório do cartão define o limite e informa o dia em que a fatura
+// fechou (o banco fecha entre 05 e 09; vence dia 20).
+function LinhaLimite({ p }: { p: { userId: number; nome: string; empresaNome: string; limite: number | null; usadoCartao: number; gastoDinheiro: number; disponivel: number | null } }) {
+  const utils = trpc.useUtils()
+  const [valor, setValor] = useState(p.limite == null ? '' : String(p.limite).replace('.', ','))
+  const salvar = trpc.cartao.salvarLimite.useMutation({
+    onSuccess: () => {
+      toast.success(`Limite de ${p.nome} salvo`)
+      utils.cartao.limites.invalidate()
+    },
+    onError: (e) => toast.error(e.message),
+  })
+  const mudou = valor !== (p.limite == null ? '' : String(p.limite).replace('.', ','))
+  const estourou = p.disponivel != null && p.disponivel < 0
+  return (
+    <tr className="border-t border-dark-700">
+      <td className="px-3 py-2 text-dark-100">
+        {p.nome} <span className="text-dark-500 text-xs">({p.empresaNome})</span>
+      </td>
+      <td className="px-3 py-2">
+        <div className="flex items-center gap-2 print:hidden">
+          <input
+            value={valor}
+            onChange={(e) => setValor(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && mudou && salvar.mutate({ userId: p.userId, limite: valor.trim() ? parseValorBr(valor) : null })}
+            placeholder="sem limite"
+            className="w-28 rounded-lg bg-dark-700 border border-dark-600 px-2 py-1 text-sm text-dark-100"
+          />
+          {mudou && (
+            <Button size="sm" loading={salvar.isPending} onClick={() => salvar.mutate({ userId: p.userId, limite: valor.trim() ? parseValorBr(valor) : null })}>
+              Salvar
+            </Button>
+          )}
+        </div>
+        <span className="hidden print:inline">{p.limite == null ? '—' : formatarMoeda(p.limite)}</span>
+      </td>
+      <td className="px-3 py-2 text-right text-sky-300 whitespace-nowrap">{formatarMoeda(p.usadoCartao)}</td>
+      <td className={`px-3 py-2 text-right font-medium whitespace-nowrap ${p.disponivel == null ? 'text-dark-500' : estourou ? 'text-red-400' : 'text-emerald-300'}`}>
+        {p.disponivel == null ? '—' : formatarMoeda(p.disponivel)}
+        {estourou && <span className="block text-xs">passou do limite</span>}
+      </td>
+      <td className="px-3 py-2 text-right text-emerald-300/80 whitespace-nowrap">{formatarMoeda(p.gastoDinheiro)}</td>
+    </tr>
+  )
+}
+
+function LimitesCartao() {
+  const utils = trpc.useUtils()
+  const { data } = trpc.cartao.limites.useQuery()
+  const [aberto, setAberto] = usePersistedState('cartaoCreditoRelatorio:limitesAberto', true)
+  const [dataFech, setDataFech] = useState(hojeBrString())
+  const fech = trpc.cartao.salvarFechamento.useMutation({
+    onSuccess: () => {
+      toast.success('Fechamento salvo')
+      utils.cartao.limites.invalidate()
+    },
+    onError: (e) => toast.error(e.message),
+  })
+  if (!data) return null
+  const { ciclo, fechamentos, lista } = data
+  return (
+    <div className="bg-dark-800 border border-dark-600 rounded-2xl overflow-hidden">
+      <button type="button" onClick={() => setAberto(!aberto)} className="w-full p-4 flex items-center justify-between text-left">
+        <div>
+          <p className="text-base font-medium text-dark-50">Limite de cada um — fatura aberta</p>
+          <p className="text-xs text-dark-400">
+            Gastos no cartão desde {dataBr(ciclo.ultimoFechamento)} (dia seguinte ao fechamento{ciclo.ultimoInformado ? '' : ' — dia 07, ainda não informado'}). Próximo fechamento:{' '}
+            {ciclo.proximoFechamento ? dataBr(ciclo.proximoFechamento) : `entre ${dataBr(ciclo.proximoFechamentoPrevisto.de)} e ${dataBr(ciclo.proximoFechamentoPrevisto.ate)}`} · vence {dataBr(ciclo.vencimento)}. Dinheiro não desconta do limite.
+          </p>
+        </div>
+        <span className="text-dark-400 text-sm print:hidden">{aberto ? '▲' : '▼'}</span>
+      </button>
+      {aberto && (
+        <>
+          <div className="px-4 pb-3 flex flex-wrap items-end gap-3 print:hidden">
+            <Input label="A fatura fechou no dia" type="date" value={dataFech} onChange={(e) => setDataFech(e.target.value)} className="w-44" />
+            <Button size="sm" loading={fech.isPending} onClick={() => dataFech && fech.mutate({ data: dataFech })}>
+              Salvar fechamento
+            </Button>
+            {fechamentos.length > 0 && (
+              <p className="text-xs text-dark-400 pb-2">
+                Fechamentos informados:{' '}
+                {fechamentos.slice(-4).map((f) => (
+                  <span key={f} className="inline-flex items-center gap-1 mr-2">
+                    {dataBr(f)}
+                    <button type="button" className="text-dark-500 hover:text-red-400" title="Apagar" onClick={() => fech.mutate({ data: f, remover: true })}>
+                      ✕
+                    </button>
+                  </span>
+                ))}
+              </p>
+            )}
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-left text-xs text-dark-500">
+                  <th className="px-3 py-2 font-normal">Pessoa</th>
+                  <th className="px-3 py-2 font-normal">Limite</th>
+                  <th className="px-3 py-2 font-normal text-right">💳 Usado no cartão</th>
+                  <th className="px-3 py-2 font-normal text-right">Disponível</th>
+                  <th className="px-3 py-2 font-normal text-right">💵 Dinheiro</th>
+                </tr>
+              </thead>
+              <tbody>
+                {lista.map((p) => (
+                  <LinhaLimite key={`${p.userId}-${p.limite}`} p={p} />
+                ))}
+                {!lista.length && (
+                  <tr>
+                    <td colSpan={5} className="px-3 py-3 text-xs text-dark-500">
+                      Ninguém com o Cartão de Crédito liberado ainda.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
 function fimDoMes(ano: number, mes0: number) {
   const fim = new Date(ano, mes0 + 1, 0)
   return `${fim.getFullYear()}-${String(fim.getMonth() + 1).padStart(2, '0')}-${String(fim.getDate()).padStart(2, '0')}`
@@ -96,6 +222,8 @@ export default function CartaoCreditoRelatorio() {
           </p>
         </div>
       </div>
+
+      <LimitesCartao />
 
       <div className="bg-dark-800 border border-dark-600 rounded-2xl p-4 flex flex-wrap items-end gap-3 print:hidden">
         <Input label="De" type="date" value={de} onChange={(e) => setDe(e.target.value)} className="w-40" />

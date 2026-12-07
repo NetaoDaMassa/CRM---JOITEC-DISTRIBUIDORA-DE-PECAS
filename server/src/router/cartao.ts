@@ -5,6 +5,7 @@ import { db } from '../db/client.js'
 import { cartaoGastos, cartaoGastoAnexos } from '../db/schema.js'
 import { CATEGORIAS_CARTAO, FORMAS_CARTAO, buscarGastosCartao, vendedoresComGasto } from '../lib/cartaoRelatorio.js'
 import { mesReferenciaAtual } from '../lib/dataBr.js'
+import { removerFechamento, salvarFechamento, salvarLimite, situacaoLimites } from '../lib/cartaoLimite.js'
 
 const anexoInput = z.object({
   urlArquivo: z.string().min(1),
@@ -114,5 +115,33 @@ export const cartaoRouter = router({
       const escopo = { superAdmin: true, empresaId: ctx.empresaId ?? null }
       const [dados, vendedores] = await Promise.all([buscarGastosCartao(escopo, filtro), vendedoresComGasto(escopo)])
       return { ...filtro, ...dados, vendedores }
+    }),
+
+  // ── Limite do cartão + fechamento da fatura (João/Jessica, 2026-12-07) ──
+  // Cada um vê o próprio limite: quanto tem, quanto já usou no cartão nesta
+  // fatura e quanto sobra. Dinheiro não desconta do limite.
+  meuLimite: protectedProcedure.query(async ({ ctx }) => {
+    const { ciclo, lista } = await situacaoLimites([ctx.user.id])
+    const eu = lista.find((l) => l.userId === ctx.user.id)
+    return { ciclo, limite: eu?.limite ?? null, usadoCartao: eu?.usadoCartao ?? 0, gastoDinheiro: eu?.gastoDinheiro ?? 0, disponivel: eu?.disponivel ?? null }
+  }),
+
+  // Financeiro (quem tem o relatório do cartão) vê e configura o limite de
+  // cada um e informa o dia em que a fatura fechou.
+  limites: featureProcedure('cartao_credito_relatorio').query(() => situacaoLimites()),
+
+  salvarLimite: featureProcedure('cartao_credito_relatorio')
+    .input(z.object({ userId: z.number(), limite: z.number().min(0).nullable() }))
+    .mutation(async ({ input }) => {
+      await salvarLimite(input.userId, input.limite)
+      return { ok: true }
+    }),
+
+  salvarFechamento: featureProcedure('cartao_credito_relatorio')
+    .input(z.object({ data: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), remover: z.boolean().optional() }))
+    .mutation(async ({ input }) => {
+      if (input.remover) await removerFechamento(input.data)
+      else await salvarFechamento(input.data)
+      return { ok: true }
     }),
 })

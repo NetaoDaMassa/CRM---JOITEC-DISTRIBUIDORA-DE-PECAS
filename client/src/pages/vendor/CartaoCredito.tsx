@@ -81,6 +81,7 @@ function FormularioNovoGasto() {
       setForma('')
       setAnexos([])
       utils.cartao.meusGastos.invalidate()
+      utils.cartao.meuLimite.invalidate()
     },
     onError: (e) => toast.error(e.message),
   })
@@ -194,6 +195,7 @@ function LinhaGasto({ g }: { g: Gasto }) {
 
   function invalidar() {
     utils.cartao.meusGastos.invalidate()
+    utils.cartao.meuLimite.invalidate()
   }
 
   const editarMut = trpc.cartao.editar.useMutation({
@@ -281,6 +283,54 @@ function LinhaGasto({ g }: { g: Gasto }) {
   )
 }
 
+function dataCurta(iso: string) {
+  return new Date(iso + 'T00:00:00').toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })
+}
+
+// Limite do cartão (João/Jessica, 2026-12-07): quanto tem, quanto já usou no
+// cartão nesta fatura e quanto sobra. Dinheiro não desconta do limite.
+function QuadroLimite() {
+  const { data } = trpc.cartao.meuLimite.useQuery()
+  if (!data) return null
+  const { ciclo, limite, usadoCartao, gastoDinheiro, disponivel } = data
+  const pct = limite ? Math.min(100, Math.round((usadoCartao / limite) * 100)) : 0
+  const estourou = disponivel != null && disponivel < 0
+  const cor = estourou ? 'bg-red-500' : pct >= 80 ? 'bg-amber-500' : 'bg-emerald-500'
+  return (
+    <div className="bg-dark-800 border border-dark-600 rounded-2xl p-4 space-y-3">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div>
+          <p className="text-xs text-dark-400">Meu limite</p>
+          <p className="text-lg font-semibold text-dark-50">{limite == null ? <span className="text-sm text-dark-400 font-normal">não definido</span> : formatarMoeda(limite)}</p>
+        </div>
+        <div>
+          <p className="text-xs text-dark-400">💳 Usado no cartão (fatura aberta)</p>
+          <p className="text-lg font-semibold text-sky-300">{formatarMoeda(usadoCartao)}</p>
+        </div>
+        <div>
+          <p className="text-xs text-dark-400">Disponível</p>
+          <p className={`text-lg font-semibold ${disponivel == null ? 'text-dark-400' : estourou ? 'text-red-400' : 'text-emerald-300'}`}>{disponivel == null ? '—' : formatarMoeda(disponivel)}</p>
+        </div>
+        <div>
+          <p className="text-xs text-dark-400">Total de gastos (cartão + 💵 dinheiro)</p>
+          <p className="text-lg font-semibold text-dark-100">{formatarMoeda(usadoCartao + gastoDinheiro)}</p>
+        </div>
+      </div>
+      {limite != null && (
+        <div className="h-2.5 rounded-full bg-dark-700 overflow-hidden">
+          <div className={`h-full ${cor}`} style={{ width: `${estourou ? 100 : pct}%` }} />
+        </div>
+      )}
+      {estourou && <p className="text-sm text-red-400 font-medium">Você passou do limite em {formatarMoeda(-disponivel!)}. Fale com o financeiro.</p>}
+      {limite == null && <p className="text-xs text-dark-500">O financeiro ainda não definiu o seu limite.</p>}
+      <p className="text-xs text-dark-400">
+        Fatura aberta desde {dataCurta(ciclo.ultimoFechamento)} (dia seguinte ao fechamento). Próximo fechamento:{' '}
+        {ciclo.proximoFechamento ? dataCurta(ciclo.proximoFechamento) : `entre ${dataCurta(ciclo.proximoFechamentoPrevisto.de)} e ${dataCurta(ciclo.proximoFechamentoPrevisto.ate)}`} · vence dia {dataCurta(ciclo.vencimento)}. Dinheiro não desconta do limite.
+      </p>
+    </div>
+  )
+}
+
 export default function CartaoCredito() {
   const { data: gastos, isLoading } = trpc.cartao.meusGastos.useQuery()
 
@@ -293,6 +343,8 @@ export default function CartaoCredito() {
           <p className="text-sm text-dark-400">Lance seus gastos (cartão corporativo ou dinheiro), sempre com a nota fiscal ou o cupom fiscal anexado.</p>
         </div>
       </div>
+
+      <QuadroLimite />
 
       <FormularioNovoGasto />
 
