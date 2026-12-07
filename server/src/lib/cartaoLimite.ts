@@ -8,15 +8,16 @@ import { hojeBrString } from './dataBr.js'
 // 2026-12-07, a pedido da Jessica do financeiro): cada um vê quanto tem de
 // limite e ele vai diminuindo conforme lança gasto NO CARTÃO (dinheiro não
 // conta no limite, mas aparece no total de gastos). A fatura vence sempre dia
-// 20 e o banco fecha entre os dias 05 e 09 (sem data fixa) — por isso a
-// Jessica informa o dia em que fechou; até ela informar, o CRM usa o dia 07.
+// 20 e fecha dia 06. Se num mês o banco fechar em outro dia, a Jessica
+// informa a data certa daquele mês.
 // Guardado em configuracoes (sem migração): 'cartao_limites' = {userId: valor}
 // e 'cartao_fechamentos' = ['YYYY-MM-DD', ...].
 
 const CHAVE_LIMITES = 'cartao_limites'
 const CHAVE_FECHAMENTOS = 'cartao_fechamentos'
 export const DIA_VENCIMENTO = 20
-const DIA_FECHAMENTO_PADRAO = 7
+// 2026-12-07 João: o cartão fecha dia 06 (antes: "entre 05 e 09").
+export const DIA_FECHAMENTO_PADRAO = 6
 
 async function lerJson<T>(chave: string, padrao: T): Promise<T> {
   try {
@@ -62,7 +63,7 @@ function somarMes(ano: number, mes1: number, delta: number) {
 const iso = (ano: number, mes: number, dia: number) => `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`
 
 // Fatura aberta agora: começa no dia seguinte ao último fechamento (o
-// informado pela Jessica ou, sem informar no mês, o dia 07) e vai até o
+// informado pela Jessica ou, sem informar no mês, o dia 06) e vai até o
 // próximo fechamento. O vencimento é o dia 20 do mês em que ela fecha.
 export function cicloAtual(fechamentos: string[], hoje = hojeBrString()) {
   const [a, m] = hoje.split('-').map(Number)
@@ -70,7 +71,7 @@ export function cicloAtual(fechamentos: string[], hoje = hojeBrString()) {
   const anterior = somarMes(a, m, -1)
   const mesAnterior = iso(anterior.ano, anterior.mes, 1).slice(0, 7)
   const informadoMes = (mes: string) => fechamentos.find((f) => f.startsWith(mes))
-  // Fechamento deste mês: o informado, ou o dia 07 (se ainda não informado).
+  // Fechamento deste mês: o informado, ou o dia 06.
   const fechEsteMes = informadoMes(mesHoje) ?? iso(a, m, DIA_FECHAMENTO_PADRAO)
   let ultimo: string, ultimoInformado: boolean, proximoMes: { ano: number; mes: number }
   if (fechEsteMes <= hoje) {
@@ -84,14 +85,13 @@ export function cicloAtual(fechamentos: string[], hoje = hojeBrString()) {
   }
   const proximoMesStr = iso(proximoMes.ano, proximoMes.mes, 1).slice(0, 7)
   const proximoInformado = informadoMes(proximoMesStr)
-  const proximoFechamento = proximoInformado && proximoInformado > hoje ? proximoInformado : null
+  const proximoFechamento = proximoInformado && proximoInformado > hoje ? proximoInformado : iso(proximoMes.ano, proximoMes.mes, DIA_FECHAMENTO_PADRAO)
   return {
     // Gastos com data DEPOIS do último fechamento entram nesta fatura.
     ultimoFechamento: ultimo,
     ultimoInformado,
-    // Previsão: entre 05 e 09 do mês do próximo fechamento (ou a data, se já informada).
+    // Dia 06 do próximo mês de fechamento (ou a data informada pela Jessica).
     proximoFechamento,
-    proximoFechamentoPrevisto: { de: iso(proximoMes.ano, proximoMes.mes, 5), ate: iso(proximoMes.ano, proximoMes.mes, 9) },
     vencimento: iso(proximoMes.ano, proximoMes.mes, DIA_VENCIMENTO),
     // Fatura que já fechou e ainda vai vencer (dia 20 do mês do último fechamento).
     vencimentoFaturaFechada: ultimo.slice(0, 8) + String(DIA_VENCIMENTO),

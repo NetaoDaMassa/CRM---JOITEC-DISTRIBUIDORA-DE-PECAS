@@ -325,7 +325,7 @@ function QuadroLimite() {
       {limite == null && <p className="text-xs text-dark-500">O financeiro ainda não definiu o seu limite.</p>}
       <p className="text-xs text-dark-400">
         Fatura aberta desde {dataCurta(ciclo.ultimoFechamento)} (dia seguinte ao fechamento). Próximo fechamento:{' '}
-        {ciclo.proximoFechamento ? dataCurta(ciclo.proximoFechamento) : `entre ${dataCurta(ciclo.proximoFechamentoPrevisto.de)} e ${dataCurta(ciclo.proximoFechamentoPrevisto.ate)}`} · vence dia {dataCurta(ciclo.vencimento)}. Dinheiro não desconta do limite.
+        {dataCurta(ciclo.proximoFechamento)} · vence dia {dataCurta(ciclo.vencimento)}. Dinheiro não desconta do limite.
       </p>
     </div>
   )

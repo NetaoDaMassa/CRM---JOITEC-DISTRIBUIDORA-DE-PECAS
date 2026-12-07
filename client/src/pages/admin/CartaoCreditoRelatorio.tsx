@@ -63,7 +63,7 @@ function BotaoPdf({ de, ate, vendedorId, rotulo }: { de: string; ate: string; ve
 
 // Limite de cada um + fechamento da fatura (João/Jessica, 2026-12-07). Quem
 // tem o relatório do cartão define o limite e informa o dia em que a fatura
-// fechou (o banco fecha entre 05 e 09; vence dia 20).
+// fechou (fecha dia 06; vence dia 20 — se o banco fechar em outro dia, ela corrige).
 function LinhaLimite({ p }: { p: { userId: number; nome: string; empresaNome: string; limite: number | null; usadoCartao: number; gastoDinheiro: number; disponivel: number | null } }) {
   const utils = trpc.useUtils()
   const [valor, setValor] = useState(p.limite == null ? '' : String(p.limite).replace('.', ','))
@@ -132,8 +132,8 @@ function LimitesCartao() {
         <div>
           <p className="text-base font-medium text-dark-50">Limite de cada um — fatura aberta</p>
           <p className="text-xs text-dark-400">
-            Gastos no cartão desde {dataBr(ciclo.ultimoFechamento)} (dia seguinte ao fechamento{ciclo.ultimoInformado ? '' : ' — dia 07, ainda não informado'}). Próximo fechamento:{' '}
-            {ciclo.proximoFechamento ? dataBr(ciclo.proximoFechamento) : `entre ${dataBr(ciclo.proximoFechamentoPrevisto.de)} e ${dataBr(ciclo.proximoFechamentoPrevisto.ate)}`} · vence {dataBr(ciclo.vencimento)}. Dinheiro não desconta do limite.
+            Gastos no cartão desde {dataBr(ciclo.ultimoFechamento)} (dia seguinte ao fechamento{ciclo.ultimoInformado ? ' — data corrigida' : ' — dia 06'}). Próximo fechamento:{' '}
+            {dataBr(ciclo.proximoFechamento)} · vence {dataBr(ciclo.vencimento)}. Dinheiro não desconta do limite.
           </p>
         </div>
         <span className="text-dark-400 text-sm print:hidden">{aberto ? '▲' : '▼'}</span>
@@ -141,7 +141,7 @@ function LimitesCartao() {
       {aberto && (
         <>
           <div className="px-4 pb-3 flex flex-wrap items-end gap-3 print:hidden">
-            <Input label="A fatura fechou no dia" type="date" value={dataFech} onChange={(e) => setDataFech(e.target.value)} className="w-44" />
+            <Input label="Fechou em outro dia? Corrigir para" type="date" value={dataFech} onChange={(e) => setDataFech(e.target.value)} className="w-44" />
             <Button size="sm" loading={fech.isPending} onClick={() => dataFech && fech.mutate({ data: dataFech })}>
               Salvar fechamento
             </Button>
