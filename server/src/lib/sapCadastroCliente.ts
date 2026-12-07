@@ -157,9 +157,16 @@ export const GRUPO_CLIENTE_ISENTO = 118
 export function listaIsentoDe(listas: { v: number; l: string }[]): number | null {
   return listas.find((x) => /isent/i.test(x.l))?.v ?? null
 }
+// Isento = CNPJ com "IE isento" OU CPF não contribuinte (Isa, 2026-12-07: CPF
+// C012805 chegou com lista 01.BASE e sem "Isen.InsEst." marcado). Vale pra
+// todo mundo, não só piloto. Uso principal Venda consumo só no CNPJ (no CPF a
+// Isa deixa o padrão).
+export function ehIsento(d: Pick<DadosCadastro, 'pessoa' | 'ieIsento' | 'indicadorIE'>): boolean {
+  return d.pessoa === 'juridica' ? !!d.ieIsento : d.indicadorIE === '9'
+}
 export function aplicarRegrasIsento(d: DadosCadastro, listaIsento: number | null): DadosCadastro {
-  if (d.pessoa !== 'juridica' || !d.ieIsento) return d
-  return { ...d, indicadorIE: '9', indicadorConsumidor: '1', usoPrincipal: USO_CONSUMO, grupoCliente: GRUPO_CLIENTE_ISENTO, ...(listaIsento ? { listaPreco: listaIsento } : {}) }
+  if (!ehIsento(d)) return d
+  return { ...d, indicadorIE: '9', indicadorConsumidor: '1', ...(d.pessoa === 'juridica' ? { usoPrincipal: USO_CONSUMO } : {}), grupoCliente: GRUPO_CLIENTE_ISENTO, ...(listaIsento ? { listaPreco: listaIsento } : {}) }
 }
 
 // O que falta pra mandar ao SAP (vazio = pode enviar).
@@ -255,7 +262,8 @@ async function corpoSap(sap: SapSessao, d: DadosCadastro, vendedorSap: number | 
   const filiais = [...new Set(d.filiais ?? [])]
   const cnpj = d.pessoa === 'juridica' ? formatarCnpj(d.cnpj) : null
   const cpf = d.pessoa === 'fisica' ? formatarCpf(d.cpf) : null
-  const ie = d.pessoa === 'juridica' ? (d.ieIsento ? 'Isento' : t(d.ie)) : null
+  // TaxId1 = 'Isento' é o que marca a caixinha "Isen.InsEst." no SAP.
+  const ie = d.pessoa === 'juridica' ? (d.ieIsento ? 'Isento' : t(d.ie)) : ehIsento(d) ? 'Isento' : null
   const fiscal = { TaxId0: cnpj, TaxId1: ie, TaxId4: cpf }
   const entrega = d.entregaIgual ? d.cobranca : d.entrega
   const obs = [t(d.observacoes), t(d.suframa) ? `SUFRAMA: ${t(d.suframa)}` : ''].filter(Boolean).join(' · ')

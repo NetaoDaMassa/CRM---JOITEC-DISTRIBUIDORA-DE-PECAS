@@ -655,7 +655,8 @@ export const cadastrosClientesRouter = router({
     // Piloto do financeiro: regras novas (isento automático, celular e e-mail
     // do financeiro) só pra cadastro de vendedor do piloto.
     const regrasNovas = await noPiloto(l.vendedorId)
-    const d = regrasNovas ? aplicarRegrasIsento(lerDados(l), listaIsentoDe((await listasSap()).listas)) : lerDados(l)
+    // Regra do isento (lista CLIENTE ISENTO, grupo ISENTO, "Isen.InsEst.") vale pra todos — Isa, 2026-12-07.
+    const d = aplicarRegrasIsento(lerDados(l), listaIsentoDe((await listasSap()).listas))
     if (!d.filiais?.length) d.filiais = FILIAIS_SAP.map((f) => f.v) // padrão: as 3 filiais
     const falta = faltando(d, regrasNovas)
     if (falta.length) throw new TRPCError({ code: 'BAD_REQUEST', message: `Falta preencher: ${falta.join(', ')}` })

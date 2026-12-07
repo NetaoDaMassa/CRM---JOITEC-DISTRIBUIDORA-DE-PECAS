@@ -166,9 +166,15 @@ export function indicadoresDoGrupo(grupo: string, ieIsento: boolean): { indicado
 const USO_CONSUMO = 21
 const GRUPO_CLIENTE_ISENTO = 118
 const listaIsentoDe = (listas: { v: number; l: string }[]) => listas.find((x) => /isent/i.test(x.l))?.v ?? null
+// Isento = CNPJ com "IE isento" OU CPF não contribuinte (Isa, 2026-12-07).
+const ehIsento = (d: Pick<Dados, 'pessoa' | 'ieIsento' | 'indicadorIE'>) => (d.pessoa === 'juridica' ? d.ieIsento : d.indicadorIE === '9')
 function comRegrasIsento(d: Dados, listaIsento: number | null): Dados {
-  if (d.pessoa !== 'juridica' || !d.ieIsento) return d
-  return { ...d, indicadorIE: '9', indicadorConsumidor: '1', usoPrincipal: USO_CONSUMO, grupoCliente: GRUPO_CLIENTE_ISENTO, ...(listaIsento ? { listaPreco: listaIsento } : {}) }
+  if (!ehIsento(d)) {
+    // CPF deixou de ser não contribuinte → volta grupo/lista padrão.
+    if (d.pessoa === 'fisica' && d.grupoCliente === GRUPO_CLIENTE_ISENTO) return { ...d, grupoCliente: 100, ...(listaIsento != null && d.listaPreco === listaIsento ? { listaPreco: VAZIO.listaPreco } : {}) }
+    return d
+  }
+  return { ...d, indicadorIE: '9', indicadorConsumidor: '1', ...(d.pessoa === 'juridica' ? { usoPrincipal: USO_CONSUMO } : {}), grupoCliente: GRUPO_CLIENTE_ISENTO, ...(listaIsento ? { listaPreco: listaIsento } : {}) }
 }
 
 // Sites pra pesquisar o cliente (o CNPJ vai copiado pra colar lá).
@@ -839,6 +845,7 @@ function Editor({ id, clienteId, propostaId = null, onFechar, onCriado }: { id: 
 
   const listaIsento = listaIsentoDe(ctx.data?.listas ?? [])
   const isento = d.pessoa === 'juridica' && d.ieIsento
+  const isentoGeral = ehIsento(d)
   const trocarGrupo = (g: string) =>
     setD((x) => {
       const ind = indicadoresDoGrupo(g, x.ieIsento)
@@ -1025,7 +1032,7 @@ function Editor({ id, clienteId, propostaId = null, onFechar, onCriado }: { id: 
               key={p}
               type="button"
               disabled={travado}
-              onClick={() => set('pessoa', p)}
+              onClick={() => setD((x) => comRegrasIsento({ ...x, pessoa: p }, listaIsento))}
               className={`text-sm rounded-lg px-3 py-1.5 border ${d.pessoa === p ? 'border-gold-600 text-gold-300 bg-gold-900/10' : 'border-dark-600 text-dark-300'}`}
             >
               {p === 'juridica' ? 'Pessoa jurídica (CNPJ)' : 'Pessoa física (CPF)'}
@@ -1174,7 +1181,7 @@ function Editor({ id, clienteId, propostaId = null, onFechar, onCriado }: { id: 
                 </div>
               )}
               <Select label="Grupo tributário *" value={d.grupoTributario} disabled={travado} placeholder="Escolha…" onChange={(e) => trocarGrupo(e.target.value)} options={op.gruposTributarios.map((g) => ({ value: g.v, label: g.l }))} />
-              <Select label={isento ? 'Indicador da IE * (isento → Não contribuinte)' : 'Indicador da IE *'} value={d.indicadorIE} disabled={travado || isento} placeholder="Escolha…" onChange={(e) => set('indicadorIE', e.target.value)} options={op.indicadoresIE.map((g) => ({ value: g.v, label: g.l }))} />
+              <Select label={isento ? 'Indicador da IE * (isento → Não contribuinte)' : 'Indicador da IE *'} value={d.indicadorIE} disabled={travado || isento} placeholder="Escolha…" onChange={(e) => { const v = e.target.value; setD((x) => comRegrasIsento({ ...x, indicadorIE: v }, listaIsento)) }} options={op.indicadoresIE.map((g) => ({ value: g.v, label: g.l }))} />
               <Select label={isento ? 'Indicador de op. consumidor * (isento → Consumidor final)' : 'Indicador de op. consumidor *'} value={d.indicadorConsumidor} disabled={travado || isento} placeholder="Escolha…" onChange={(e) => set('indicadorConsumidor', e.target.value)} options={op.indicadoresConsumidor.map((g) => ({ value: g.v, label: g.l }))} />
               <Input label="SUFRAMA" value={d.suframa} disabled={travado} onChange={(e) => set('suframa', e.target.value)} />
               <Select label="Região SUFRAMA" value={d.regiaoSuframa} disabled={travado} onChange={(e) => set('regiaoSuframa', e.target.value)} options={op.regioesSuframa.map((g) => ({ value: g.v, label: g.l }))} />
@@ -1320,7 +1327,7 @@ function Editor({ id, clienteId, propostaId = null, onFechar, onCriado }: { id: 
           {aba === 'pagamento' && (
             <div className="grid md:grid-cols-2 gap-3">
               <Select label="Condição de pagamento *" value={d.prazoCodigo} disabled={travado} onChange={(e) => set('prazoCodigo', Number(e.target.value))} options={op.prazos.map((p) => ({ value: p.v, label: p.l }))} />
-              <Select label={isento ? 'Lista de preço * (cliente isento)' : 'Lista de preço *'} value={d.listaPreco} disabled={travado || (isento && listaIsento != null)} onChange={(e) => set('listaPreco', Number(e.target.value))} options={op.listas.map((p) => ({ value: p.v, label: p.l }))} />
+              <Select label={isentoGeral ? 'Lista de preço * (cliente isento)' : 'Lista de preço *'} value={d.listaPreco} disabled={travado || (isentoGeral && listaIsento != null)} onChange={(e) => set('listaPreco', Number(e.target.value))} options={op.listas.map((p) => ({ value: p.v, label: p.l }))} />
             </div>
           )}
           {aba === 'execucao' && (
