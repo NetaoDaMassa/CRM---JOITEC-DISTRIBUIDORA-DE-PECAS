@@ -1,213 +1,399 @@
 import { z } from 'zod'
-import { and, asc, desc, eq, inArray, max } from 'drizzle-orm'
+import { TRPCError } from '@trpc/server'
+import { and, asc, desc, eq, inArray, isNull, max, ne, or, sql } from 'drizzle-orm'
 import { router, protectedProcedure, adminProcedure, featureProcedure } from './_base.js'
 import { db } from '../db/client.js'
-import { demandaEstagios, demandas, demandaAnexos, demandaComentarios, users, empresas, adminEmpresasExtras, notifications } from '../db/schema.js'
-import { agoraSqlite } from '../lib/dataBr.js'
+import {
+  demandaEstagios,
+  demandas,
+  demandaAnexos,
+  demandaComentarios,
+  demandaQuadros,
+  demandaQuadroMembros,
+  demandaRotinas,
+  demandaChecklist,
+  demandaFechamentos,
+  users,
+  empresas,
+  notifications,
+} from '../db/schema.js'
+import { agoraSqlite, ehDiaNaoUtil, hojeBrString } from '../lib/dataBr.js'
 import { registrarAuditoria } from '../lib/auditoria.js'
 
+// Demandas estilo Trello (João/Jéssica, 2026-12-07). Antes: 1 board por
+// empresa, só admin criava. Agora: vários quadros por empresa (sem membros =
+// todo mundo da empresa vê; com membros = só eles + superAdmin), qualquer um
+// cria cartão, prioridade em 4 níveis, checklist, "esperando alguém" /
+// "precisa de aprovação", rotinas que geram cartão sozinhas, Meu dia,
+// fechamento do dia e revisão de sexta.
+
 const FASES_PADRAO = ['A Fazer', 'Em Andamento', 'Aguardando', 'Concluído']
+const PRIORIDADES = ['critica', 'alta', 'normal', 'programada'] as const
+type Ctx = { user: { id: number; role: string; empresaId: number; superAdmin: boolean }; empresaId: number }
 
-// Toda empresa ganha essas 4 fases na primeira vez que alguém abre o board
-// dela — evita depender de migração/seed pra empresa nova (ex: quando o
-// grupo abrir uma 8ª empresa daqui a 1 ano, o board já nasce funcionando).
-async function garantirEstagiosPadrao(empresaId: number) {
-  const existentes = await db.query.demandaEstagios.findMany({
-    where: eq(demandaEstagios.empresaId, empresaId),
-    orderBy: (e, { asc }) => [asc(e.ordem)],
-  })
-  if (existentes.length > 0) return existentes
-
-  await db.insert(demandaEstagios).values(
-    FASES_PADRAO.map((nome, i) => ({ empresaId, nome, ordem: i, concluido: nome === 'Concluído' }))
-  )
-  return db.query.demandaEstagios.findMany({
-    where: eq(demandaEstagios.empresaId, empresaId),
-    orderBy: (e, { asc }) => [asc(e.ordem)],
-  })
+async function criarFasesPadrao(quadroId: number, empresaId: number) {
+  await db.insert(demandaEstagios).values(FASES_PADRAO.map((nome, i) => ({ empresaId, quadroId, nome, ordem: i, concluido: nome === 'Concluído' })))
 }
 
-// Empresas que o usuário logado pode escolher como alvo de uma demanda —
-// mesma regra de `empresas.list` (superAdmin: todas; admin: a própria +
-// empresas extras concedidas; vendedor: só a própria).
-async function empresasAlvoPermitidas(user: { id: number; role: string; empresaId: number; superAdmin: boolean }): Promise<number[]> {
-  if (user.superAdmin) {
-    const todas = await db.query.empresas.findMany({ columns: { id: true } })
-    return todas.map((e) => e.id)
+// Toda empresa tem pelo menos o quadro "Geral" (nasce na primeira visita).
+async function garantirQuadroPadrao(empresaId: number) {
+  const existe = await db.query.demandaQuadros.findFirst({ where: eq(demandaQuadros.empresaId, empresaId) })
+  if (existe) return
+  const [q] = await db.insert(demandaQuadros).values({ empresaId, nome: 'Geral' }).returning({ id: demandaQuadros.id })
+  // Fases antigas sem quadro (empresa criada entre a migração e agora) entram nele.
+  const soltas = await db.query.demandaEstagios.findMany({ where: and(eq(demandaEstagios.empresaId, empresaId), isNull(demandaEstagios.quadroId)) })
+  if (soltas.length) {
+    await db.update(demandaEstagios).set({ quadroId: q.id }).where(and(eq(demandaEstagios.empresaId, empresaId), isNull(demandaEstagios.quadroId)))
+    await db.update(demandas).set({ quadroId: q.id }).where(and(eq(demandas.empresaId, empresaId), isNull(demandas.quadroId)))
+  } else {
+    await criarFasesPadrao(q.id, empresaId)
   }
-  if (user.role !== 'admin') return [user.empresaId]
-  const extras = await db.query.adminEmpresasExtras.findMany({ where: eq(adminEmpresasExtras.userId, user.id) })
-  return [user.empresaId, ...extras.map((e) => e.empresaId)]
 }
+
+async function fasesDoQuadro(quadroId: number) {
+  return db.query.demandaEstagios.findMany({ where: eq(demandaEstagios.quadroId, quadroId), orderBy: (e, { asc }) => [asc(e.ordem)] })
+}
+
+async function membrosDe(quadroId: number) {
+  return (await db.select({ userId: demandaQuadroMembros.userId }).from(demandaQuadroMembros).where(eq(demandaQuadroMembros.quadroId, quadroId))).map((m) => m.userId)
+}
+
+function podeVerQuadro(ctx: Ctx, quadro: { empresaId: number; criadoPorId: number | null }, membros: number[]) {
+  if (ctx.user.superAdmin) return true
+  if (membros.length === 0) return quadro.empresaId === ctx.user.empresaId || quadro.empresaId === ctx.empresaId
+  return membros.includes(ctx.user.id) || quadro.criadoPorId === ctx.user.id
+}
+
+async function quadroComAcesso(ctx: Ctx, quadroId: number) {
+  const quadro = await db.query.demandaQuadros.findFirst({ where: eq(demandaQuadros.id, quadroId) })
+  if (!quadro) throw new TRPCError({ code: 'NOT_FOUND', message: 'Quadro não encontrado' })
+  const membros = await membrosDe(quadroId)
+  if (!podeVerQuadro(ctx, quadro, membros)) throw new TRPCError({ code: 'FORBIDDEN', message: 'Você não participa deste quadro' })
+  return { quadro, membros }
+}
+
+function podeGerenciarQuadro(ctx: Ctx, quadro: { criadoPorId: number | null }) {
+  return ctx.user.superAdmin || ctx.user.role === 'admin' || quadro.criadoPorId === ctx.user.id
+}
+
+async function demandaComAcesso(ctx: Ctx, id: number) {
+  const demanda = await db.query.demandas.findFirst({ where: eq(demandas.id, id) })
+  if (!demanda) throw new TRPCError({ code: 'NOT_FOUND', message: 'Demanda não encontrada' })
+  if (demanda.quadroId) await quadroComAcesso(ctx, demanda.quadroId)
+  else if (demanda.empresaId !== ctx.empresaId && !ctx.user.superAdmin) throw new TRPCError({ code: 'NOT_FOUND', message: 'Demanda não encontrada' })
+  return demanda
+}
+
+function podeEditarDemanda(ctx: Ctx, d: { criadoPorId: number; atribuidoParaId: number | null }) {
+  return ctx.user.superAdmin || ctx.user.role === 'admin' || d.criadoPorId === ctx.user.id || d.atribuidoParaId === ctx.user.id
+}
+
+async function avisar(userId: number | null | undefined, title: string, message: string, exceto?: number) {
+  if (!userId || userId === exceto) return
+  await db.insert(notifications).values({ vendedorId: userId, type: 'demanda_atribuida', title, message })
+}
+
+// ── Rotinas ──────────────────────────────────────────────────────────────
+// Roda "preguiçoso" (ao abrir o quadro ou o Meu dia): cria o cartão de hoje
+// das rotinas que vencem hoje e ainda não foram geradas. Sem processo 24h.
+function rotinaVenceHoje(r: { frequencia: string; diaSemana: number | null; diaMes: number | null }, hoje: string) {
+  const d = new Date(`${hoje}T12:00:00Z`)
+  if (r.frequencia === 'diaria') return !ehDiaNaoUtil(d)
+  if (r.frequencia === 'semanal') return d.getUTCDay() === (r.diaSemana ?? 1)
+  if (r.frequencia === 'mensal') {
+    const ultimoDia = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate()
+    return d.getUTCDate() === Math.min(r.diaMes ?? 1, ultimoDia)
+  }
+  return false
+}
+
+async function gerarRotinas(quadroIds: number[]) {
+  if (!quadroIds.length) return
+  const hoje = hojeBrString()
+  const pendente = or(isNull(demandaRotinas.ultimaGeracao), ne(demandaRotinas.ultimaGeracao, hoje))
+  const rotinas = await db.query.demandaRotinas.findMany({
+    where: and(eq(demandaRotinas.ativo, true), pendente, inArray(demandaRotinas.quadroId, quadroIds)),
+    with: { quadro: true },
+  })
+  for (const r of rotinas) {
+    if (!rotinaVenceHoje(r, hoje)) continue
+    // marca antes de inserir: duas abas abrindo juntas não geram 2 cartões
+    const marcou = await db
+      .update(demandaRotinas)
+      .set({ ultimaGeracao: hoje })
+      .where(and(eq(demandaRotinas.id, r.id), pendente))
+      .returning({ id: demandaRotinas.id })
+    if (!marcou.length) continue
+    const fases = await fasesDoQuadro(r.quadroId)
+    if (!fases.length) continue
+    await db.insert(demandas).values({
+      empresaId: r.quadro.empresaId,
+      quadroId: r.quadroId,
+      estagioId: fases[0].id,
+      titulo: r.titulo,
+      descricao: r.descricao,
+      criadoPorId: r.criadoPorId ?? r.responsavelId ?? 1,
+      atribuidoParaId: r.responsavelId,
+      prioridade: r.prioridade,
+      dataLimite: hoje,
+      rotinaId: r.id,
+      ordem: 0,
+    })
+  }
+}
+
+// Quadros que a pessoa enxerga (só da empresa ativa, ou de todas pro Meu dia).
+async function quadrosVisiveis(ctx: Ctx, soEmpresaAtiva: boolean) {
+  const quadros = await db.query.demandaQuadros.findMany({
+    where: and(eq(demandaQuadros.arquivado, false), soEmpresaAtiva ? eq(demandaQuadros.empresaId, ctx.empresaId) : undefined),
+    with: { membros: { columns: { userId: true } } },
+    orderBy: (q, { asc }) => [asc(q.id)],
+  })
+  return quadros.filter((q) => {
+    const membros = q.membros.map((m) => m.userId)
+    // No Meu dia (todas as empresas) quadro aberto só conta se for da empresa da pessoa.
+    if (!soEmpresaAtiva && membros.length === 0 && !ctx.user.superAdmin) return q.empresaId === ctx.user.empresaId || q.empresaId === ctx.empresaId
+    return podeVerQuadro(ctx, q, membros)
+  })
+}
+
+function foraDasFinais(finais: number[]) {
+  return finais.length ? sql`${demandas.estagioId} NOT IN (${sql.join(finais.map((f) => sql`${f}`), sql`, `)})` : sql`1=1`
+}
+
+async function fasesFinais(quadroIds: number[]) {
+  if (!quadroIds.length) return []
+  return (
+    await db
+      .select({ id: demandaEstagios.id })
+      .from(demandaEstagios)
+      .where(and(inArray(demandaEstagios.quadroId, quadroIds), eq(demandaEstagios.concluido, true)))
+  ).map((f) => f.id)
+}
+
+const cardWith = {
+  atribuidoPara: { columns: { id: true, name: true } },
+  criadoPor: { columns: { id: true, name: true } },
+  aguardandoUser: { columns: { id: true, name: true } },
+  anexos: { columns: { id: true } },
+  comentarios: { columns: { id: true } },
+  checklist: { columns: { id: true, feito: true } },
+} as const
 
 export const demandasRouter = router({
-  // Fases do board da empresa ativa — cria as 4 padrão na primeira vez.
-  estagiosListar: protectedProcedure.query(async ({ ctx }) => {
-    return garantirEstagiosPadrao(ctx.empresaId)
+  // ── Quadros ────────────────────────────────────────────────────────────
+  quadros: router({
+    listar: protectedProcedure.query(async ({ ctx }) => {
+      await garantirQuadroPadrao(ctx.empresaId)
+      const lista = await quadrosVisiveis(ctx, true)
+      const ids = lista.map((q) => q.id)
+      const nomes = ids.length
+        ? await db
+            .select({ quadroId: demandaQuadroMembros.quadroId, id: users.id, name: users.name })
+            .from(demandaQuadroMembros)
+            .innerJoin(users, eq(users.id, demandaQuadroMembros.userId))
+            .where(inArray(demandaQuadroMembros.quadroId, ids))
+        : []
+      return lista.map((q) => ({
+        id: q.id,
+        nome: q.nome,
+        cor: q.cor,
+        criadoPorId: q.criadoPorId,
+        membros: nomes.filter((n) => n.quadroId === q.id).map((n) => ({ id: n.id, name: n.name })),
+        podeGerenciar: podeGerenciarQuadro(ctx, q),
+      }))
+    }),
+
+    salvar: protectedProcedure
+      .input(z.object({ id: z.number().optional(), nome: z.string().min(1).max(60), cor: z.string().optional(), membrosIds: z.array(z.number()).default([]) }))
+      .mutation(async ({ ctx, input }) => {
+        let quadroId = input.id
+        if (quadroId) {
+          const { quadro } = await quadroComAcesso(ctx, quadroId)
+          if (!podeGerenciarQuadro(ctx, quadro)) throw new TRPCError({ code: 'FORBIDDEN', message: 'Só quem criou o quadro ou um administrador pode alterar.' })
+          await db.update(demandaQuadros).set({ nome: input.nome.trim(), ...(input.cor && { cor: input.cor }) }).where(eq(demandaQuadros.id, quadroId))
+        } else {
+          const [q] = await db
+            .insert(demandaQuadros)
+            .values({ empresaId: ctx.empresaId, nome: input.nome.trim(), cor: input.cor ?? 'gold', criadoPorId: ctx.user.id })
+            .returning({ id: demandaQuadros.id })
+          quadroId = q.id
+          await criarFasesPadrao(quadroId, ctx.empresaId)
+        }
+        // Quadro privado: quem cria entra junto, senão perderia o acesso.
+        const membros = [...new Set(input.membrosIds)]
+        if (membros.length && !membros.includes(ctx.user.id)) membros.push(ctx.user.id)
+        await db.delete(demandaQuadroMembros).where(eq(demandaQuadroMembros.quadroId, quadroId))
+        if (membros.length) await db.insert(demandaQuadroMembros).values(membros.map((userId) => ({ quadroId: quadroId!, userId })))
+        return { id: quadroId }
+      }),
+
+    arquivar: protectedProcedure.input(z.object({ id: z.number() })).mutation(async ({ ctx, input }) => {
+      const { quadro } = await quadroComAcesso(ctx, input.id)
+      if (!podeGerenciarQuadro(ctx, quadro)) throw new TRPCError({ code: 'FORBIDDEN', message: 'Só quem criou o quadro ou um administrador pode arquivar.' })
+      await db.update(demandaQuadros).set({ arquivado: true }).where(eq(demandaQuadros.id, input.id))
+      return { success: true }
+    }),
   }),
 
-  estagioCriar: adminProcedure
-    .input(z.object({ nome: z.string().min(1).max(40) }))
-    .mutation(async ({ ctx, input }) => {
-      const estagios = await garantirEstagiosPadrao(ctx.empresaId)
-      // Nova fase sempre entra antes da fase final ("Concluído") — não faz
-      // sentido nascer depois do fim do board.
-      const ultimaOrdem = estagios[estagios.length - 1]?.ordem ?? 0
-      await db.insert(demandaEstagios).values({ empresaId: ctx.empresaId, nome: input.nome.trim(), ordem: ultimaOrdem })
-      // Reordena a fase final pro fim de novo.
-      const final = estagios.find((e) => e.concluido)
-      if (final) await db.update(demandaEstagios).set({ ordem: ultimaOrdem + 1 }).where(eq(demandaEstagios.id, final.id))
-      return { success: true }
-    }),
+  // ── Fases ──────────────────────────────────────────────────────────────
+  estagiosListar: protectedProcedure.input(z.object({ quadroId: z.number() })).query(async ({ ctx, input }) => {
+    await quadroComAcesso(ctx, input.quadroId)
+    return fasesDoQuadro(input.quadroId)
+  }),
 
-  estagioRenomear: adminProcedure
-    .input(z.object({ id: z.number(), nome: z.string().min(1).max(40) }))
-    .mutation(async ({ ctx, input }) => {
-      const estagio = await db.query.demandaEstagios.findFirst({ where: eq(demandaEstagios.id, input.id) })
-      if (!estagio || estagio.empresaId !== ctx.empresaId) throw new Error('Fase não encontrada')
-      await db.update(demandaEstagios).set({ nome: input.nome.trim() }).where(eq(demandaEstagios.id, input.id))
-      return { success: true }
-    }),
+  estagioCriar: protectedProcedure.input(z.object({ quadroId: z.number(), nome: z.string().min(1).max(40) })).mutation(async ({ ctx, input }) => {
+    const { quadro } = await quadroComAcesso(ctx, input.quadroId)
+    if (!podeGerenciarQuadro(ctx, quadro)) throw new TRPCError({ code: 'FORBIDDEN', message: 'Sem permissão para mudar as fases deste quadro.' })
+    const fases = await fasesDoQuadro(input.quadroId)
+    const final = fases.find((e) => e.concluido)
+    const ordem = final ? final.ordem : (fases.at(-1)?.ordem ?? -1) + 1
+    await db.insert(demandaEstagios).values({ empresaId: quadro.empresaId, quadroId: input.quadroId, nome: input.nome.trim(), ordem })
+    if (final) await db.update(demandaEstagios).set({ ordem: ordem + 1 }).where(eq(demandaEstagios.id, final.id))
+    return { success: true }
+  }),
 
-  estagioExcluir: adminProcedure.input(z.object({ id: z.number() })).mutation(async ({ ctx, input }) => {
+  estagioRenomear: protectedProcedure.input(z.object({ id: z.number(), nome: z.string().min(1).max(40) })).mutation(async ({ ctx, input }) => {
     const estagio = await db.query.demandaEstagios.findFirst({ where: eq(demandaEstagios.id, input.id) })
-    if (!estagio || estagio.empresaId !== ctx.empresaId) throw new Error('Fase não encontrada')
+    if (!estagio?.quadroId) throw new Error('Fase não encontrada')
+    const { quadro } = await quadroComAcesso(ctx, estagio.quadroId)
+    if (!podeGerenciarQuadro(ctx, quadro)) throw new TRPCError({ code: 'FORBIDDEN', message: 'Sem permissão para mudar as fases deste quadro.' })
+    await db.update(demandaEstagios).set({ nome: input.nome.trim() }).where(eq(demandaEstagios.id, input.id))
+    return { success: true }
+  }),
+
+  estagioExcluir: protectedProcedure.input(z.object({ id: z.number() })).mutation(async ({ ctx, input }) => {
+    const estagio = await db.query.demandaEstagios.findFirst({ where: eq(demandaEstagios.id, input.id) })
+    if (!estagio?.quadroId) throw new Error('Fase não encontrada')
+    const { quadro } = await quadroComAcesso(ctx, estagio.quadroId)
+    if (!podeGerenciarQuadro(ctx, quadro)) throw new TRPCError({ code: 'FORBIDDEN', message: 'Sem permissão para mudar as fases deste quadro.' })
     const emUso = await db.query.demandas.findFirst({ where: eq(demandas.estagioId, input.id) })
     if (emUso) throw new Error('Só dá pra excluir uma fase sem nenhuma demanda dentro. Mova ou exclua as demandas primeiro.')
     await db.delete(demandaEstagios).where(eq(demandaEstagios.id, input.id))
     return { success: true }
   }),
 
-  // Empresas que o admin logado pode escolher como alvo, pra montar o
-  // seletor do formulário de criação.
-  empresasAlvo: adminProcedure.query(async ({ ctx }) => {
-    const ids = await empresasAlvoPermitidas(ctx.user)
-    return db.query.empresas.findMany({ where: inArray(empresas.id, ids), orderBy: (e, { asc }) => [asc(e.nome)] })
+  // Pessoas do grupo todo (responsável / esperando / membros do quadro).
+  pessoas: protectedProcedure.query(async () => {
+    return db
+      .select({ id: users.id, name: users.name, empresaNome: empresas.nome })
+      .from(users)
+      .innerJoin(empresas, eq(empresas.id, users.empresaId))
+      .where(eq(users.isActive, true))
+      .orderBy(asc(users.name))
   }),
 
-  // Pessoas ativas de uma empresa alvo, pro seletor "atribuir para" —
-  // separado de `users.list` porque esse é sempre escopado na empresa ATIVA
-  // da sessão, e aqui o admin pode estar escolhendo uma empresa diferente.
-  usuariosDaEmpresa: adminProcedure.input(z.object({ empresaId: z.number() })).query(async ({ ctx, input }) => {
-    const permitidas = await empresasAlvoPermitidas(ctx.user)
-    if (!permitidas.includes(input.empresaId)) throw new Error('Empresa não permitida')
-    const lista = await db.query.users.findMany({
-      where: eq(users.empresaId, input.empresaId),
-      columns: { id: true, name: true, role: true, isActive: true },
-      orderBy: (u, { asc }) => [asc(u.name)],
-    })
-    return lista.filter((u) => u.isActive)
-  }),
-
-  // Board da empresa ativa — todo mundo dela vê (admin e vendedor), inclusive
-  // demandas sem pessoa atribuída (são da empresa/setor como um todo).
-  listar: protectedProcedure.query(async ({ ctx }) => {
-    await garantirEstagiosPadrao(ctx.empresaId)
+  // ── Cartões ────────────────────────────────────────────────────────────
+  listar: protectedProcedure.input(z.object({ quadroId: z.number() })).query(async ({ ctx, input }) => {
+    await quadroComAcesso(ctx, input.quadroId)
+    await gerarRotinas([input.quadroId])
     return db.query.demandas.findMany({
-      where: eq(demandas.empresaId, ctx.empresaId),
-      with: {
-        atribuidoPara: { columns: { id: true, name: true } },
-        criadoPor: { columns: { id: true, name: true } },
-        anexos: { columns: { id: true } },
-        comentarios: { columns: { id: true } },
-      },
+      where: eq(demandas.quadroId, input.quadroId),
+      with: cardWith,
       orderBy: [asc(demandas.ordem), desc(demandas.createdAt)],
     })
   }),
 
   detalhe: protectedProcedure.input(z.object({ id: z.number() })).query(async ({ ctx, input }) => {
+    await demandaComAcesso(ctx, input.id)
     const demanda = await db.query.demandas.findFirst({
       where: eq(demandas.id, input.id),
       with: {
         atribuidoPara: { columns: { id: true, name: true } },
         criadoPor: { columns: { id: true, name: true } },
+        aguardandoUser: { columns: { id: true, name: true } },
         empresa: { columns: { id: true, nome: true } },
+        quadro: { columns: { id: true, nome: true } },
+        estagio: { columns: { id: true, nome: true, concluido: true } },
+        checklist: { orderBy: (c, { asc }) => [asc(c.ordem), asc(c.id)] },
         anexos: { with: { enviadoPor: { columns: { id: true, name: true } } }, orderBy: (a, { desc }) => [desc(a.createdAt)] },
         comentarios: { with: { user: { columns: { id: true, name: true } } }, orderBy: (c, { asc }) => [asc(c.createdAt)] },
       },
     })
-    if (!demanda || demanda.empresaId !== ctx.empresaId) throw new Error('Demanda não encontrada')
-    return demanda
+    if (!demanda) throw new Error('Demanda não encontrada')
+    return {
+      ...demanda,
+      podeEditar: podeEditarDemanda(ctx, demanda),
+      podeExcluir: ctx.user.superAdmin || ctx.user.role === 'admin' || demanda.criadoPorId === ctx.user.id,
+    }
   }),
 
-  criar: adminProcedure
+  criar: protectedProcedure
     .input(
       z.object({
-        empresaId: z.number(),
+        quadroId: z.number(),
+        estagioId: z.number().optional(),
         titulo: z.string().min(1, 'Dê um título pra demanda'),
         descricao: z.string().optional(),
         atribuidoParaId: z.number().optional(),
+        prioridade: z.enum(PRIORIDADES).optional(),
         dataLimite: z.string().optional(),
         lembreteEm: z.string().optional(),
+        aguardandoTipo: z.enum(['pessoa', 'aprovacao']).nullable().optional(),
+        aguardandoUserId: z.number().nullable().optional(),
         mostrarPainelFinanceiro: z.boolean().optional(),
+        checklist: z.array(z.string()).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const permitidas = await empresasAlvoPermitidas(ctx.user)
-      if (!permitidas.includes(input.empresaId)) throw new Error('Empresa não permitida')
+      const { quadro } = await quadroComAcesso(ctx, input.quadroId)
+      const fases = await fasesDoQuadro(input.quadroId)
+      const fase = fases.find((f) => f.id === input.estagioId) ?? fases[0]
+      if (!fase) throw new Error('Quadro sem fases')
 
-      const estagios = await garantirEstagiosPadrao(input.empresaId)
-      const primeiraFase = estagios[0]
-
-      if (input.atribuidoParaId) {
-        const alvo = await db.query.users.findFirst({ where: eq(users.id, input.atribuidoParaId) })
-        if (!alvo || alvo.empresaId !== input.empresaId) throw new Error('Pessoa não pertence à empresa escolhida')
-      }
-
-      const [{ maiorOrdem }] = await db
-        .select({ maiorOrdem: max(demandas.ordem) })
-        .from(demandas)
-        .where(eq(demandas.estagioId, primeiraFase.id))
-
-      const result = await db.insert(demandas).values({
-        empresaId: input.empresaId,
-        estagioId: primeiraFase.id,
-        titulo: input.titulo.trim(),
-        descricao: input.descricao?.trim() || null,
-        criadoPorId: ctx.user.id,
-        atribuidoParaId: input.atribuidoParaId ?? null,
-        dataLimite: input.dataLimite || null,
-        lembreteEm: input.lembreteEm || null,
-        mostrarPainelFinanceiro: input.mostrarPainelFinanceiro ?? false,
-        ordem: (maiorOrdem ?? -1) + 1,
-      })
-      const demandaId = Number(result.lastInsertRowid)
-
-      if (input.atribuidoParaId) {
-        await db.insert(notifications).values({
-          vendedorId: input.atribuidoParaId,
-          type: 'demanda_atribuida',
-          title: 'Nova demanda pra você',
-          message: input.titulo.trim(),
+      const [{ maiorOrdem }] = await db.select({ maiorOrdem: max(demandas.ordem) }).from(demandas).where(eq(demandas.estagioId, fase.id))
+      const [nova] = await db
+        .insert(demandas)
+        .values({
+          empresaId: quadro.empresaId,
+          quadroId: input.quadroId,
+          estagioId: fase.id,
+          titulo: input.titulo.trim(),
+          descricao: input.descricao?.trim() || null,
+          criadoPorId: ctx.user.id,
+          atribuidoParaId: input.atribuidoParaId ?? null,
+          prioridade: input.prioridade ?? 'normal',
+          dataLimite: input.dataLimite || null,
+          lembreteEm: input.lembreteEm || null,
+          aguardandoTipo: input.aguardandoUserId ? (input.aguardandoTipo ?? 'pessoa') : null,
+          aguardandoUserId: input.aguardandoUserId ?? null,
+          mostrarPainelFinanceiro: ctx.user.role === 'admin' ? (input.mostrarPainelFinanceiro ?? false) : false,
+          ordem: (maiorOrdem ?? -1) + 1,
         })
-      }
+        .returning({ id: demandas.id })
 
-      await registrarAuditoria({ tabela: 'demandas', registroId: demandaId, acao: 'criar', alteradoPor: ctx.user.id })
-      return { success: true, id: demandaId }
+      const itens = (input.checklist ?? []).map((t) => t.trim()).filter(Boolean)
+      if (itens.length) await db.insert(demandaChecklist).values(itens.map((texto, ordem) => ({ demandaId: nova.id, texto, ordem })))
+
+      await avisar(input.atribuidoParaId, 'Nova demanda pra você', input.titulo.trim(), ctx.user.id)
+      if (input.aguardandoUserId)
+        await avisar(input.aguardandoUserId, input.aguardandoTipo === 'aprovacao' ? 'Precisa da sua aprovação' : 'Estão esperando por você', input.titulo.trim(), ctx.user.id)
+
+      await registrarAuditoria({ tabela: 'demandas', registroId: nova.id, acao: 'criar', alteradoPor: ctx.user.id })
+      return { success: true, id: nova.id }
     }),
 
-  editar: adminProcedure
+  editar: protectedProcedure
     .input(
       z.object({
         id: z.number(),
         titulo: z.string().min(1).optional(),
         descricao: z.string().optional(),
         atribuidoParaId: z.number().nullable().optional(),
+        prioridade: z.enum(PRIORIDADES).optional(),
         dataLimite: z.string().nullable().optional(),
         lembreteEm: z.string().nullable().optional(),
+        aguardandoTipo: z.enum(['pessoa', 'aprovacao']).nullable().optional(),
+        aguardandoUserId: z.number().nullable().optional(),
         mostrarPainelFinanceiro: z.boolean().optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const demanda = await db.query.demandas.findFirst({ where: eq(demandas.id, input.id) })
-      if (!demanda || demanda.empresaId !== ctx.empresaId) throw new Error('Demanda não encontrada')
+      const demanda = await demandaComAcesso(ctx, input.id)
+      if (!podeEditarDemanda(ctx, demanda)) throw new TRPCError({ code: 'FORBIDDEN', message: 'Só quem criou, o responsável ou um administrador pode alterar.' })
 
-      if (input.atribuidoParaId) {
-        const alvo = await db.query.users.findFirst({ where: eq(users.id, input.atribuidoParaId) })
-        if (!alvo || alvo.empresaId !== demanda.empresaId) throw new Error('Pessoa não pertence à empresa da demanda')
-      }
-
-      const houveReatribuicao = input.atribuidoParaId !== undefined && input.atribuidoParaId !== demanda.atribuidoParaId
+      const reatribuiu = input.atribuidoParaId !== undefined && input.atribuidoParaId !== demanda.atribuidoParaId
+      const novoAguardando = input.aguardandoUserId !== undefined && input.aguardandoUserId !== demanda.aguardandoUserId
 
       await db
         .update(demandas)
@@ -215,80 +401,120 @@ export const demandasRouter = router({
           ...(input.titulo !== undefined && { titulo: input.titulo.trim() }),
           ...(input.descricao !== undefined && { descricao: input.descricao.trim() || null }),
           ...(input.atribuidoParaId !== undefined && { atribuidoParaId: input.atribuidoParaId }),
+          ...(input.prioridade !== undefined && { prioridade: input.prioridade }),
           ...(input.dataLimite !== undefined && { dataLimite: input.dataLimite }),
           ...(input.lembreteEm !== undefined && { lembreteEm: input.lembreteEm }),
-          ...(input.mostrarPainelFinanceiro !== undefined && { mostrarPainelFinanceiro: input.mostrarPainelFinanceiro }),
+          ...(input.aguardandoUserId !== undefined && {
+            aguardandoUserId: input.aguardandoUserId,
+            aguardandoTipo: input.aguardandoUserId ? (input.aguardandoTipo ?? 'pessoa') : null,
+          }),
+          ...(input.mostrarPainelFinanceiro !== undefined && ctx.user.role === 'admin' && { mostrarPainelFinanceiro: input.mostrarPainelFinanceiro }),
           updatedAt: agoraSqlite(),
         })
         .where(eq(demandas.id, input.id))
 
-      if (houveReatribuicao && input.atribuidoParaId) {
-        await db.insert(notifications).values({
-          vendedorId: input.atribuidoParaId,
-          type: 'demanda_atribuida',
-          title: 'Nova demanda pra você',
-          message: input.titulo?.trim() ?? demanda.titulo,
-        })
-      }
+      const titulo = input.titulo?.trim() ?? demanda.titulo
+      if (reatribuiu) await avisar(input.atribuidoParaId, 'Nova demanda pra você', titulo, ctx.user.id)
+      if (novoAguardando)
+        await avisar(
+          input.aguardandoUserId,
+          (input.aguardandoTipo ?? demanda.aguardandoTipo) === 'aprovacao' ? 'Precisa da sua aprovação' : 'Estão esperando por você',
+          titulo,
+          ctx.user.id
+        )
 
       await registrarAuditoria({ tabela: 'demandas', registroId: input.id, acao: 'editar', alteradoPor: ctx.user.id })
       return { success: true }
     }),
 
-  // Mover de fase — liberado pra QUALQUER um da empresa (admin ou
-  // vendedor), é a ação do dia a dia de arrastar o card no board.
-  mover: protectedProcedure
-    .input(z.object({ id: z.number(), estagioId: z.number(), ordem: z.number() }))
-    .mutation(async ({ ctx, input }) => {
-      const demanda = await db.query.demandas.findFirst({ where: eq(demandas.id, input.id) })
-      if (!demanda || demanda.empresaId !== ctx.empresaId) throw new Error('Demanda não encontrada')
+  // Quem estava sendo esperado responde: "Feito / Aprovado" libera o cartão.
+  liberarEspera: protectedProcedure.input(z.object({ id: z.number(), comentario: z.string().optional() })).mutation(async ({ ctx, input }) => {
+    const demanda = await demandaComAcesso(ctx, input.id)
+    if (demanda.aguardandoUserId !== ctx.user.id && !podeEditarDemanda(ctx, demanda)) throw new TRPCError({ code: 'FORBIDDEN', message: 'Sem permissão' })
+    await db.update(demandas).set({ aguardandoUserId: null, aguardandoTipo: null, updatedAt: agoraSqlite() }).where(eq(demandas.id, input.id))
+    const texto = `${demanda.aguardandoTipo === 'aprovacao' ? '✅ Aprovado' : '✅ Feito'}${input.comentario?.trim() ? `: ${input.comentario.trim()}` : ''}`
+    await db.insert(demandaComentarios).values({ demandaId: input.id, userId: ctx.user.id, texto })
+    await avisar(
+      demanda.atribuidoParaId ?? demanda.criadoPorId,
+      demanda.aguardandoTipo === 'aprovacao' ? 'Demanda aprovada' : 'Pode seguir com a demanda',
+      demanda.titulo,
+      ctx.user.id
+    )
+    return { success: true }
+  }),
 
-      const novaFase = await db.query.demandaEstagios.findFirst({ where: eq(demandaEstagios.id, input.estagioId) })
-      if (!novaFase || novaFase.empresaId !== ctx.empresaId) throw new Error('Fase não encontrada')
+  mover: protectedProcedure.input(z.object({ id: z.number(), estagioId: z.number(), ordem: z.number() })).mutation(async ({ ctx, input }) => {
+    const demanda = await demandaComAcesso(ctx, input.id)
+    const novaFase = await db.query.demandaEstagios.findFirst({ where: eq(demandaEstagios.id, input.estagioId) })
+    if (!novaFase || novaFase.quadroId !== demanda.quadroId) throw new Error('Fase não encontrada')
+    await db
+      .update(demandas)
+      .set({
+        estagioId: input.estagioId,
+        ordem: input.ordem,
+        concluidoEm: novaFase.concluido ? demanda.concluidoEm ?? agoraSqlite() : null,
+        updatedAt: agoraSqlite(),
+      })
+      .where(eq(demandas.id, input.id))
+    if (novaFase.id !== demanda.estagioId) await registrarAuditoria({ tabela: 'demandas', registroId: input.id, acao: 'mudar_etapa', alteradoPor: ctx.user.id })
+    return { success: true }
+  }),
 
-      await db
-        .update(demandas)
-        .set({
-          estagioId: input.estagioId,
-          ordem: input.ordem,
-          concluidoEm: novaFase.concluido ? demanda.concluidoEm ?? agoraSqlite() : null,
-          updatedAt: agoraSqlite(),
-        })
-        .where(eq(demandas.id, input.id))
+  // Atalho do Meu dia: manda o cartão pra fase "Concluído" do quadro dele.
+  concluir: protectedProcedure.input(z.object({ id: z.number() })).mutation(async ({ ctx, input }) => {
+    const demanda = await demandaComAcesso(ctx, input.id)
+    const final = (await fasesDoQuadro(demanda.quadroId!)).find((f) => f.concluido)
+    if (!final) throw new Error('Este quadro não tem fase de concluído')
+    await db.update(demandas).set({ estagioId: final.id, concluidoEm: agoraSqlite(), updatedAt: agoraSqlite() }).where(eq(demandas.id, input.id))
+    await registrarAuditoria({ tabela: 'demandas', registroId: input.id, acao: 'mudar_etapa', alteradoPor: ctx.user.id })
+    return { success: true }
+  }),
 
-      if (novaFase.id !== demanda.estagioId) {
-        await registrarAuditoria({
-          tabela: 'demandas',
-          registroId: input.id,
-          acao: 'mudar_etapa',
-          alteradoPor: ctx.user.id,
-        })
-      }
-      return { success: true }
-    }),
-
-  excluir: adminProcedure.input(z.object({ id: z.number() })).mutation(async ({ ctx, input }) => {
-    const demanda = await db.query.demandas.findFirst({ where: eq(demandas.id, input.id) })
-    if (!demanda || demanda.empresaId !== ctx.empresaId) throw new Error('Demanda não encontrada')
+  excluir: protectedProcedure.input(z.object({ id: z.number() })).mutation(async ({ ctx, input }) => {
+    const demanda = await demandaComAcesso(ctx, input.id)
+    if (!(ctx.user.superAdmin || ctx.user.role === 'admin' || demanda.criadoPorId === ctx.user.id))
+      throw new TRPCError({ code: 'FORBIDDEN', message: 'Só quem criou ou um administrador pode excluir.' })
     await db.delete(demandas).where(eq(demandas.id, input.id))
     await registrarAuditoria({ tabela: 'demandas', registroId: input.id, acao: 'excluir', alteradoPor: ctx.user.id })
     return { success: true }
   }),
 
-  comentar: protectedProcedure
-    .input(z.object({ demandaId: z.number(), texto: z.string().min(1) }))
-    .mutation(async ({ ctx, input }) => {
-      const demanda = await db.query.demandas.findFirst({ where: eq(demandas.id, input.demandaId) })
-      if (!demanda || demanda.empresaId !== ctx.empresaId) throw new Error('Demanda não encontrada')
-      await db.insert(demandaComentarios).values({ demandaId: input.demandaId, userId: ctx.user.id, texto: input.texto.trim() })
-      return { success: true }
-    }),
+  // ── Checklist ──────────────────────────────────────────────────────────
+  checklistAdicionar: protectedProcedure.input(z.object({ demandaId: z.number(), texto: z.string().min(1).max(300) })).mutation(async ({ ctx, input }) => {
+    await demandaComAcesso(ctx, input.demandaId)
+    const [{ m }] = await db.select({ m: max(demandaChecklist.ordem) }).from(demandaChecklist).where(eq(demandaChecklist.demandaId, input.demandaId))
+    await db.insert(demandaChecklist).values({ demandaId: input.demandaId, texto: input.texto.trim(), ordem: (m ?? -1) + 1 })
+    return { success: true }
+  }),
+  checklistMarcar: protectedProcedure.input(z.object({ id: z.number(), feito: z.boolean() })).mutation(async ({ ctx, input }) => {
+    const item = await db.query.demandaChecklist.findFirst({ where: eq(demandaChecklist.id, input.id) })
+    if (!item) throw new Error('Item não encontrado')
+    await demandaComAcesso(ctx, item.demandaId)
+    await db
+      .update(demandaChecklist)
+      .set({ feito: input.feito, feitoPorId: input.feito ? ctx.user.id : null, feitoEm: input.feito ? agoraSqlite() : null })
+      .where(eq(demandaChecklist.id, input.id))
+    return { success: true }
+  }),
+  checklistExcluir: protectedProcedure.input(z.object({ id: z.number() })).mutation(async ({ ctx, input }) => {
+    const item = await db.query.demandaChecklist.findFirst({ where: eq(demandaChecklist.id, input.id) })
+    if (!item) throw new Error('Item não encontrado')
+    await demandaComAcesso(ctx, item.demandaId)
+    await db.delete(demandaChecklist).where(eq(demandaChecklist.id, input.id))
+    return { success: true }
+  }),
+
+  comentar: protectedProcedure.input(z.object({ demandaId: z.number(), texto: z.string().min(1) })).mutation(async ({ ctx, input }) => {
+    const demanda = await demandaComAcesso(ctx, input.demandaId)
+    await db.insert(demandaComentarios).values({ demandaId: input.demandaId, userId: ctx.user.id, texto: input.texto.trim() })
+    await avisar(demanda.atribuidoParaId, 'Comentário numa demanda sua', demanda.titulo, ctx.user.id)
+    return { success: true }
+  }),
 
   anexar: protectedProcedure
     .input(z.object({ demandaId: z.number(), nomeArquivo: z.string(), path: z.string(), tamanho: z.number().optional() }))
     .mutation(async ({ ctx, input }) => {
-      const demanda = await db.query.demandas.findFirst({ where: eq(demandas.id, input.demandaId) })
-      if (!demanda || demanda.empresaId !== ctx.empresaId) throw new Error('Demanda não encontrada')
+      await demandaComAcesso(ctx, input.demandaId)
       await db.insert(demandaAnexos).values({
         demandaId: input.demandaId,
         nomeArquivo: input.nomeArquivo,
@@ -300,10 +526,162 @@ export const demandasRouter = router({
     }),
 
   excluirAnexo: protectedProcedure.input(z.object({ id: z.number() })).mutation(async ({ ctx, input }) => {
-    const anexo = await db.query.demandaAnexos.findFirst({ where: eq(demandaAnexos.id, input.id), with: { demanda: true } })
-    if (!anexo || anexo.demanda.empresaId !== ctx.empresaId) throw new Error('Anexo não encontrado')
+    const anexo = await db.query.demandaAnexos.findFirst({ where: eq(demandaAnexos.id, input.id) })
+    if (!anexo) throw new Error('Anexo não encontrado')
+    await demandaComAcesso(ctx, anexo.demandaId)
     await db.delete(demandaAnexos).where(eq(demandaAnexos.id, input.id))
     return { success: true }
+  }),
+
+  // ── Meu dia ────────────────────────────────────────────────────────────
+  // Tudo que é da pessoa nos quadros que ela vê (de todas as empresas).
+  meuDia: protectedProcedure.query(async ({ ctx }) => {
+    const hoje = hojeBrString()
+    const sexta = new Date(`${hoje}T12:00:00Z`).getUTCDay() === 5
+    const quadros = await quadrosVisiveis(ctx, false)
+    const ids = quadros.map((q) => q.id)
+    await gerarRotinas(ids)
+    const fech = await db.query.demandaFechamentos.findMany({ where: and(eq(demandaFechamentos.userId, ctx.user.id), eq(demandaFechamentos.data, hoje)) })
+    const base = { hoje, sexta, fechouDia: fech.some((f) => f.tipo === 'dia'), fechouSemana: fech.some((f) => f.tipo === 'semana') }
+    if (!ids.length) return { ...base, minhas: [], esperandoMim: [], concluidasHoje: [] }
+
+    const finais = await fasesFinais(ids)
+    const withMeuDia = { ...cardWith, quadro: { columns: { id: true, nome: true } }, estagio: { columns: { id: true, nome: true } } } as const
+    const minhas = await db.query.demandas.findMany({
+      where: and(inArray(demandas.quadroId, ids), eq(demandas.atribuidoParaId, ctx.user.id), foraDasFinais(finais)),
+      with: withMeuDia,
+    })
+    const esperandoMim = await db.query.demandas.findMany({
+      where: and(inArray(demandas.quadroId, ids), eq(demandas.aguardandoUserId, ctx.user.id), foraDasFinais(finais)),
+      with: withMeuDia,
+    })
+    const concluidasHoje = finais.length
+      ? await db.query.demandas.findMany({
+          where: and(
+            inArray(demandas.quadroId, ids),
+            eq(demandas.atribuidoParaId, ctx.user.id),
+            inArray(demandas.estagioId, finais),
+            sql`date(datetime(${demandas.concluidoEm}, '-3 hours')) = ${hoje}`
+          ),
+          columns: { id: true, titulo: true },
+        })
+      : []
+    return { ...base, minhas, esperandoMim, concluidasHoje }
+  }),
+
+  fecharDia: protectedProcedure
+    .input(
+      z.object({
+        tipo: z.enum(['dia', 'semana']),
+        concluidas: z.string().optional(),
+        pendentes: z.string().optional(),
+        repassar: z.string().optional(),
+        riscos: z.string().optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const data = hojeBrString()
+      const valores = { concluidas: input.concluidas ?? null, pendentes: input.pendentes ?? null, repassar: input.repassar ?? null, riscos: input.riscos ?? null }
+      await db
+        .insert(demandaFechamentos)
+        .values({ userId: ctx.user.id, tipo: input.tipo, data, ...valores })
+        .onConflictDoUpdate({ target: [demandaFechamentos.userId, demandaFechamentos.tipo, demandaFechamentos.data], set: valores })
+      return { success: true }
+    }),
+
+  // ── Acompanhamento (gestor) ────────────────────────────────────────────
+  // Por pessoa com cartão aberto na empresa ativa: abertas, atrasadas,
+  // urgentes, esperando alguém, se fechou o dia e se fez a revisão de sexta.
+  acompanhamento: adminProcedure.input(z.object({ data: z.string().optional() })).query(async ({ ctx, input }) => {
+    const data = input.data ?? hojeBrString()
+    const quadros = await quadrosVisiveis(ctx, true)
+    const ids = quadros.map((q) => q.id)
+    if (!ids.length) return { data, sexta: data, pessoas: [] }
+    const finais = await fasesFinais(ids)
+    const abertas = await db
+      .select({ atribuidoParaId: demandas.atribuidoParaId, dataLimite: demandas.dataLimite, prioridade: demandas.prioridade, aguardandoUserId: demandas.aguardandoUserId })
+      .from(demandas)
+      .where(and(inArray(demandas.quadroId, ids), foraDasFinais(finais)))
+    // sexta-feira da semana (seg–dom) da data
+    const d = new Date(`${data}T12:00:00Z`)
+    const dow = d.getUTCDay() === 0 ? 7 : d.getUTCDay()
+    d.setUTCDate(d.getUTCDate() + (5 - dow))
+    const sexta = d.toISOString().slice(0, 10)
+    const fechamentos = await db.query.demandaFechamentos.findMany({
+      where: or(and(eq(demandaFechamentos.tipo, 'dia'), eq(demandaFechamentos.data, data)), and(eq(demandaFechamentos.tipo, 'semana'), eq(demandaFechamentos.data, sexta))),
+    })
+    const pessoasIds = [...new Set(abertas.map((a) => a.atribuidoParaId).filter((x): x is number => !!x))]
+    const todos = [...new Set([...pessoasIds, ...fechamentos.map((f) => f.userId)])]
+    const nomes = todos.length ? await db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, todos)) : []
+    return {
+      data,
+      sexta,
+      pessoas: todos
+        .map((id) => {
+          const minhas = abertas.filter((a) => a.atribuidoParaId === id)
+          return {
+            id,
+            nome: nomes.find((n) => n.id === id)?.name ?? `#${id}`,
+            abertas: minhas.length,
+            atrasadas: minhas.filter((a) => a.dataLimite && a.dataLimite.slice(0, 10) < data).length,
+            urgentes: minhas.filter((a) => a.prioridade === 'critica' || a.prioridade === 'alta').length,
+            esperando: minhas.filter((a) => a.aguardandoUserId).length,
+            fechamentoDia: fechamentos.find((f) => f.userId === id && f.tipo === 'dia') ?? null,
+            fechamentoSemana: fechamentos.find((f) => f.userId === id && f.tipo === 'semana') ?? null,
+          }
+        })
+        .sort((a, b) => b.atrasadas - a.atrasadas || b.abertas - a.abertas),
+    }
+  }),
+
+  // ── Rotinas ────────────────────────────────────────────────────────────
+  rotinas: router({
+    listar: protectedProcedure.input(z.object({ quadroId: z.number() })).query(async ({ ctx, input }) => {
+      await quadroComAcesso(ctx, input.quadroId)
+      return db.query.demandaRotinas.findMany({
+        where: eq(demandaRotinas.quadroId, input.quadroId),
+        with: { responsavel: { columns: { id: true, name: true } } },
+        orderBy: (r, { asc }) => [asc(r.titulo)],
+      })
+    }),
+    salvar: protectedProcedure
+      .input(
+        z.object({
+          id: z.number().optional(),
+          quadroId: z.number(),
+          titulo: z.string().min(1).max(120),
+          descricao: z.string().optional(),
+          responsavelId: z.number().nullable().optional(),
+          frequencia: z.enum(['diaria', 'semanal', 'mensal']),
+          diaSemana: z.number().int().min(1).max(5).nullable().optional(),
+          diaMes: z.number().int().min(1).max(31).nullable().optional(),
+          prioridade: z.enum(PRIORIDADES).default('normal'),
+          ativo: z.boolean().default(true),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        const { quadro } = await quadroComAcesso(ctx, input.quadroId)
+        if (!podeGerenciarQuadro(ctx, quadro)) throw new TRPCError({ code: 'FORBIDDEN', message: 'Só quem criou o quadro ou um administrador cadastra rotinas.' })
+        const { id, ...dados } = input
+        const valores = {
+          ...dados,
+          descricao: dados.descricao?.trim() || null,
+          responsavelId: dados.responsavelId ?? null,
+          diaSemana: dados.frequencia === 'semanal' ? (dados.diaSemana ?? 1) : null,
+          diaMes: dados.frequencia === 'mensal' ? (dados.diaMes ?? 1) : null,
+        }
+        if (id) await db.update(demandaRotinas).set(valores).where(eq(demandaRotinas.id, id))
+        else await db.insert(demandaRotinas).values({ ...valores, criadoPorId: ctx.user.id })
+        return { success: true }
+      }),
+    excluir: protectedProcedure.input(z.object({ id: z.number() })).mutation(async ({ ctx, input }) => {
+      const r = await db.query.demandaRotinas.findFirst({ where: eq(demandaRotinas.id, input.id) })
+      if (!r) throw new Error('Rotina não encontrada')
+      const { quadro } = await quadroComAcesso(ctx, r.quadroId)
+      if (!podeGerenciarQuadro(ctx, quadro)) throw new TRPCError({ code: 'FORBIDDEN', message: 'Sem permissão' })
+      await db.delete(demandaRotinas).where(eq(demandaRotinas.id, input.id))
+      return { success: true }
+    }),
   }),
 
   // Demandas marcadas "mostrar no Painel Financeiro", de todas as empresas

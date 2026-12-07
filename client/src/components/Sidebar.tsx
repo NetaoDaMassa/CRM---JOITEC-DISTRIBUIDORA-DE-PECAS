@@ -56,7 +56,7 @@ const EMPRESAS_ANALYTICS_MARKETING = ['joitec', 'odin-tubos', 'odin-compressores
 // 'boletos_carteira' (2026-10-30): cada vendedor só vê os boletos dos
 // próprios clientes, então fica liberado pra todos (Joitec e Odin Tubos).
 // 'conferencia_sap' (2026-10-30): idem — o vendedor só vê as próprias vendas.
-export const FEATURES_SEMPRE_LIBERADAS = new Set(['minha_agenda', 'arquivos', 'boletos_carteira', 'conferencia_sap', 'chat', 'minhas_ligacoes', 'servicos'])
+export const FEATURES_SEMPRE_LIBERADAS = new Set(['minha_agenda', 'demandas', 'arquivos', 'boletos_carteira', 'conferencia_sap', 'chat', 'minhas_ligacoes', 'servicos'])
 // Piloto do financeiro (2026-11-16): o item com essa chave aparece só pra
 // quem está no piloto (Piloto do financeiro, superAdmin edita).
 const FEATURES_DO_PILOTO = new Set(['pedir_link_pagamento'])

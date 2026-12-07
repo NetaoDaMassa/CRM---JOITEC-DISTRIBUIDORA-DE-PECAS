@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Calendar, MessageSquare, Paperclip, User, Landmark, Plus, X, Pencil } from 'lucide-react'
+import { Calendar, MessageSquare, Paperclip, User, Landmark, Plus, X, Pencil, CheckSquare, Hourglass, ShieldCheck, Repeat } from 'lucide-react'
+import { infoPrioridade, PRIORIDADE_ORDEM, dataBr, hojeIso } from './demandas/prioridade'
 
 export type DemandaCard = {
   id: number
@@ -11,34 +12,56 @@ export type DemandaCard = {
   criadoPor: { id: number; name: string }
   anexos: { id: number }[]
   comentarios: { id: number }[]
+  prioridade?: string
+  aguardandoTipo?: string | null
+  aguardandoUser?: { id: number; name: string } | null
+  rotinaId?: number | null
+  checklist?: { id: number; feito: boolean }[]
 }
 
 export type DemandaEstagio = { id: number; nome: string; ordem: number; concluido: boolean }
 
-function formatarPrazo(d: string | null): string {
-  if (!d) return ''
-  const [ano, mes, dia] = d.slice(0, 10).split('-')
-  return `${dia}/${mes}`
-}
-
 function prazoVencido(d: string | null): boolean {
   if (!d) return false
-  return d.slice(0, 10) < new Date().toISOString().slice(0, 10)
+  return d.slice(0, 10) < hojeIso()
 }
 
-function CardDemanda({ demanda, onClick, onDragStart }: { demanda: DemandaCard; onClick: () => void; onDragStart: (e: React.DragEvent) => void }) {
-  const vencido = prazoVencido(demanda.dataLimite)
+export function CardDemanda({ demanda, onClick, onDragStart, concluido }: { demanda: DemandaCard; onClick: () => void; onDragStart?: (e: React.DragEvent) => void; concluido?: boolean }) {
+  const vencido = !concluido && prazoVencido(demanda.dataLimite)
+  const venceHoje = !concluido && demanda.dataLimite?.slice(0, 10) === hojeIso()
+  const pr = infoPrioridade(demanda.prioridade)
+  const total = demanda.checklist?.length ?? 0
+  const feitos = demanda.checklist?.filter((c) => c.feito).length ?? 0
   return (
     <div
-      draggable
+      draggable={!!onDragStart}
       onDragStart={onDragStart}
       onClick={onClick}
-      className="group bg-dark-800 border border-dark-600 hover:border-gold-600/50 rounded-xl p-3 cursor-grab active:cursor-grabbing hover:shadow-lg hover:shadow-black/20 transition-all"
+      className={`group bg-dark-800 border border-dark-600 border-l-4 ${pr.borda} hover:border-gold-600/50 rounded-xl p-3 cursor-pointer hover:shadow-lg hover:shadow-black/20 transition-all ${concluido ? 'opacity-60' : ''}`}
     >
-      <div className="flex items-start justify-between gap-2 mb-1.5">
-        <h4 className="text-sm font-medium text-dark-100 group-hover:text-gold-400 transition-colors">{demanda.titulo}</h4>
-        {demanda.mostrarPainelFinanceiro && <Landmark size={13} className="text-gold-400 shrink-0 mt-0.5" />}
+      <div className="flex items-center gap-1.5 mb-1.5 flex-wrap">
+        <span className={`inline-flex items-center rounded-full border px-1.5 py-0.5 text-[10px] font-semibold ${pr.chip}`}>{pr.label}</span>
+        {demanda.rotinaId && (
+          <span className="inline-flex items-center gap-0.5 text-[10px] text-dark-400" title="Criada pela rotina">
+            <Repeat size={10} /> rotina
+          </span>
+        )}
+        {demanda.mostrarPainelFinanceiro && <Landmark size={12} className="text-gold-400 ml-auto" />}
       </div>
+      <h4 className={`text-sm font-medium text-dark-100 group-hover:text-gold-400 transition-colors mb-1.5 ${concluido ? 'line-through' : ''}`}>{demanda.titulo}</h4>
+
+      {demanda.aguardandoUser && (
+        <div
+          className={`flex items-center gap-1.5 text-[11px] mb-1.5 rounded-md px-1.5 py-1 ${
+            demanda.aguardandoTipo === 'aprovacao' ? 'bg-purple-900/30 text-purple-200' : 'bg-amber-900/30 text-amber-200'
+          }`}
+        >
+          {demanda.aguardandoTipo === 'aprovacao' ? <ShieldCheck size={11} /> : <Hourglass size={11} />}
+          <span className="truncate">
+            {demanda.aguardandoTipo === 'aprovacao' ? 'Aprovação de' : 'Esperando'} {demanda.aguardandoUser.name}
+          </span>
+        </div>
+      )}
 
       {demanda.atribuidoPara && (
         <div className="flex items-center gap-1.5 text-xs text-dark-400 mb-1.5">
@@ -51,10 +74,15 @@ function CardDemanda({ demanda, onClick, onDragStart }: { demanda: DemandaCard; 
         {demanda.dataLimite && (
           <span
             className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-semibold border ${
-              vencido ? 'text-red-400 bg-red-900/20 border-red-700/40' : 'text-dark-400 bg-dark-700/30 border-dark-600'
+              vencido ? 'text-red-400 bg-red-900/20 border-red-700/40' : venceHoje ? 'text-amber-300 bg-amber-900/20 border-amber-700/40' : 'text-dark-400 bg-dark-700/30 border-dark-600'
             }`}
           >
-            <Calendar size={10} /> {formatarPrazo(demanda.dataLimite)}
+            <Calendar size={10} /> {venceHoje ? 'Hoje' : dataBr(demanda.dataLimite)}
+          </span>
+        )}
+        {total > 0 && (
+          <span className={`inline-flex items-center gap-1 text-[10px] ${feitos === total ? 'text-green-400' : 'text-dark-400'}`}>
+            <CheckSquare size={10} /> {feitos}/{total}
           </span>
         )}
         {demanda.comentarios.length > 0 && (
@@ -81,7 +109,9 @@ export default function DemandasBoard({
   onNovaFaseEm,
   onRenomearFase,
   onExcluirFase,
+  onNovoCartao,
 }: {
+  onNovoCartao?: (estagioId: number) => void
   estagios: DemandaEstagio[]
   demandas: DemandaCard[]
   podeGerenciarFases: boolean
@@ -111,7 +141,15 @@ export default function DemandasBoard({
   return (
     <div className="flex gap-4 overflow-x-auto pb-4">
       {estagios.map((estagio) => {
-        const cards = demandas.filter((d) => d.estagioId === estagio.id)
+        // Crítica sempre em cima, depois Alta, Normal, Programada; dentro da
+        // mesma prioridade, prazo mais perto primeiro.
+        const cards = demandas
+          .filter((d) => d.estagioId === estagio.id)
+          .sort(
+            (a, b) =>
+              (PRIORIDADE_ORDEM[a.prioridade ?? 'normal'] ?? 2) - (PRIORIDADE_ORDEM[b.prioridade ?? 'normal'] ?? 2) ||
+              (a.dataLimite ?? '9999').localeCompare(b.dataLimite ?? '9999')
+          )
         return (
           <div key={estagio.id} className="shrink-0 w-72">
             <div className="flex items-center gap-2 mb-3 group/fase">
@@ -169,6 +207,7 @@ export default function DemandasBoard({
                 <CardDemanda
                   key={demanda.id}
                   demanda={demanda}
+                  concluido={estagio.concluido}
                   onClick={() => onAbrirDemanda(demanda.id)}
                   onDragStart={(e) => e.dataTransfer.setData('text/plain', String(demanda.id))}
                 />
@@ -180,6 +219,14 @@ export default function DemandasBoard({
                 </div>
               )}
             </div>
+            {onNovoCartao && !estagio.concluido && (
+              <button
+                onClick={() => onNovoCartao(estagio.id)}
+                className="mt-2 w-full flex items-center gap-1.5 text-xs text-dark-500 hover:text-gold-400 hover:bg-dark-800 rounded-lg px-2 py-1.5"
+              >
+                <Plus size={13} /> Adicionar cartão
+              </button>
+            )}
           </div>
         )
       })}

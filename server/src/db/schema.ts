@@ -1203,6 +1203,8 @@ export const inadimplenciaEmpresas = sqliteTable(
 export const demandaEstagios = sqliteTable('demanda_estagios', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   empresaId: integer('empresa_id').notNull().references(() => empresas.id, { onDelete: 'cascade' }),
+  // Quadro (0205) — cada quadro tem as próprias fases.
+  quadroId: integer('quadro_id').references((): AnySQLiteColumn => demandaQuadros.id, { onDelete: 'cascade' }),
   nome: text('nome').notNull(),
   ordem: integer('ordem').notNull().default(0),
   concluido: integer('concluido', { mode: 'boolean' }).notNull().default(false),
@@ -1228,6 +1230,13 @@ export const demandas = sqliteTable('demandas', {
   dataLimite: text('data_limite'),
   lembreteEm: text('lembrete_em'),
   mostrarPainelFinanceiro: integer('mostrar_painel_financeiro', { mode: 'boolean' }).notNull().default(false),
+  // Estilo Trello (0205)
+  quadroId: integer('quadro_id').references((): AnySQLiteColumn => demandaQuadros.id, { onDelete: 'cascade' }),
+  prioridade: text('prioridade', { enum: ['critica', 'alta', 'normal', 'programada'] }).notNull().default('normal'),
+  // 'pessoa' = depende de alguém; 'aprovacao' = precisa do OK de alguém
+  aguardandoTipo: text('aguardando_tipo', { enum: ['pessoa', 'aprovacao'] }),
+  aguardandoUserId: integer('aguardando_user_id').references(() => users.id, { onDelete: 'set null' }),
+  rotinaId: integer('rotina_id').references((): AnySQLiteColumn => demandaRotinas.id, { onDelete: 'set null' }),
   // Posição do card dentro da coluna (drag and drop) — maior primeiro na
   // hora de reordenar, igual não existe ainda em nenhuma outra tela, mas
   // segue o mesmo espírito de `sidebarGroupItems.ordem`.
@@ -1255,18 +1264,115 @@ export const demandaComentarios = sqliteTable('demanda_comentarios', {
   createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
 })
 
+// Quadros de demandas (0205) — vários por empresa. Sem membros = todo
+// mundo da empresa vê; com membros = só eles (e o superAdmin).
+export const demandaQuadros = sqliteTable('demanda_quadros', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  empresaId: integer('empresa_id').notNull().references(() => empresas.id, { onDelete: 'cascade' }),
+  nome: text('nome').notNull(),
+  cor: text('cor').notNull().default('gold'),
+  criadoPorId: integer('criado_por_id').references(() => users.id, { onDelete: 'set null' }),
+  arquivado: integer('arquivado', { mode: 'boolean' }).notNull().default(false),
+  createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
+})
+
+export const demandaQuadroMembros = sqliteTable(
+  'demanda_quadro_membros',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    quadroId: integer('quadro_id').notNull().references(() => demandaQuadros.id, { onDelete: 'cascade' }),
+    userId: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  },
+  (t) => ({ uq: uniqueIndex('uq_demanda_quadro_membro').on(t.quadroId, t.userId) })
+)
+
+// Rotina = atividade que se repete (ex: Conferência bancária, diária) — o
+// CRM cria o cartão sozinho no dia certo (ver gerarRotinas em demandas.ts).
+export const demandaRotinas = sqliteTable('demanda_rotinas', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  quadroId: integer('quadro_id').notNull().references(() => demandaQuadros.id, { onDelete: 'cascade' }),
+  titulo: text('titulo').notNull(),
+  descricao: text('descricao'),
+  responsavelId: integer('responsavel_id').references(() => users.id, { onDelete: 'set null' }),
+  frequencia: text('frequencia', { enum: ['diaria', 'semanal', 'mensal'] }).notNull(),
+  // semanal: 1=segunda … 5=sexta; mensal: dia do mês (31 = último dia)
+  diaSemana: integer('dia_semana'),
+  diaMes: integer('dia_mes'),
+  prioridade: text('prioridade', { enum: ['critica', 'alta', 'normal', 'programada'] }).notNull().default('normal'),
+  ativo: integer('ativo', { mode: 'boolean' }).notNull().default(true),
+  ultimaGeracao: text('ultima_geracao'),
+  criadoPorId: integer('criado_por_id').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
+})
+
+export const demandaChecklist = sqliteTable(
+  'demanda_checklist',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    demandaId: integer('demanda_id').notNull().references(() => demandas.id, { onDelete: 'cascade' }),
+    texto: text('texto').notNull(),
+    feito: integer('feito', { mode: 'boolean' }).notNull().default(false),
+    ordem: integer('ordem').notNull().default(0),
+    feitoPorId: integer('feito_por_id').references(() => users.id, { onDelete: 'set null' }),
+    feitoEm: text('feito_em'),
+    createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
+  },
+  (t) => ({ demandaIdx: index('idx_demanda_checklist_demanda').on(t.demandaId) })
+)
+
+// Fechamento do dia / revisão da semana de cada pessoa.
+export const demandaFechamentos = sqliteTable(
+  'demanda_fechamentos',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    userId: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    tipo: text('tipo', { enum: ['dia', 'semana'] }).notNull(),
+    data: text('data').notNull(),
+    concluidas: text('concluidas'),
+    pendentes: text('pendentes'),
+    repassar: text('repassar'),
+    riscos: text('riscos'),
+    createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
+  },
+  (t) => ({ uq: uniqueIndex('uq_demanda_fechamento').on(t.userId, t.tipo, t.data) })
+)
+
+export const demandaQuadrosRelations = relations(demandaQuadros, ({ one, many }) => ({
+  empresa: one(empresas, { fields: [demandaQuadros.empresaId], references: [empresas.id] }),
+  criadoPor: one(users, { fields: [demandaQuadros.criadoPorId], references: [users.id] }),
+  membros: many(demandaQuadroMembros),
+}))
+
+export const demandaQuadroMembrosRelations = relations(demandaQuadroMembros, ({ one }) => ({
+  quadro: one(demandaQuadros, { fields: [demandaQuadroMembros.quadroId], references: [demandaQuadros.id] }),
+  user: one(users, { fields: [demandaQuadroMembros.userId], references: [users.id] }),
+}))
+
+export const demandaRotinasRelations = relations(demandaRotinas, ({ one }) => ({
+  quadro: one(demandaQuadros, { fields: [demandaRotinas.quadroId], references: [demandaQuadros.id] }),
+  responsavel: one(users, { fields: [demandaRotinas.responsavelId], references: [users.id] }),
+}))
+
+export const demandaChecklistRelations = relations(demandaChecklist, ({ one }) => ({
+  demanda: one(demandas, { fields: [demandaChecklist.demandaId], references: [demandas.id] }),
+}))
+
 export const demandaEstagiosRelations = relations(demandaEstagios, ({ one, many }) => ({
   empresa: one(empresas, { fields: [demandaEstagios.empresaId], references: [empresas.id] }),
+  quadro: one(demandaQuadros, { fields: [demandaEstagios.quadroId], references: [demandaQuadros.id] }),
   demandas: many(demandas),
 }))
 
 export const demandasRelations = relations(demandas, ({ one, many }) => ({
   empresa: one(empresas, { fields: [demandas.empresaId], references: [empresas.id] }),
   estagio: one(demandaEstagios, { fields: [demandas.estagioId], references: [demandaEstagios.id] }),
+  quadro: one(demandaQuadros, { fields: [demandas.quadroId], references: [demandaQuadros.id] }),
   criadoPor: one(users, { fields: [demandas.criadoPorId], references: [users.id] }),
   atribuidoPara: one(users, { fields: [demandas.atribuidoParaId], references: [users.id] }),
+  aguardandoUser: one(users, { fields: [demandas.aguardandoUserId], references: [users.id] }),
   anexos: many(demandaAnexos),
   comentarios: many(demandaComentarios),
+  checklist: many(demandaChecklist),
 }))
 
 export const demandaAnexosRelations = relations(demandaAnexos, ({ one }) => ({
