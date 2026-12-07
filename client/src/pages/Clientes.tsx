@@ -10,6 +10,7 @@ import Select from '../components/ui/Select'
 import Button from '../components/ui/Button'
 import { Badge } from '../components/ui/Badge'
 import ContatoButtons from '../components/ui/ContatoButtons'
+import { useVaiProCadastroSap } from './ClienteNovo'
 import { paraCsv, baixarCsv } from '../lib/csv'
 
 const REGIAO_LABELS: Record<string, string> = {
@@ -49,6 +50,7 @@ export default function Clientes() {
   const utils = trpc.useUtils()
 
   const basePath = user?.role === 'admin' ? '/admin' : '/vendedor'
+  const vaiProSap = useVaiProCadastroSap()
 
   async function exportarCsv() {
     setExportando(true)
@@ -92,7 +94,7 @@ export default function Clientes() {
           <Button variant="secondary" size="sm" loading={exportando} onClick={exportarCsv}>
             Exportar planilha
           </Button>
-          <Link to={`${basePath}/clientes/novo`}>
+          <Link to={vaiProSap ? `${basePath}/cadastro-clientes?novo=1` : `${basePath}/clientes/novo`}>
             <Button size="sm">
               <Plus size={16} />
               Novo cliente

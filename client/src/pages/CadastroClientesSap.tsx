@@ -216,6 +216,14 @@ export default function CadastroClientesSap() {
   // Aviso "Cadastro devolvido" → "Corrigir agora" abre o cadastro daquele cliente.
   const abrirClienteParam = Number(params.get('abrirCliente')) || null
   const abrirCadastroParam = Number(params.get('abrirCadastro')) || null
+  // "Novo cliente" da tela Clientes manda pra cá (?novo=1) quem tem esta tela
+  // (João, 2026-12-07): cliente novo nasce no SAP, não mais com código M….
+  const novoParam = params.get('novo') === '1'
+  useEffect(() => {
+    if (!novoParam) return
+    setAberto('novo')
+    setParams({})
+  }, [novoParam, setParams])
   useEffect(() => {
     if (!abrirCadastroParam) return
     setAberto(abrirCadastroParam)

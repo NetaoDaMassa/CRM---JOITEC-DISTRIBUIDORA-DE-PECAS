@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Navigate, useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { trpc } from '../lib/trpc'
 import { useAuth } from '../contexts/AuthContext'
@@ -55,6 +55,7 @@ export default function ClienteNovo() {
   const empresaAtiva = empresas?.find((e) => e.id === empresaAtivaId)
   const ehOdinCompressores = empresaAtiva?.slug === 'odin-compressores'
   const { data: revendas } = trpc.revendas.listar.useQuery(undefined, { enabled: ehOdinCompressores, retry: false })
+  const vaiProSap = useVaiProCadastroSap()
 
   const [buscandoCnpj, setBuscandoCnpj] = useState(false)
 
@@ -135,6 +136,9 @@ export default function ClienteNovo() {
       origemMarketingTipo: origemMarketing ? origemMarketingTipo : undefined,
     })
   }
+
+  if (vaiProSap === null) return null
+  if (vaiProSap) return <Navigate to={`${basePath}/cadastro-clientes?novo=1`} replace />
 
   return (
     <div className="p-6 max-w-xl space-y-4">
@@ -267,4 +271,21 @@ export default function ClienteNovo() {
       </form>
     </div>
   )
+}
+
+// Quem tem a tela Cadastro de clientes (SAP) não cria mais cliente pelo
+// cadastro manual (código M…): vai direto pro cadastro do SAP. Caso 07/12/26:
+// Josemeri criou pelo "Novo cliente" (entrou na carteira na hora) e depois
+// abriu outro cadastro no SAP, que ficou em rascunho. Super admin continua
+// com o manual. null = ainda carregando. (João, 2026-12-07)
+const EMPRESAS_CADASTRO_SAP = ['joitec', 'odin-tubos', 'joitec-automacao', 'odin-compressores']
+export function useVaiProCadastroSap(): boolean | null {
+  const { user, empresaAtivaId } = useAuth()
+  const { data: minhas } = trpc.permissoes.minhasPermissoes.useQuery(undefined, { enabled: !!user && !user.superAdmin })
+  const { data: empresas } = trpc.empresas.list.useQuery()
+  if (!user) return null
+  if (user.superAdmin) return false
+  if (!minhas || !empresas) return null
+  const slug = empresas.find((e) => e.id === empresaAtivaId)?.slug ?? ''
+  return minhas.includes('cadastro_cliente_sap') && EMPRESAS_CADASTRO_SAP.includes(slug)
 }
