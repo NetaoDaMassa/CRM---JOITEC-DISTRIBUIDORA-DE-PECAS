@@ -1320,6 +1320,23 @@ export const demandaChecklist = sqliteTable(
   (t) => ({ demandaIdx: index('idx_demanda_checklist_demanda').on(t.demandaId) })
 )
 
+// Pessoas adicionadas ao cartão (além de quem criou / responsável / esperado).
+export const demandaParticipantes = sqliteTable(
+  'demanda_participantes',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    demandaId: integer('demanda_id').notNull().references(() => demandas.id, { onDelete: 'cascade' }),
+    userId: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
+  },
+  (t) => ({ uq: uniqueIndex('uq_demanda_participante').on(t.demandaId, t.userId), userIdx: index('idx_demanda_participantes_user').on(t.userId) })
+)
+
+export const demandaParticipantesRelations = relations(demandaParticipantes, ({ one }) => ({
+  demanda: one(demandas, { fields: [demandaParticipantes.demandaId], references: [demandas.id] }),
+  user: one(users, { fields: [demandaParticipantes.userId], references: [users.id] }),
+}))
+
 // Fechamento do dia / revisão da semana de cada pessoa.
 export const demandaFechamentos = sqliteTable(
   'demanda_fechamentos',
@@ -1350,7 +1367,8 @@ export const demandaQuadroMembrosRelations = relations(demandaQuadroMembros, ({ 
 
 export const demandaRotinasRelations = relations(demandaRotinas, ({ one }) => ({
   quadro: one(demandaQuadros, { fields: [demandaRotinas.quadroId], references: [demandaQuadros.id] }),
-  responsavel: one(users, { fields: [demandaRotinas.responsavelId], references: [users.id] }),
+  responsavel: one(users, { fields: [demandaRotinas.responsavelId], references: [users.id], relationName: 'rotina_responsavel' }),
+  criadoPor: one(users, { fields: [demandaRotinas.criadoPorId], references: [users.id], relationName: 'rotina_criador' }),
 }))
 
 export const demandaChecklistRelations = relations(demandaChecklist, ({ one }) => ({
@@ -1373,6 +1391,7 @@ export const demandasRelations = relations(demandas, ({ one, many }) => ({
   anexos: many(demandaAnexos),
   comentarios: many(demandaComentarios),
   checklist: many(demandaChecklist),
+  participantes: many(demandaParticipantes),
 }))
 
 export const demandaAnexosRelations = relations(demandaAnexos, ({ one }) => ({

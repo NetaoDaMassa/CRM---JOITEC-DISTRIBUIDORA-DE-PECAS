@@ -15,11 +15,21 @@ function quando(r: { frequencia: string; diaSemana: number | null; diaMes: numbe
   return r.diaMes === 31 ? 'Todo último dia do mês' : `Todo dia ${r.diaMes} do mês`
 }
 
+function StatusHoje({ s }: { s: string }) {
+  if (s === 'feito') return <span className="text-green-400">✅ Feita</span>
+  if (s === 'pendente') return <span className="text-amber-300">⏳ Pendente</span>
+  if (s === 'nao_gerado') return <span className="text-dark-400">Ainda não abriu</span>
+  return <span className="text-dark-500">Não é dia</span>
+}
+
 // Rotinas = a tabela "Modelo de controle de atividades" da Jéssica. Cada
 // rotina vira um cartão sozinha no dia certo, já com responsável e prazo.
-export default function Rotinas({ quadroId, podeGerenciar }: { quadroId: number; podeGerenciar: boolean }) {
+// Líder cria pra qualquer um e acompanha; a pessoa cria as dela.
+export default function Rotinas({ quadroId, onAbrir }: { quadroId: number; onAbrir?: (id: number) => void }) {
   const utils = trpc.useUtils()
-  const { data: rotinas } = trpc.demandas.rotinas.listar.useQuery({ quadroId })
+  const { data } = trpc.demandas.rotinas.listar.useQuery({ quadroId })
+  const rotinas = data?.rotinas
+  const lider = !!data?.lider
   const vazio = { id: undefined as number | undefined, titulo: '', responsavelId: null as number | null, frequencia: 'diaria' as 'diaria' | 'semanal' | 'mensal', diaSemana: 1, diaMes: 1, prioridade: 'normal' as any }
   const [f, setF] = useState(vazio)
   const salvar = trpc.demandas.rotinas.salvar.useMutation({
@@ -36,7 +46,10 @@ export default function Rotinas({ quadroId, podeGerenciar }: { quadroId: number;
   return (
     <div className="space-y-4 max-w-4xl">
       <p className="text-sm text-dark-400">
-        Atividades que se repetem (ex.: conferência bancária todo dia, programação de pagamentos toda semana). O CRM cria o cartão sozinho no dia, com responsável, prioridade e prazo.
+        Atividades que se repetem (ex.: conferência bancária todo dia, programação de pagamentos toda semana). O CRM cria o cartão sozinho no dia, com responsável, prioridade e prazo.{' '}
+        {lider
+          ? 'Como líder, você cria rotinas pra qualquer pessoa e vê aqui se cada uma está sendo feita.'
+          : 'Aqui aparecem as suas rotinas: as que o seu líder criou pra você e as que você mesmo criou.'}
       </p>
       <div className="overflow-x-auto bg-dark-800 border border-dark-600 rounded-2xl">
         <table className="w-full text-sm">
@@ -46,14 +59,15 @@ export default function Rotinas({ quadroId, podeGerenciar }: { quadroId: number;
               <th className="p-3">Responsável</th>
               <th className="p-3">Quando</th>
               <th className="p-3">Prioridade</th>
-              <th className="p-3">Status</th>
+              <th className="p-3">Hoje</th>
+              <th className="p-3" title="Nos últimos 30 dias">Está sendo feita?</th>
               <th className="p-3" />
             </tr>
           </thead>
           <tbody>
             {(rotinas ?? []).length === 0 && (
               <tr>
-                <td colSpan={6} className="p-3 text-dark-500 text-xs">
+                <td colSpan={7} className="p-3 text-dark-500 text-xs">
                   Nenhuma rotina ainda.
                 </td>
               </tr>
@@ -61,14 +75,43 @@ export default function Rotinas({ quadroId, podeGerenciar }: { quadroId: number;
             {(rotinas ?? []).map((r) => (
               <tr key={r.id} className="border-b border-dark-700/60 last:border-0">
                 <td className="p-3 text-dark-100">{r.titulo}</td>
-                <td className="p-3 text-dark-300">{r.responsavel?.name ?? <span className="text-amber-400">Definir</span>}</td>
+                <td className="p-3 text-dark-300">
+                  {r.responsavel?.name ?? <span className="text-amber-400">Definir</span>}
+                  {r.criadoPor && r.criadoPorId !== r.responsavelId && <div className="text-[10px] text-dark-500">criada por {r.criadoPor.name.split(' ')[0]}</div>}
+                </td>
                 <td className="p-3 text-dark-300">{quando(r)}</td>
                 <td className="p-3">
                   <span className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold ${infoPrioridade(r.prioridade).chip}`}>{infoPrioridade(r.prioridade).label}</span>
                 </td>
-                <td className="p-3 text-xs">{r.ativo ? <span className="text-green-400">Ativa</span> : <span className="text-dark-500">Pausada</span>}</td>
+                <td className="p-3 text-xs whitespace-nowrap">
+                  {!r.ativo ? (
+                    <span className="text-dark-500">Pausada</span>
+                  ) : r.cartaoHojeId && onAbrir ? (
+                    <button onClick={() => onAbrir(r.cartaoHojeId!)} className="hover:underline">
+                      <StatusHoje s={r.hoje} />
+                    </button>
+                  ) : (
+                    <StatusHoje s={r.hoje} />
+                  )}
+                </td>
+                <td className="p-3 text-xs whitespace-nowrap">
+                  {r.esperadas === 0 ? (
+                    <span className="text-dark-500">Começou agora</span>
+                  ) : (
+                    (() => {
+                      const pct = Math.round((r.feitas / r.esperadas) * 100)
+                      const cor = pct >= 90 ? 'text-green-400' : pct >= 60 ? 'text-amber-300' : 'text-red-400'
+                      return (
+                        <span title={`${r.feitas} de ${r.esperadas} vezes nos últimos 30 dias${r.feitasAtrasadas ? ` (${r.feitasAtrasadas} feitas depois do dia)` : ''}`}>
+                          <b className={cor}>{pct}%</b> <span className="text-dark-400">· {r.feitas} de {r.esperadas}</span>
+                          {r.feitasAtrasadas > 0 && <span className="text-dark-500"> · {r.feitasAtrasadas} com atraso</span>}
+                        </span>
+                      )
+                    })()
+                  )}
+                </td>
                 <td className="p-3 text-right whitespace-nowrap">
-                  {podeGerenciar && (
+                  {r.podeMexer && (
                     <>
                       <button
                         onClick={() => setF({ id: r.id, titulo: r.titulo, responsavelId: r.responsavelId, frequencia: r.frequencia, diaSemana: r.diaSemana ?? 1, diaMes: r.diaMes ?? 1, prioridade: r.prioridade })}
@@ -94,12 +137,16 @@ export default function Rotinas({ quadroId, podeGerenciar }: { quadroId: number;
         </table>
       </div>
 
-      {podeGerenciar && (
+      {(
         <div className="bg-dark-800 border border-dark-600 rounded-2xl p-4 space-y-3">
           <h3 className="text-sm font-semibold text-dark-100">{f.id ? 'Editar rotina' : 'Nova rotina'}</h3>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <Input label="Atividade" value={f.titulo} onChange={(e) => setF({ ...f, titulo: e.target.value })} placeholder="Conferência bancária" />
-            <PessoaSelect label="Responsável" value={f.responsavelId} onChange={(id) => setF({ ...f, responsavelId: id })} vazio="Definir depois" />
+            {lider ? (
+              <PessoaSelect label="Responsável" value={f.responsavelId} onChange={(id) => setF({ ...f, responsavelId: id })} vazio="Definir depois" />
+            ) : (
+              <div className="text-xs text-dark-400 md:pt-7">Responsável: você</div>
+            )}
             <div className="grid grid-cols-2 gap-2">
               <Select
                 label="Repete"

@@ -8,10 +8,11 @@ import Button from './ui/Button'
 import { Input, Textarea } from './ui/Input'
 import PessoaSelect from './demandas/PessoaSelect'
 import { PRIORIDADES, infoPrioridade, type Prioridade } from './demandas/prioridade'
+import ComoUsarPrioridades from './demandas/ComoUsarPrioridades'
 
 // Cartão de demanda estilo Trello (2026-12-07): criar (demandaId null) ou
-// abrir um existente. Qualquer um do quadro cria; quem criou, o responsável
-// ou admin edita; todo mundo do quadro comenta, anexa e marca checklist.
+// abrir um existente. O cartão é pessoal: só vê quem criou, o responsável,
+// quem está sendo esperado e as pessoas adicionadas em "Pessoas no cartão".
 export default function DemandaModal({
   open,
   onClose,
@@ -43,6 +44,10 @@ export default function DemandaModal({
   const [comentario, setComentario] = useState('')
   const [enviandoArquivo, setEnviandoArquivo] = useState(false)
   const [confirmarExclusao, setConfirmarExclusao] = useState(false)
+  const [participantes, setParticipantes] = useState<number[]>([])
+  const [novoParticipante, setNovoParticipante] = useState<number | null>(null)
+  const [verExplicacao, setVerExplicacao] = useState(false)
+  const { data: pessoas } = trpc.demandas.pessoas.useQuery(undefined, { enabled: open })
 
   const { data: detalhe } = trpc.demandas.detalhe.useQuery({ id: demandaId! }, { enabled: !!demandaId && open })
 
@@ -60,6 +65,7 @@ export default function DemandaModal({
       setAguardandoTipo(detalhe.aguardandoUserId ? ((detalhe.aguardandoTipo as 'pessoa' | 'aprovacao') ?? 'pessoa') : 'nenhum')
       setAguardandoUser(detalhe.aguardandoUserId ?? null)
       setMostrarPainelFinanceiro(detalhe.mostrarPainelFinanceiro)
+      setParticipantes(detalhe.participantes.map((p) => p.userId))
     } else if (!demandaId) {
       setTitulo('')
       setDescricao('')
@@ -71,6 +77,7 @@ export default function DemandaModal({
       setAguardandoUser(null)
       setMostrarPainelFinanceiro(false)
       setChecklistNovo([])
+      setParticipantes([])
     }
   }, [open, detalhe, demandaId])
 
@@ -150,6 +157,7 @@ export default function DemandaModal({
         lembreteEm: lembreteEm || null,
         ...esperando,
         mostrarPainelFinanceiro,
+        participantesIds: participantes,
       })
     } else {
       criarMut.mutate({
@@ -164,6 +172,7 @@ export default function DemandaModal({
         ...esperando,
         mostrarPainelFinanceiro,
         checklist: checklistNovo,
+        participantesIds: participantes,
       })
     }
   }
@@ -201,6 +210,7 @@ export default function DemandaModal({
   const souEsperado = !!detalhe && detalhe.aguardandoUserId === user?.id
 
   return (
+    <>
     <Modal open={open} onClose={onClose} title={demandaId ? (detalhe?.quadro?.nome ? `Cartão · ${detalhe.quadro.nome}` : 'Cartão') : 'Novo cartão'} size="lg">
       <div className="space-y-4">
         {/* Quem está sendo esperado responde direto aqui */}
@@ -221,7 +231,12 @@ export default function DemandaModal({
 
             {/* Prioridade */}
             <div>
-              <label className="text-sm text-dark-200 font-medium">Prioridade</label>
+              <div className="flex items-center justify-between">
+                <label className="text-sm text-dark-200 font-medium">Prioridade</label>
+                <button type="button" onClick={() => setVerExplicacao(true)} className="text-[11px] text-gold-400 hover:text-gold-300">
+                  ❓ O que é cada uma?
+                </button>
+              </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 mt-1">
                 {PRIORIDADES.map((p) => (
                   <button
@@ -242,8 +257,34 @@ export default function DemandaModal({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <PessoaSelect label="Responsável" value={responsavel} onChange={setResponsavel} vazio="Sem responsável (equipe toda)" />
+              <PessoaSelect label="Responsável (quem faz)" value={responsavel} onChange={setResponsavel} vazio="Eu mesmo" />
               <Input label="Prazo" type="date" value={dataLimite} onChange={(e) => setDataLimite(e.target.value)} />
+            </div>
+
+            {/* Pessoas no cartão: sem ninguém, o cartão é só seu */}
+            <div className="rounded-xl border border-dark-700 p-3 space-y-2">
+              <label className="text-sm text-dark-200 font-medium">Mais alguém precisa ver este cartão?</label>
+              <div className="flex flex-wrap gap-1">
+                {participantes.map((id) => (
+                  <span key={id} className="inline-flex items-center gap-1 rounded-full bg-gold-700/20 text-gold-100 text-xs px-2 py-0.5">
+                    {pessoas?.find((p) => p.id === id)?.name ?? `#${id}`}
+                    <button type="button" onClick={() => setParticipantes((l) => l.filter((x) => x !== id))} className="hover:text-white">
+                      ×
+                    </button>
+                  </span>
+                ))}
+                {participantes.length === 0 && (
+                  <span className="text-xs text-dark-500">🔒 Ninguém. Só você{responsavel && responsavel !== user?.id ? ' e o responsável' : ''} vê este cartão.</span>
+                )}
+              </div>
+              <PessoaSelect
+                label="Adicionar pessoa"
+                value={novoParticipante}
+                onChange={(id) => {
+                  if (id && !participantes.includes(id)) setParticipantes((l) => [...l, id])
+                  setNovoParticipante(null)
+                }}
+              />
             </div>
 
             <Textarea label="Descrição" value={descricao} onChange={(e) => setDescricao(e.target.value)} rows={3} placeholder="Detalhes (opcional)" />
@@ -307,7 +348,8 @@ export default function DemandaModal({
               <h3 className="text-lg font-semibold text-dark-50">{detalhe.titulo}</h3>
               {detalhe.descricao && <p className="text-sm text-dark-300 whitespace-pre-wrap">{detalhe.descricao}</p>}
               <div className="flex flex-wrap gap-4 text-xs text-dark-400 pt-1">
-                <span>Responsável: {detalhe.atribuidoPara?.name ?? 'Equipe toda'}</span>
+                <span>Responsável: {detalhe.atribuidoPara?.name ?? detalhe.criadoPor.name}</span>
+                {detalhe.participantes.length > 0 && <span>Pessoas no cartão: {detalhe.participantes.map((p) => p.user.name).join(', ')}</span>}
                 {detalhe.dataLimite && <span>Prazo: {detalhe.dataLimite.slice(0, 10).split('-').reverse().join('/')}</span>}
                 {detalhe.aguardandoUser && (
                   <span className="inline-flex items-center gap-1">
@@ -462,5 +504,7 @@ export default function DemandaModal({
         )}
       </div>
     </Modal>
+    <ComoUsarPrioridades open={verExplicacao} onClose={() => setVerExplicacao(false)} />
+    </>
   )
 }

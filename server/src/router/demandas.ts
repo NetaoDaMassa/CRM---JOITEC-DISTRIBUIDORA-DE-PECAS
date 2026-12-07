@@ -13,6 +13,7 @@ import {
   demandaRotinas,
   demandaChecklist,
   demandaFechamentos,
+  demandaParticipantes,
   users,
   empresas,
   notifications,
@@ -26,6 +27,11 @@ import { registrarAuditoria } from '../lib/auditoria.js'
 // cria cartão, prioridade em 4 níveis, checklist, "esperando alguém" /
 // "precisa de aprovação", rotinas que geram cartão sozinhas, Meu dia,
 // fechamento do dia e revisão de sexta.
+//
+// Ajuste do João (mesmo dia): o cartão é PESSOAL. Só aparece pra quem criou,
+// pro responsável, pra quem está sendo esperado e pras pessoas adicionadas
+// no cartão. Ninguém começa vendo o dos outros. O líder (admin) não vê no
+// quadro: acompanha pela aba Acompanhamento e pelas Rotinas.
 
 const FASES_PADRAO = ['A Fazer', 'Em Andamento', 'Aguardando', 'Concluído']
 const PRIORIDADES = ['critica', 'alta', 'normal', 'programada'] as const
@@ -76,12 +82,42 @@ function podeGerenciarQuadro(ctx: Ctx, quadro: { criadoPorId: number | null }) {
   return ctx.user.superAdmin || ctx.user.role === 'admin' || quadro.criadoPorId === ctx.user.id
 }
 
+function ehLider(ctx: Ctx) {
+  return ctx.user.superAdmin || ctx.user.role === 'admin'
+}
+
+// Cartões em que a pessoa está envolvida.
+function envolvido(userId: number) {
+  return or(
+    eq(demandas.criadoPorId, userId),
+    eq(demandas.atribuidoParaId, userId),
+    eq(demandas.aguardandoUserId, userId),
+    sql`${demandas.id} IN (SELECT demanda_id FROM demanda_participantes WHERE user_id = ${userId})`
+  )
+}
+
+async function participantesDe(demandaId: number) {
+  return (await db.select({ userId: demandaParticipantes.userId }).from(demandaParticipantes).where(eq(demandaParticipantes.demandaId, demandaId))).map((p) => p.userId)
+}
+
 async function demandaComAcesso(ctx: Ctx, id: number) {
   const demanda = await db.query.demandas.findFirst({ where: eq(demandas.id, id) })
   if (!demanda) throw new TRPCError({ code: 'NOT_FOUND', message: 'Demanda não encontrada' })
   if (demanda.quadroId) await quadroComAcesso(ctx, demanda.quadroId)
   else if (demanda.empresaId !== ctx.empresaId && !ctx.user.superAdmin) throw new TRPCError({ code: 'NOT_FOUND', message: 'Demanda não encontrada' })
+  const u = ctx.user.id
+  const meu = demanda.criadoPorId === u || demanda.atribuidoParaId === u || demanda.aguardandoUserId === u || (await participantesDe(id)).includes(u)
+  // líder abre pelo Acompanhamento/Rotinas pra acompanhar
+  if (!meu && !ehLider(ctx)) throw new TRPCError({ code: 'NOT_FOUND', message: 'Este cartão não é seu' })
   return demanda
+}
+
+async function salvarParticipantes(demandaId: number, ids: number[], ctx: Ctx, titulo: string) {
+  const antes = await participantesDe(demandaId)
+  const novos = [...new Set(ids)]
+  await db.delete(demandaParticipantes).where(eq(demandaParticipantes.demandaId, demandaId))
+  if (novos.length) await db.insert(demandaParticipantes).values(novos.map((userId) => ({ demandaId, userId })))
+  for (const id of novos.filter((n) => !antes.includes(n))) await avisar(id, 'Você foi adicionado numa demanda', titulo, ctx.user.id)
 }
 
 function podeEditarDemanda(ctx: Ctx, d: { criadoPorId: number; atribuidoParaId: number | null }) {
@@ -178,6 +214,7 @@ const cardWith = {
   anexos: { columns: { id: true } },
   comentarios: { columns: { id: true } },
   checklist: { columns: { id: true, feito: true } },
+  participantes: { columns: { userId: true } },
 } as const
 
 export const demandasRouter = router({
@@ -288,7 +325,7 @@ export const demandasRouter = router({
     await quadroComAcesso(ctx, input.quadroId)
     await gerarRotinas([input.quadroId])
     return db.query.demandas.findMany({
-      where: eq(demandas.quadroId, input.quadroId),
+      where: and(eq(demandas.quadroId, input.quadroId), envolvido(ctx.user.id)),
       with: cardWith,
       orderBy: [asc(demandas.ordem), desc(demandas.createdAt)],
     })
@@ -306,6 +343,7 @@ export const demandasRouter = router({
         quadro: { columns: { id: true, nome: true } },
         estagio: { columns: { id: true, nome: true, concluido: true } },
         checklist: { orderBy: (c, { asc }) => [asc(c.ordem), asc(c.id)] },
+        participantes: { with: { user: { columns: { id: true, name: true } } } },
         anexos: { with: { enviadoPor: { columns: { id: true, name: true } } }, orderBy: (a, { desc }) => [desc(a.createdAt)] },
         comentarios: { with: { user: { columns: { id: true, name: true } } }, orderBy: (c, { asc }) => [asc(c.createdAt)] },
       },
@@ -333,6 +371,7 @@ export const demandasRouter = router({
         aguardandoUserId: z.number().nullable().optional(),
         mostrarPainelFinanceiro: z.boolean().optional(),
         checklist: z.array(z.string()).optional(),
+        participantesIds: z.array(z.number()).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -351,7 +390,8 @@ export const demandasRouter = router({
           titulo: input.titulo.trim(),
           descricao: input.descricao?.trim() || null,
           criadoPorId: ctx.user.id,
-          atribuidoParaId: input.atribuidoParaId ?? null,
+          // sem escolher ninguém, o cartão é de quem criou
+          atribuidoParaId: input.atribuidoParaId ?? ctx.user.id,
           prioridade: input.prioridade ?? 'normal',
           dataLimite: input.dataLimite || null,
           lembreteEm: input.lembreteEm || null,
@@ -364,6 +404,7 @@ export const demandasRouter = router({
 
       const itens = (input.checklist ?? []).map((t) => t.trim()).filter(Boolean)
       if (itens.length) await db.insert(demandaChecklist).values(itens.map((texto, ordem) => ({ demandaId: nova.id, texto, ordem })))
+      if (input.participantesIds?.length) await salvarParticipantes(nova.id, input.participantesIds, ctx, input.titulo.trim())
 
       await avisar(input.atribuidoParaId, 'Nova demanda pra você', input.titulo.trim(), ctx.user.id)
       if (input.aguardandoUserId)
@@ -386,6 +427,7 @@ export const demandasRouter = router({
         aguardandoTipo: z.enum(['pessoa', 'aprovacao']).nullable().optional(),
         aguardandoUserId: z.number().nullable().optional(),
         mostrarPainelFinanceiro: z.boolean().optional(),
+        participantesIds: z.array(z.number()).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -414,6 +456,7 @@ export const demandasRouter = router({
         .where(eq(demandas.id, input.id))
 
       const titulo = input.titulo?.trim() ?? demanda.titulo
+      if (input.participantesIds) await salvarParticipantes(input.id, input.participantesIds, ctx, titulo)
       if (reatribuiu) await avisar(input.atribuidoParaId, 'Nova demanda pra você', titulo, ctx.user.id)
       if (novoAguardando)
         await avisar(
@@ -508,6 +551,7 @@ export const demandasRouter = router({
     const demanda = await demandaComAcesso(ctx, input.demandaId)
     await db.insert(demandaComentarios).values({ demandaId: input.demandaId, userId: ctx.user.id, texto: input.texto.trim() })
     await avisar(demanda.atribuidoParaId, 'Comentário numa demanda sua', demanda.titulo, ctx.user.id)
+    if (demanda.criadoPorId !== demanda.atribuidoParaId) await avisar(demanda.criadoPorId, 'Comentário numa demanda sua', demanda.titulo, ctx.user.id)
     return { success: true }
   }),
 
@@ -548,7 +592,15 @@ export const demandasRouter = router({
     const finais = await fasesFinais(ids)
     const withMeuDia = { ...cardWith, quadro: { columns: { id: true, nome: true } }, estagio: { columns: { id: true, nome: true } } } as const
     const minhas = await db.query.demandas.findMany({
-      where: and(inArray(demandas.quadroId, ids), eq(demandas.atribuidoParaId, ctx.user.id), foraDasFinais(finais)),
+      where: and(
+        inArray(demandas.quadroId, ids),
+        or(
+          eq(demandas.atribuidoParaId, ctx.user.id),
+          and(isNull(demandas.atribuidoParaId), eq(demandas.criadoPorId, ctx.user.id)),
+          sql`${demandas.id} IN (SELECT demanda_id FROM demanda_participantes WHERE user_id = ${ctx.user.id})`
+        ),
+        foraDasFinais(finais)
+      ),
       with: withMeuDia,
     })
     const esperandoMim = await db.query.demandas.findMany({
@@ -597,7 +649,12 @@ export const demandasRouter = router({
     const quadros = await quadrosVisiveis(ctx, true)
     const ids = quadros.map((q) => q.id)
     if (!ids.length) return { data, sexta: data, pessoas: [] }
+    await gerarRotinas(ids)
     const finais = await fasesFinais(ids)
+    const rotinasDoDia = await db
+      .select({ atribuidoParaId: demandas.atribuidoParaId, estagioId: demandas.estagioId })
+      .from(demandas)
+      .where(and(inArray(demandas.quadroId, ids), sql`${demandas.rotinaId} IS NOT NULL`, sql`substr(${demandas.dataLimite}, 1, 10) = ${data}`))
     const abertas = await db
       .select({ atribuidoParaId: demandas.atribuidoParaId, dataLimite: demandas.dataLimite, prioridade: demandas.prioridade, aguardandoUserId: demandas.aguardandoUserId })
       .from(demandas)
@@ -611,7 +668,7 @@ export const demandasRouter = router({
       where: or(and(eq(demandaFechamentos.tipo, 'dia'), eq(demandaFechamentos.data, data)), and(eq(demandaFechamentos.tipo, 'semana'), eq(demandaFechamentos.data, sexta))),
     })
     const pessoasIds = [...new Set(abertas.map((a) => a.atribuidoParaId).filter((x): x is number => !!x))]
-    const todos = [...new Set([...pessoasIds, ...fechamentos.map((f) => f.userId)])]
+    const todos = [...new Set([...pessoasIds, ...fechamentos.map((f) => f.userId), ...rotinasDoDia.map((r) => r.atribuidoParaId).filter((x): x is number => !!x)])]
     const nomes = todos.length ? await db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, todos)) : []
     return {
       data,
@@ -626,6 +683,8 @@ export const demandasRouter = router({
             atrasadas: minhas.filter((a) => a.dataLimite && a.dataLimite.slice(0, 10) < data).length,
             urgentes: minhas.filter((a) => a.prioridade === 'critica' || a.prioridade === 'alta').length,
             esperando: minhas.filter((a) => a.aguardandoUserId).length,
+            rotinasDia: rotinasDoDia.filter((r) => r.atribuidoParaId === id).length,
+            rotinasFeitas: rotinasDoDia.filter((r) => r.atribuidoParaId === id && finais.includes(r.estagioId)).length,
             fechamentoDia: fechamentos.find((f) => f.userId === id && f.tipo === 'dia') ?? null,
             fechamentoSemana: fechamentos.find((f) => f.userId === id && f.tipo === 'semana') ?? null,
           }
@@ -634,15 +693,82 @@ export const demandasRouter = router({
     }
   }),
 
+  // Líder clica na pessoa no Acompanhamento: cartões abertos dela.
+  cartoesDaPessoa: adminProcedure.input(z.object({ userId: z.number() })).query(async ({ ctx, input }) => {
+    const ids = (await quadrosVisiveis(ctx, true)).map((q) => q.id)
+    if (!ids.length) return []
+    const finais = await fasesFinais(ids)
+    return db.query.demandas.findMany({
+      where: and(inArray(demandas.quadroId, ids), eq(demandas.atribuidoParaId, input.userId), foraDasFinais(finais)),
+      columns: { id: true, titulo: true, prioridade: true, dataLimite: true, quadroId: true, rotinaId: true, aguardandoUserId: true },
+      with: { quadro: { columns: { nome: true } } },
+      orderBy: (d, { asc }) => [asc(d.dataLimite)],
+    })
+  }),
+
   // ── Rotinas ────────────────────────────────────────────────────────────
+  // Líder (admin) cria rotina pra qualquer pessoa e vê todas do quadro, com
+  // "está sendo feita?". A pessoa cria as próprias e vê só as dela.
   rotinas: router({
     listar: protectedProcedure.input(z.object({ quadroId: z.number() })).query(async ({ ctx, input }) => {
       await quadroComAcesso(ctx, input.quadroId)
-      return db.query.demandaRotinas.findMany({
-        where: eq(demandaRotinas.quadroId, input.quadroId),
-        with: { responsavel: { columns: { id: true, name: true } } },
+      await gerarRotinas([input.quadroId])
+      const lider = ehLider(ctx)
+      const lista = await db.query.demandaRotinas.findMany({
+        where: and(
+          eq(demandaRotinas.quadroId, input.quadroId),
+          lider ? undefined : or(eq(demandaRotinas.responsavelId, ctx.user.id), eq(demandaRotinas.criadoPorId, ctx.user.id))
+        ),
+        with: { responsavel: { columns: { id: true, name: true } }, criadoPor: { columns: { id: true, name: true } } },
         orderBy: (r, { asc }) => [asc(r.titulo)],
       })
+      if (!lista.length) return { lider, rotinas: [] }
+
+      // Está sendo feita? Olha os cartões gerados nos últimos 30 dias.
+      const hoje = hojeBrString()
+      const inicio = new Date(`${hoje}T12:00:00Z`)
+      inicio.setUTCDate(inicio.getUTCDate() - 29)
+      const inicioIso = inicio.toISOString().slice(0, 10)
+      const finais = await fasesFinais([input.quadroId])
+      const cartoes = await db
+        .select({ id: demandas.id, rotinaId: demandas.rotinaId, dataLimite: demandas.dataLimite, estagioId: demandas.estagioId, concluidoEm: demandas.concluidoEm })
+        .from(demandas)
+        .where(and(inArray(demandas.rotinaId, lista.map((r) => r.id)), sql`substr(${demandas.dataLimite}, 1, 10) >= ${inicioIso}`))
+
+      return {
+        lider,
+        rotinas: lista.map((r) => {
+          const meus = cartoes.filter((c) => c.rotinaId === r.id)
+          const feito = (c: (typeof meus)[number]) => finais.includes(c.estagioId)
+          const deHoje = meus.find((c) => c.dataLimite?.slice(0, 10) === hoje)
+          const venceHoje = rotinaVenceHoje(r, hoje)
+          // dias que deveriam ter acontecido (antes de hoje), desde que a rotina existe
+          const criadaEm = r.createdAt.slice(0, 10)
+          let esperadas = 0
+          let feitas = 0
+          let atrasadas = 0
+          for (let d = new Date(`${inicioIso}T12:00:00Z`); d.toISOString().slice(0, 10) < hoje; d.setUTCDate(d.getUTCDate() + 1)) {
+            const dia = d.toISOString().slice(0, 10)
+            if (dia < criadaEm || !rotinaVenceHoje(r, dia)) continue
+            esperadas++
+            const c = meus.find((x) => x.dataLimite?.slice(0, 10) === dia)
+            if (c && feito(c)) {
+              feitas++
+              const conclBr = c.concluidoEm ? new Date(new Date(c.concluidoEm.replace(' ', 'T') + 'Z').getTime() - 3 * 3600_000).toISOString().slice(0, 10) : dia
+              if (conclBr > dia) atrasadas++
+            }
+          }
+          return {
+            ...r,
+            podeMexer: lider || r.criadoPorId === ctx.user.id,
+            hoje: !venceHoje ? 'nao_e_dia' : !deHoje ? 'nao_gerado' : feito(deHoje) ? 'feito' : 'pendente',
+            cartaoHojeId: deHoje?.id ?? null,
+            esperadas,
+            feitas,
+            feitasAtrasadas: atrasadas,
+          }
+        }),
+      }
     }),
     salvar: protectedProcedure
       .input(
@@ -660,25 +786,34 @@ export const demandasRouter = router({
         })
       )
       .mutation(async ({ ctx, input }) => {
-        const { quadro } = await quadroComAcesso(ctx, input.quadroId)
-        if (!podeGerenciarQuadro(ctx, quadro)) throw new TRPCError({ code: 'FORBIDDEN', message: 'Só quem criou o quadro ou um administrador cadastra rotinas.' })
+        await quadroComAcesso(ctx, input.quadroId)
+        const lider = ehLider(ctx)
+        if (input.id) {
+          const r = await db.query.demandaRotinas.findFirst({ where: eq(demandaRotinas.id, input.id) })
+          if (!r) throw new Error('Rotina não encontrada')
+          if (!lider && r.criadoPorId !== ctx.user.id) throw new TRPCError({ code: 'FORBIDDEN', message: 'Esta rotina foi criada pelo seu líder — só ele pode mudar.' })
+        }
         const { id, ...dados } = input
         const valores = {
           ...dados,
           descricao: dados.descricao?.trim() || null,
-          responsavelId: dados.responsavelId ?? null,
+          // quem não é líder só cria rotina pra si mesmo
+          responsavelId: lider ? (dados.responsavelId ?? null) : ctx.user.id,
           diaSemana: dados.frequencia === 'semanal' ? (dados.diaSemana ?? 1) : null,
           diaMes: dados.frequencia === 'mensal' ? (dados.diaMes ?? 1) : null,
         }
         if (id) await db.update(demandaRotinas).set(valores).where(eq(demandaRotinas.id, id))
-        else await db.insert(demandaRotinas).values({ ...valores, criadoPorId: ctx.user.id })
+        else {
+          await db.insert(demandaRotinas).values({ ...valores, criadoPorId: ctx.user.id })
+          if (valores.responsavelId) await avisar(valores.responsavelId, 'Nova rotina pra você', input.titulo.trim(), ctx.user.id)
+        }
         return { success: true }
       }),
     excluir: protectedProcedure.input(z.object({ id: z.number() })).mutation(async ({ ctx, input }) => {
       const r = await db.query.demandaRotinas.findFirst({ where: eq(demandaRotinas.id, input.id) })
       if (!r) throw new Error('Rotina não encontrada')
-      const { quadro } = await quadroComAcesso(ctx, r.quadroId)
-      if (!podeGerenciarQuadro(ctx, quadro)) throw new TRPCError({ code: 'FORBIDDEN', message: 'Sem permissão' })
+      await quadroComAcesso(ctx, r.quadroId)
+      if (!ehLider(ctx) && r.criadoPorId !== ctx.user.id) throw new TRPCError({ code: 'FORBIDDEN', message: 'Esta rotina foi criada pelo seu líder — só ele pode excluir.' })
       await db.delete(demandaRotinas).where(eq(demandaRotinas.id, input.id))
       return { success: true }
     }),

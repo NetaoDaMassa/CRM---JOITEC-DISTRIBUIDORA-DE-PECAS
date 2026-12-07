@@ -13,6 +13,7 @@ import Rotinas from '../components/demandas/Rotinas'
 import Acompanhamento from '../components/demandas/Acompanhamento'
 import PessoaSelect from '../components/demandas/PessoaSelect'
 import { PRIORIDADES } from '../components/demandas/prioridade'
+import ComoUsarPrioridades from '../components/demandas/ComoUsarPrioridades'
 
 type Aba = 'meu_dia' | 'quadro' | 'rotinas' | 'acompanhamento'
 
@@ -40,18 +41,17 @@ export default function Demandas() {
   const { data: demandas } = trpc.demandas.listar.useQuery({ quadroId: quadro?.id ?? 0 }, { enabled: !!quadro })
 
   // filtros do quadro
-  const [soMinhas, setSoMinhas] = useState(false)
+  const [verExplicacao, setVerExplicacao] = useState(false)
   const [filtroPrioridade, setFiltroPrioridade] = useState<string>('')
   const [busca, setBusca] = useState('')
   const demandasFiltradas = useMemo(
     () =>
       (demandas ?? []).filter(
         (d) =>
-          (!soMinhas || d.atribuidoParaId === user?.id || d.aguardandoUserId === user?.id) &&
           (!filtroPrioridade || d.prioridade === filtroPrioridade) &&
           (!busca.trim() || d.titulo.toLowerCase().includes(busca.trim().toLowerCase()))
       ),
-    [demandas, soMinhas, filtroPrioridade, busca, user?.id]
+    [demandas, filtroPrioridade, busca]
   )
 
   const [modal, setModal] = useState<{ id: number | null; quadroId: number; estagioId?: number | null } | null>(null)
@@ -112,13 +112,18 @@ export default function Demandas() {
       <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
         <div>
           <h1 className="font-heading text-2xl text-dark-50 font-bold">Demandas</h1>
-          <p className="text-sm text-dark-400 mt-0.5">Tarefas do dia a dia de cada equipe, como um Trello.</p>
+          <p className="text-sm text-dark-400 mt-0.5">Suas tarefas do dia a dia, como um Trello. Cada um vê só os próprios cartões — coloque outra pessoa no cartão quando ela precisar ver.</p>
         </div>
+        <div className="flex items-center gap-2">
+        <Button variant="secondary" onClick={() => setVerExplicacao(true)}>
+          ❓ Como funcionam as prioridades
+        </Button>
         {quadro && (
           <Button onClick={() => setModal({ id: null, quadroId: quadro.id })}>
             <Plus size={16} /> Novo cartão
           </Button>
         )}
+        </div>
       </div>
 
       <div className="flex gap-1 border-b border-dark-700 mb-4 overflow-x-auto">
@@ -166,7 +171,7 @@ export default function Demandas() {
           )}
           {quadro && (
             <span className="text-[11px] text-dark-500 ml-1">
-              {quadro.membros.length > 0 ? `Privado: ${quadro.membros.map((m) => m.name.split(' ')[0]).join(', ')}` : 'Aberto para todos da empresa'}
+              {quadro.membros.length > 0 ? `Quadro de: ${quadro.membros.map((m) => m.name.split(' ')[0]).join(', ')}` : 'Quadro da empresa toda'} · você vê só os seus cartões
             </span>
           )}
         </div>
@@ -186,10 +191,6 @@ export default function Demandas() {
                 placeholder="Buscar cartão..."
                 className="bg-dark-800 border border-dark-600 rounded-lg px-3 py-1.5 text-sm text-dark-100 placeholder-dark-500 focus:outline-none focus:border-gold-600 w-56"
               />
-              <label className="flex items-center gap-1.5 text-sm text-dark-300 cursor-pointer">
-                <input type="checkbox" checked={soMinhas} onChange={(e) => setSoMinhas(e.target.checked)} className="rounded border-dark-600" />
-                Só as minhas
-              </label>
               <div className="flex gap-1">
                 <button
                   onClick={() => setFiltroPrioridade('')}
@@ -221,13 +222,17 @@ export default function Demandas() {
               onExcluirFase={(id) => estagioExcluirMut.mutate({ id })}
             />
             <p className="text-[11px] text-dark-500 mt-2">
-              Prioridades: {PRIORIDADES.map((p) => `${p.label} = ${p.significado.toLowerCase()}`).join(' · ')}. Ninguém deve interromper uma atividade importante sem antes avaliar a prioridade.
+              Prioridades: {PRIORIDADES.map((p) => `${p.label} = ${p.significado.toLowerCase()}`).join(' · ')}.{' '}
+              <button onClick={() => setVerExplicacao(true)} className="text-gold-400 hover:underline">
+                Ver explicação com exemplos
+              </button>
             </p>
           </>
         ))}
 
-      {aba === 'rotinas' && quadro && <Rotinas quadroId={quadro.id} podeGerenciar={!!quadro.podeGerenciar} />}
-      {aba === 'acompanhamento' && isAdmin && <Acompanhamento />}
+      {aba === 'rotinas' && quadro && <Rotinas quadroId={quadro.id} onAbrir={(id) => setModal({ id, quadroId: quadro.id })} />}
+      {aba === 'acompanhamento' && isAdmin && <Acompanhamento onAbrir={(id) => setModal({ id, quadroId: quadro?.id ?? 0 })} />}
+      <ComoUsarPrioridades open={verExplicacao} onClose={() => setVerExplicacao(false)} />
 
       {modal && (
         <DemandaModal open onClose={() => setModal(null)} demandaId={modal.id} quadroId={modal.quadroId} estagioIdInicial={modal.estagioId} />
@@ -238,7 +243,8 @@ export default function Demandas() {
           <div className="space-y-4">
             <Input label="Nome do quadro" value={quadroModal.nome} onChange={(e) => setQuadroModal({ ...quadroModal, nome: e.target.value })} placeholder="Financeiro, Compras, Minhas tarefas..." />
             <div className="space-y-2">
-              <label className="text-sm text-dark-200 font-medium">Quem vê este quadro?</label>
+              <label className="text-sm text-dark-200 font-medium">Quem pode usar este quadro?</label>
+              <p className="text-[11px] text-dark-500">Mesmo num quadro da empresa toda, cada pessoa vê só os cartões dela (ou em que foi colocada).</p>
               <div className="flex gap-2">
                 <button
                   onClick={() => setQuadroModal({ ...quadroModal, privado: false })}
