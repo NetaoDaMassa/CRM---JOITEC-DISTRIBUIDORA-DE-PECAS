@@ -34,6 +34,9 @@ RUN apk add --no-cache ffmpeg
 # libreoffice-impress quebra na conversão (RuntimeException) no Alpine.
 # Carlito = mesma medida da Calibri; Liberation = da Arial (fontes dos modelos).
 RUN apk add --no-cache libreoffice font-carlito font-liberation
+# poppler-utils (pdftoppm): Importações 2.0 lê invoice em PDF escaneado —
+# cada página vira imagem pra IA ler a tabela (2026-12-08).
+RUN apk add --no-cache poppler-utils
 
 # package.json é necessário para o Node tratar os .js como ESM ("type": "module").
 COPY --from=build /app/package.json ./package.json

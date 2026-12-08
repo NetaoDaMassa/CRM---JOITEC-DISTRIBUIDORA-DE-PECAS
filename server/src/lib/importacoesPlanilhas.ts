@@ -103,6 +103,8 @@ export type InvoiceLida = {
   totalProdutosUsd: number
   freteSeguroUsd: number
   totalInvoiceUsd: number | null
+  // true quando veio de PDF lido por IA (a tela pede pra conferir)
+  lidoPorIa?: boolean
 }
 
 const MESES: Record<string, number> = { jan: 1, feb: 2, fev: 2, mar: 3, apr: 4, abr: 4, may: 5, mai: 5, jun: 6, jul: 7, aug: 8, ago: 8, sep: 9, set: 9, oct: 10, out: 10, nov: 11, dec: 12, dez: 12 }

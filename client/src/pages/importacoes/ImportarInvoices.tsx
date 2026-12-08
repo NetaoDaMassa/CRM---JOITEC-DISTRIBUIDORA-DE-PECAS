@@ -4,7 +4,7 @@ import { FileSpreadsheet, AlertTriangle, CheckCircle2 } from 'lucide-react'
 import { trpc } from '../../lib/trpc'
 import Button from '../../components/ui/Button'
 import Modal from '../../components/ui/Modal'
-import { type ArquivoInvoice, dataBr, lerInvoices, usd, usdPreco } from '../../lib/importacoesShared'
+import { type ArquivoInvoice, dataBr, enviarDocumentos, lerInvoices, usd, usdPreco } from '../../lib/importacoesShared'
 
 // Importar invoices (Excel da Commercial Invoice): lê cada arquivo, acha o
 // processo pelo nº da invoice (ou usa o processo aberto) e lança os itens.
@@ -21,14 +21,21 @@ export default function ImportarInvoices({ open, onClose, processoId }: { open: 
   const [preencher, setPreencher] = useState(true)
   const [substituirTudo, setSubstituirTudo] = useState(false)
   const [aberto, setAberto] = useState<string | null>(null)
+  // Arquivo original de cada invoice: depois de importar, vai pra Documentos
+  const [originais, setOriginais] = useState<Record<string, File>>({})
   const lidas = (arquivos ?? []).filter((a): a is Lida => a.erro === null)
   const numeros = lidas.map((a) => a.cabecalho.numero).filter((n): n is string => !!n)
   const { data: casamento } = trpc.importacoes.casarInvoices.useQuery({ numeros }, { enabled: open && numeros.length > 0 })
   const { data: lista } = trpc.importacoes.listar.useQuery(undefined, { enabled: open && !processoId })
   const fechar = () => (setArquivos(null), setDestino({}), setAberto(null), onClose())
   const importar = trpc.importacoes.importarInvoices.useMutation({
-    onSuccess: (r) => {
+    onSuccess: async (r, vars) => {
       toast.success(r.feitos.map((f) => `${f.codigo}: ${f.itens} item(ns)`).join(' · '), { duration: 6000 })
+      // Anexa o arquivo da invoice (Excel/PDF) em Documentos do processo
+      for (const inv of vars.invoices) {
+        const f = inv.nomeArquivo ? originais[inv.nomeArquivo] : undefined
+        if (f) await enviarDocumentos(inv.processoId, 'commercial_invoice', [f]).catch(() => toast.error(`Não consegui anexar ${f.name} em Documentos`))
+      }
       utils.importacoes.invalidate()
       fechar()
     },
@@ -37,8 +44,11 @@ export default function ImportarInvoices({ open, onClose, processoId }: { open: 
   const ler = async (fs: FileList | null) => {
     if (!fs?.length) return
     setLendo(true)
+    const lista = [...fs]
+    if (lista.some((f) => /\.pdf$/i.test(f.name))) toast('PDF é lido por IA — pode levar até 1 minuto por arquivo.', { icon: '🤖', duration: 6000 })
     try {
-      setArquivos(await lerInvoices([...fs]))
+      setOriginais(Object.fromEntries(lista.map((f) => [f.name, f])))
+      setArquivos(await lerInvoices(lista))
     } catch (e) {
       toast.error((e as Error).message)
     } finally {
@@ -84,12 +94,12 @@ export default function ImportarInvoices({ open, onClose, processoId }: { open: 
         {!arquivos ? (
           <>
             <p className="text-sm text-dark-300">
-              Escolha o Excel da Commercial Invoice (CI&amp;PL){processoId ? '' : ' — pode escolher vários de uma vez'}. O CRM acha a aba da invoice, lê os itens, separa o frete/seguro e
+              Escolha a Commercial Invoice (CI&amp;PL) em Excel ou PDF{processoId ? '' : ' — pode escolher vários de uma vez'}. O CRM lê os itens (PDF, até escaneado, é lido por IA — confira antes de importar), separa o frete/seguro, anexa o arquivo em Documentos e
               {processoId ? ' lança no processo.' : ' acha o processo de cada uma pelo número da invoice.'}
             </p>
             <label className="inline-flex items-center gap-2 cursor-pointer text-sm px-4 py-2.5 rounded-xl border border-gold-600/40 text-gold-200 hover:bg-gold-600/10">
-              <FileSpreadsheet size={16} /> {lendo ? 'Lendo…' : 'Escolher arquivo(s)'}
-              <input type="file" multiple={!processoId} accept=".xlsx,.xls" className="hidden" onChange={(e) => (ler(e.target.files), (e.target.value = ''))} />
+              <FileSpreadsheet size={16} /> {lendo ? 'Lendo… (PDF pela IA pode levar até 1 min)' : 'Escolher arquivo(s)'}
+              <input type="file" multiple={!processoId} accept=".xlsx,.xls,.pdf" className="hidden" onChange={(e) => (ler(e.target.files), (e.target.value = ''))} />
             </label>
           </>
         ) : (
@@ -124,7 +134,10 @@ export default function ImportarInvoices({ open, onClose, processoId }: { open: 
                       <tr key={a.nomeArquivo} className="border-t border-dark-700 align-top">
                         <td className="px-2 py-2">
                           <button type="button" className="text-left hover:underline" onClick={() => setAberto(aberto === a.nomeArquivo ? null : a.nomeArquivo)}>
-                            <span className="block font-mono font-semibold text-dark-100">{a.cabecalho.numero ?? 'sem número'}</span>
+                            <span className="block font-mono font-semibold text-dark-100">
+                              {a.cabecalho.numero ?? 'sem número'}
+                              {a.lidoPorIa && <span className="ml-1.5 text-[10px] font-sans px-1.5 py-0.5 rounded-full bg-violet-500/20 text-violet-200">🤖 IA</span>}
+                            </span>
                             <span className="block text-dark-500 truncate max-w-[16rem]">{a.nomeArquivo}</span>
                             {a.cabecalho.data && <span className="block text-dark-500">de {dataBr(a.cabecalho.data)}</span>}
                           </button>

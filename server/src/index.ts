@@ -33,6 +33,7 @@ import { careersRouter } from './routes/careers.js'
 import { trackingRouter, TRACKER_JS } from './routes/tracking.js'
 import { acessoImportacoes } from './lib/importacoesAcesso.js'
 import { lerItensInvoice, lerPlanilhaProcessos } from './lib/importacoesPlanilhas.js'
+import { lerInvoicePdf } from './lib/importacoesPdf.js'
 import { lojaEventosRouter } from './routes/lojaEventos.js'
 import { brevoRouter } from './routes/brevo.js'
 import { woocommerceRouter } from './routes/woocommerce.js'
@@ -616,7 +617,7 @@ app.post('/upload/importacao-planilha', async (req, res, next) => {
   if (!user) return res.status(401).json({ error: 'Não autenticado' })
   if (!(await acessoImportacoes(user)).operar) return res.status(403).json({ error: 'Sem permissão' })
   next()
-}, uploadPlanilhaImp.array('files', 50), (req, res) => {
+}, uploadPlanilhaImp.array('files', 50), async (req, res) => {
   const files = (req.files as Express.Multer.File[] | undefined) ?? []
   if (!files.length) return res.status(400).json({ error: 'Nenhum arquivo enviado' })
   // Planilha de processos: um arquivo. Invoices: vários de uma vez, cada um
@@ -629,17 +630,20 @@ app.post('/upload/importacao-planilha', async (req, res, next) => {
       return res.status(400).json({ error: 'Não consegui abrir esse arquivo. Confirme se é um Excel (.xlsx ou .xls) válido.' })
     }
   }
-  res.json({
-    arquivos: files.map((f) => {
-      const nomeArquivo = corrigirNomeArquivo(f.originalname)
-      try {
-        return { ...lerItensInvoice(f.buffer), nomeArquivo, erro: null }
-      } catch (err) {
-        console.error('[upload/importacao-planilha]', nomeArquivo, err)
-        return { nomeArquivo, erro: 'Não consegui abrir esse arquivo. Confirme se é um Excel (.xlsx ou .xls) válido.' }
-      }
-    }),
-  })
+  // Um de cada vez (PDF passa pela IA e demora ~20–60 s cada).
+  const arquivos = []
+  for (const f of files) {
+    const nomeArquivo = corrigirNomeArquivo(f.originalname)
+    const ehPdf = f.mimetype === 'application/pdf' || /\.pdf$/i.test(f.originalname)
+    try {
+      arquivos.push({ ...(ehPdf ? await lerInvoicePdf(f.buffer) : lerItensInvoice(f.buffer)), nomeArquivo, erro: null })
+    } catch (err) {
+      console.error('[upload/importacao-planilha]', nomeArquivo, err)
+      const msg = ehPdf && err instanceof Error ? err.message : 'Não consegui abrir esse arquivo. Confirme se é um Excel (.xlsx ou .xls) ou PDF válido.'
+      arquivos.push({ nomeArquivo, erro: msg })
+    }
+  }
+  res.json({ arquivos })
 })
 
 // Foto de um produto (módulo Fotos dos produtos, João 2026-11-10): admin
