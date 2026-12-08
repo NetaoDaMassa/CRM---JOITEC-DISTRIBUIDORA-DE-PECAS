@@ -4,10 +4,11 @@
 //   node dist/scripts/sincronizarCotacoesSap.js --desde 2026-10-22  → carga avulsa de um período
 //   node dist/scripts/sincronizarCotacoesSap.js --desligar | --ligar
 //   node dist/scripts/sincronizarCotacoesSap.js --mover-cards-do-mes        → leva pra Negociação os cards das cotações abertas do mês
+//   node dist/scripts/sincronizarCotacoesSap.js --tirar-canceladas          → tira de Negociação os cards cuja cotação foi cancelada (sem outra aberta)
 import { sql } from 'drizzle-orm'
 import { db } from '../db/client.js'
 import { setConfig } from '../lib/configuracoes.js'
-import { moverCardsDasCotacoesDoMes, sincronizarCotacoesSap } from '../lib/sapCotacoesAuto.js'
+import { moverCardsDasCotacoesDoMes, sincronizarCotacoesSap, tirarCardsDeCotacoesCanceladas } from '../lib/sapCotacoesAuto.js'
 
 async function main() {
   await db.run(sql`PRAGMA busy_timeout = 30000`)
@@ -19,6 +20,11 @@ async function main() {
   if (process.argv.includes('--mover-cards-do-mes')) {
     const m = await moverCardsDasCotacoesDoMes()
     return console.log(`Cotações abertas do mês: ${m.cotacoes} · cards levados pra Negociação: ${m.movidos}`)
+  }
+  if (process.argv.includes('--tirar-canceladas')) {
+    const t = await tirarCardsDeCotacoesCanceladas()
+    for (const l of t.lista) console.log('  saiu de Negociação: ' + l)
+    return console.log(`Cards com cotação cancelada e nenhuma aberta: ${t.candidatos} · tirados de Negociação: ${t.movidos}`)
   }
   const i = process.argv.indexOf('--desde')
   const desde = i > 0 ? process.argv[i + 1] : undefined
@@ -33,6 +39,7 @@ async function main() {
   console.log(`Situação atualizada (planilha): ${r.deOutroLote}`)
   console.log(`Cliente fora do CRM / da carteira: ${r.semCliente}`)
   console.log(`Cards levados pra Negociação: ${r.cardsParaNegociacao}`)
+  console.log(`Cards que saíram da Negociação (cotação cancelada): ${r.cardsSairamDaNegociacao}`)
 }
 
 main()

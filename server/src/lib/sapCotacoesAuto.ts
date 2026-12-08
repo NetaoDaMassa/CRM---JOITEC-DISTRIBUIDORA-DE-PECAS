@@ -86,6 +86,34 @@ export async function levarParaNegociacao(clienteId: number, valor: number, nume
   return true
 }
 
+// Cotação cancelada no SAP (ou pelo Portal) — João, 2026-12-08: o card
+// ficava em "Negociação" e o orçamento continuava no Painel de TV
+// ("Orçamentos em aberto") sem o vendedor conseguir tirar. Agora: se o
+// cliente não tem mais NENHUMA cotação aberta no SAP, o card do mês sai de
+// Negociação e volta pra "Interessado", sem valor orçado. Card em outra
+// etapa (Fechado etc.) não mexe.
+export async function tirarDaNegociacao(clienteId: number, numero: string, autorId: number | null): Promise<boolean> {
+  const [abertas] = await db
+    .select({ n: sql<number>`count(*)` })
+    .from(sapCotacoesItens)
+    .innerJoin(sapImportacoes, eq(sapImportacoes.id, sapCotacoesItens.importacaoId))
+    .where(and(eq(sapImportacoes.ativo, true), eq(sapCotacoesItens.clienteId, clienteId), eq(sapCotacoesItens.status, 'aberto'), sql`${sapCotacoesItens.numeroCotacao} <> ${numero}`))
+  if (Number(abertas?.n ?? 0) > 0) return false
+  const [card] = await db
+    .select()
+    .from(funilMensal)
+    .where(and(eq(funilMensal.clienteId, clienteId), eq(funilMensal.mesReferencia, mesReferenciaAtual()), isNull(funilMensal.deletedAt)))
+    .orderBy(desc(funilMensal.id))
+    .limit(1)
+  if (!card || card.etapa !== 'negociacao') return false
+  await db
+    .update(funilMensal)
+    .set({ etapa: 'interessado', valorOrcado: null, dataEntradaEtapa: agoraSqlite(), updatedAt: agoraSqlite(), versao: sql`${funilMensal.versao} + 1` })
+    .where(eq(funilMensal.id, card.id))
+  await registrarAuditoria({ tabela: 'funil_mensal', registroId: card.id, acao: 'mudar_etapa', campo: 'etapa', valorAnterior: `negociacao (cotação ${numero} cancelada no SAP)`, valorNovo: 'interessado', alteradoPor: autorId })
+  return true
+}
+
 export interface SyncCotacoesResultado {
   desde: string
   noSap: number
@@ -95,6 +123,7 @@ export interface SyncCotacoesResultado {
   deOutroLote: number
   semCliente: number
   cardsParaNegociacao: number
+  cardsSairamDaNegociacao: number
 }
 
 function statusDe(q: CotacaoSap): 'aberto' | 'fechado' | 'cancelado' {
@@ -152,7 +181,7 @@ export async function sincronizarCotacoesSap(opts: { desde?: string } = {}): Pro
     return id
   }
 
-  const r: SyncCotacoesResultado = { desde, noSap: 0, novas: 0, alteradas: 0, semMudanca: 0, deOutroLote: 0, semCliente: 0, cardsParaNegociacao: 0 }
+  const r: SyncCotacoesResultado = { desde, noSap: 0, novas: 0, alteradas: 0, semMudanca: 0, deOutroLote: 0, semCliente: 0, cardsParaNegociacao: 0, cardsSairamDaNegociacao: 0 }
 
   await comSessaoSap(async (sap) => {
     const cabecalhos = await sap.getTodos<CotacaoSap>(
@@ -229,6 +258,7 @@ export async function sincronizarCotacoesSap(opts: { desde?: string } = {}): Pro
           .where(and(eq(sapCotacoesItens.importacaoId, anterior.lote), eq(sapCotacoesItens.numeroCotacao, numero)))
         r.deOutroLote++
         jaTem.set(`${empresa.id}:${numero}`, { ...anterior, status, valor: q.DocTotal })
+        if (status === 'cancelado' && anterior.status !== 'cancelado' && (await tirarDaNegociacao(clienteId, numero, autor?.id ?? null))) r.cardsSairamDaNegociacao++
         continue
       }
       await db.transaction(async (tx) => {
@@ -253,8 +283,10 @@ export async function sincronizarCotacoesSap(opts: { desde?: string } = {}): Pro
         }))
         await tx.insert(sapCotacoesItens).values(valores)
       })
-      if (anterior) r.alteradas++
-      else {
+      if (anterior) {
+        r.alteradas++
+        if (status === 'cancelado' && anterior.status !== 'cancelado' && (await tirarDaNegociacao(clienteId!, numero, autor?.id ?? null))) r.cardsSairamDaNegociacao++
+      } else {
         r.novas++
         if (status === 'aberto' && dataSap(q.DocDate).slice(0, 7) === mesReferenciaAtual().slice(0, 7) && (await getConfigBool('sap_cotacoes_mover_card', true))) {
           if (await levarParaNegociacao(clienteId!, q.DocTotal, numero, autor?.id ?? null)) r.cardsParaNegociacao++
@@ -282,4 +314,40 @@ export async function moverCardsDasCotacoesDoMes(): Promise<{ cotacoes: number; 
   let movidos = 0
   for (const c of lista) if (await levarParaNegociacao(c.clienteId, c.valor ?? 0, c.numero, autor?.id ?? null)) movidos++
   return { cotacoes: lista.length, movidos }
+}
+
+// Carga avulsa (script --tirar-canceladas): cards em Negociação do mês cujo
+// cliente tem cotação cancelada no SAP e nenhuma aberta.
+export async function tirarCardsDeCotacoesCanceladas(): Promise<{ candidatos: number; movidos: number; lista: string[] }> {
+  const autor = await db.query.users.findFirst({ where: eq(users.superAdmin, true), columns: { id: true } })
+  const cards = await db
+    .select({ clienteId: funilMensal.clienteId })
+    .from(funilMensal)
+    .where(and(eq(funilMensal.etapa, 'negociacao'), eq(funilMensal.mesReferencia, mesReferenciaAtual()), isNull(funilMensal.deletedAt)))
+  const ids = [...new Set(cards.map((c) => c.clienteId))]
+  const lista: string[] = []
+  let candidatos = 0
+  let movidos = 0
+  for (let i = 0; i < ids.length; i += 400) {
+    const parte = ids.slice(i, i + 400)
+    const cot = await db
+      .selectDistinct({ clienteId: sapCotacoesItens.clienteId, numero: sapCotacoesItens.numeroCotacao, status: sapCotacoesItens.status, data: sapCotacoesItens.dataCotacao })
+      .from(sapCotacoesItens)
+      .innerJoin(sapImportacoes, eq(sapImportacoes.id, sapCotacoesItens.importacaoId))
+      .where(and(eq(sapImportacoes.ativo, true), inArray(sapCotacoesItens.clienteId, parte)))
+    const porCliente = new Map<number, typeof cot>()
+    for (const c of cot) porCliente.set(c.clienteId, [...(porCliente.get(c.clienteId) ?? []), c])
+    for (const [clienteId, l] of porCliente) {
+      if (l.some((c) => c.status === 'aberto')) continue
+      const ultima = l.sort((a, b) => String(b.data).localeCompare(String(a.data)))[0]
+      if (ultima.status !== 'cancelado') continue
+      candidatos++
+      if (await tirarDaNegociacao(clienteId, ultima.numero, autor?.id ?? null)) {
+        movidos++
+        const c = await db.query.clientes.findFirst({ where: eq(clientes.id, clienteId), columns: { razaoSocial: true } })
+        lista.push(`${c?.razaoSocial ?? clienteId} (cotação ${ultima.numero})`)
+      }
+    }
+  }
+  return { candidatos, movidos, lista }
 }
