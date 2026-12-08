@@ -3,12 +3,15 @@ import { asc, eq } from 'drizzle-orm'
 import { router, protectedProcedure, superAdminProcedure } from './_base.js'
 import { db } from '../db/client.js'
 import { empresas, users } from '../db/schema.js'
-import { lerPiloto, noPiloto, salvarPiloto } from '../lib/pilotoFinanceiro.js'
+import { lerPiloto, noPiloto, podePedirLink, salvarPiloto } from '../lib/pilotoFinanceiro.js'
 
 export const pilotoFinanceiroRouter = router({
   // O próprio usuário: está no piloto? (menu/telas decidem o que mostrar)
   // superAdmin (João) sempre vê as opções novas — pra conferir antes de liberar.
-  eu: protectedProcedure.query(async ({ ctx }) => ({ noPiloto: !!ctx.user.superAdmin || (await noPiloto(ctx.user.id)) })),
+  eu: protectedProcedure.query(async ({ ctx }) => ({
+    noPiloto: !!ctx.user.superAdmin || (await noPiloto(ctx.user.id)),
+    pedirLink: await podePedirLink(ctx.user, ctx.empresaId),
+  })),
 
   obter: superAdminProcedure.query(async () => {
     const p = await lerPiloto()

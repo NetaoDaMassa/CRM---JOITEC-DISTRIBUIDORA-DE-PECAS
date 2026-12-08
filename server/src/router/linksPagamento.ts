@@ -7,7 +7,7 @@ import { db } from '../db/client.js'
 import { empresas, linksPagamento, notifications, users } from '../db/schema.js'
 import { agoraSqlite } from '../lib/dataBr.js'
 import { buscarCep } from '../lib/brasilApi.js'
-import { noPiloto } from '../lib/pilotoFinanceiro.js'
+import { podePedirLink } from '../lib/pilotoFinanceiro.js'
 
 // Solicitação de link de pagamento (financeiro, 2026-11-13): o vendedor pede
 // pelo CRM, o financeiro cria o link (beluíno) e cola aqui, o vendedor copia e
@@ -113,8 +113,8 @@ export const linksPagamentoRouter = router({
         .refine((v) => v.cartao || v.pix, { message: 'Escolha ao menos uma forma de pagamento (cartão ou PIX)' })
     )
     .mutation(async ({ ctx, input }) => {
-      // Piloto do financeiro (2026-11-16): por enquanto só quem está no piloto pede link.
-      if (!ctx.user.superAdmin && !(await noPiloto(ctx.user.id))) throw new TRPCError({ code: 'FORBIDDEN', message: 'O pedido de link de pagamento ainda está em teste e não foi liberado para você.' })
+      // Piloto do financeiro (2026-11-16) + empresas liberadas pra todos (2026-12-08).
+      if (!(await podePedirLink(ctx.user, ctx.empresaId))) throw new TRPCError({ code: 'FORBIDDEN', message: 'O pedido de link de pagamento ainda está em teste e não foi liberado para você.' })
       const valor = Math.round(input.itens.reduce((s, i) => s + i.preco * i.qtd, 0) * 100) / 100
       const r = await db.insert(linksPagamento).values({
         empresaId: ctx.empresaId,

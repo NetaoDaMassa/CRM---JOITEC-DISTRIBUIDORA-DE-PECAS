@@ -589,7 +589,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
       (!somenteEmpresas || somenteEmpresas.includes(empresaAtiva?.slug ?? '')) &&
       (!l.ocultoEmpresa || l.ocultoEmpresa !== empresaAtiva?.slug) &&
       (FEATURES_DO_PILOTO.has(l.feature)
-        ? !!(user?.superAdmin || piloto?.noPiloto)
+        ? !!(user?.superAdmin || piloto?.pedirLink)
         : user?.superAdmin || FEATURES_SEMPRE_LIBERADAS.has(l.feature) || !!minhasFeatures?.includes(l.feature)) &&
       // "Meu Painel" sai do menu de quem tem Kanban — o Painel do dia do
       // Kanban substitui ele (ver InicioVendedor em App.tsx).
