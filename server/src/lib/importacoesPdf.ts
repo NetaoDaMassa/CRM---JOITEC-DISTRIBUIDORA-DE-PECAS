@@ -41,6 +41,7 @@ const InvoiceIa = z.object({
   portoDestino: z.string().nullable(),
   modal: z.enum(['maritimo', 'aereo']).nullable(),
   totalInvoiceUsd: z.number().nullable(),
+  quantidadeTotal: z.number().nullable(),
   itens: z.array(ItemIa),
 })
 type InvoiceIa = z.infer<typeof InvoiceIa>
@@ -57,7 +58,8 @@ const PROMPT =
   '- codigo: código/modelo do item se houver coluna própria; senão null. ncm: HS code/NCM se houver; senão null.\n' +
   '- Linha de frete/seguro (ex.: "sea freight and insurance premium"): eFrete=true, quantidade 1, totalUsd = valor. ' +
   'Nos outros itens eFrete=false. NÃO crie item para a linha TOTAL.\n' +
-  '- totalInvoiceUsd: o valor da linha TOTAL (ou "SAY TOTAL US DOLLARS ...").\n' +
+  '- totalInvoiceUsd: o valor da linha TOTAL (ou "SAY TOTAL US DOLLARS ..."). quantidadeTotal: a quantidade da linha ' +
+  'TOTAL da invoice (soma das quantidades impressa no rodapé da tabela); se não houver, null.\n' +
   '- Números: só o número em dólar, ponto como decimal (ex.: "US$1,171.37" → 1171.37). Copie os dígitos com ' +
   'cuidado — a soma dos itens precisa bater com o TOTAL.\n' +
   '- Cabeçalho: numero (Invoice number), data (AAAA-MM-DD), comprador (primeira linha do "Sold to"), exportador ' +
@@ -160,7 +162,10 @@ export function montarInvoiceDoPdf(ia: InvoiceIa): InvoiceLida {
       continue
     }
     let preco = i.precoUnitUsd
-    if ((preco == null || preco === 0) && i.totalUsd) preco = Math.round((i.totalUsd / qtd) * 1e6) / 1e6
+    if ((preco == null || preco === 0) && i.totalUsd) {
+      preco = Math.round((i.totalUsd / qtd) * 1e6) / 1e6
+      avisos.push(`Item ${k + 1} (${desc.slice(0, 40)}): sem preço unitário na invoice — calculei valor ÷ quantidade (${qtd}). Se a quantidade estiver errada, o preço também fica.`)
+    }
     if (preco != null && i.totalUsd != null && Math.abs(preco * qtd - i.totalUsd) > Math.max(1, i.totalUsd * 0.01))
       avisos.push(`Item ${k + 1} (${desc.slice(0, 40)}): quantidade × preço (${(preco * qtd).toFixed(2)}) não bate com o valor da linha (${i.totalUsd.toFixed(2)}).`)
     if (!preco) avisos.push(`Item ${k + 1} (${desc.slice(0, 40)}): sem preço (US$ 0).`)
@@ -169,9 +174,14 @@ export function montarInvoiceDoPdf(ia: InvoiceIa): InvoiceLida {
   const totalProdutosUsd = itens.filter((i) => !i.eFrete).reduce((s, i) => s + i.quantidade * i.precoUnitUsd, 0)
   const freteSeguroUsd = itens.filter((i) => i.eFrete).reduce((s, i) => s + i.precoUnitUsd, 0)
   if (!itens.some((i) => !i.eFrete)) avisos.push('Não achei itens nesse PDF.')
+  const somaQtd = itens.filter((i) => !i.eFrete).reduce((s, i) => s + i.quantidade, 0)
+  const qtdBate = ia.quantidadeTotal == null || Math.abs(somaQtd - ia.quantidadeTotal) <= 0.001
+  if (!qtdBate)
+    avisos.push(`⚠ A soma das quantidades lidas (${somaQtd.toLocaleString('pt-BR')}) NÃO bate com a quantidade total da invoice (${ia.quantidadeTotal!.toLocaleString('pt-BR')}) — a IA leu alguma quantidade errada. Confira linha por linha.`)
   if (ia.totalInvoiceUsd != null && Math.abs(totalProdutosUsd + freteSeguroUsd - ia.totalInvoiceUsd) > 1)
     avisos.push(`⚠ A soma lida (US$ ${(totalProdutosUsd + freteSeguroUsd).toFixed(2)}) NÃO bate com o TOTAL da invoice (US$ ${ia.totalInvoiceUsd.toFixed(2)}) — a IA pode ter lido algum número errado. Confira linha por linha.`)
-  else if (ia.totalInvoiceUsd != null) avisos[0] = `Lido do PDF por IA — a soma dos itens bate com o TOTAL da invoice (US$ ${ia.totalInvoiceUsd.toFixed(2)}). Confira mesmo assim.`
+  else if (ia.totalInvoiceUsd != null && qtdBate)
+    avisos[0] = `Lido do PDF por IA — a soma dos itens bate com o TOTAL da invoice (US$ ${ia.totalInvoiceUsd.toFixed(2)})${ia.quantidadeTotal != null ? ` e a quantidade total também (${somaQtd.toLocaleString('pt-BR')})` : ''}. Confira mesmo assim.`
   return {
     aba: 'PDF (lido por IA)',
     linhaCabecalho: 0,

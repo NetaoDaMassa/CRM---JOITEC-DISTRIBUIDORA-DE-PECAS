@@ -906,10 +906,13 @@ function Documentos({ d }: { d: Detalhe }) {
   const { data: acesso } = useAcessoImp()
   const invalidar = useInvalidar()
   const [enviando, setEnviando] = useState<string | null>(null)
+  // DI e nota fiscal em PDF: além de anexar, lê e preenche os Custos
+  const [fiscais, setFiscais] = useState<File[] | null>(null)
   const excluir = trpc.importacoes.excluirDocumento.useMutation({ onSuccess: () => invalidar(), onError: (e) => toast.error(e.message) })
   const pode = !!acesso?.operar
   const enviar = async (tipo: string, files: FileList | null) => {
     if (!files?.length) return
+    if ((tipo === 'di' || tipo === 'notas_despesas') && [...files].every((f) => /\.pdf$/i.test(f.name))) return setFiscais([...files])
     setEnviando(tipo)
     try {
       await enviarDocumentos(d.processo.id, tipo, [...files])
@@ -937,8 +940,11 @@ function Documentos({ d }: { d: Detalhe }) {
                   {c.quando}
                   {c.opcional && ' · se houver'}
                 </span>
+                {pode && (c.id === 'di' || c.id === 'notas_despesas') && (
+                  <span className="ml-auto text-[11px] text-violet-300">PDF: anexa e já preenche os Custos</span>
+                )}
                 {pode && (
-                  <label className="ml-auto inline-flex items-center gap-1 text-xs text-gold-300 hover:text-gold-200 cursor-pointer">
+                  <label className={`${c.id === 'di' || c.id === 'notas_despesas' ? '' : 'ml-auto '}inline-flex items-center gap-1 text-xs text-gold-300 hover:text-gold-200 cursor-pointer`}>
                     <Upload size={13} /> {enviando === c.id ? 'Enviando…' : 'Anexar'}
                     <input type="file" multiple className="hidden" onChange={(e) => (enviar(c.id, e.target.files), (e.target.value = ''))} />
                   </label>
@@ -965,6 +971,7 @@ function Documentos({ d }: { d: Detalhe }) {
           )
         })}
       </ul>
+      <ImportarFiscal open={!!fiscais} onClose={() => setFiscais(null)} processoId={d.processo.id} arquivosIniciais={fiscais ?? undefined} />
     </Bloco>
   )
 }

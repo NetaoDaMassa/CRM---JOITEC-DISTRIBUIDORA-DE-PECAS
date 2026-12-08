@@ -30,7 +30,8 @@ const ROT_DADO: Record<string, string> = { numeroDi: 'Nº da DI/DUIMP', dataDi: 
 
 type Lido = Extract<ArquivoFiscal, { erro: null }>
 
-export default function ImportarFiscal({ open, onClose, processoId }: { open: boolean; onClose: () => void; processoId?: number }) {
+// arquivosIniciais: PDFs já escolhidos (ex.: anexados na aba Documentos) — lê na hora.
+export default function ImportarFiscal({ open, onClose, processoId, arquivosIniciais }: { open: boolean; onClose: () => void; processoId?: number; arquivosIniciais?: File[] }) {
   const utils = trpc.useUtils()
   const [arquivos, setArquivos] = useState<ArquivoFiscal[] | null>(null)
   const [originais, setOriginais] = useState<File[]>([])
@@ -38,6 +39,7 @@ export default function ImportarFiscal({ open, onClose, processoId }: { open: bo
   const [escolhido, setEscolhido] = useState<string>('')
   const [marcados, setMarcados] = useState<Partial<Record<CampoFiscal, boolean>>>({})
   const [lancarItens, setLancarItens] = useState(true)
+  const [mesmoAssim, setMesmoAssim] = useState(false)
   const lidos = (arquivos ?? []).filter((a): a is Lido => a.erro === null)
   const { data: lista } = trpc.importacoes.listar.useQuery(undefined, { enabled: open })
   // Processo: o aberto > o escolhido > o citado no documento
@@ -59,7 +61,7 @@ export default function ImportarFiscal({ open, onClose, processoId }: { open: bo
     setMarcados(m)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [det?.processo.id, det?.custos?.updatedAt, arquivos])
-  const fechar = () => (setArquivos(null), setOriginais([]), setEscolhido(''), onClose())
+  const fechar = () => (setArquivos(null), setOriginais([]), setEscolhido(''), setMesmoAssim(false), onClose())
   const importar = trpc.importacoes.importarFiscal.useMutation({
     onSuccess: async (r, vars) => {
       for (const f of originais) {
@@ -72,8 +74,9 @@ export default function ImportarFiscal({ open, onClose, processoId }: { open: bo
     },
     onError: (e) => toast.error(e.message),
   })
-  const ler = async (fs: FileList | null) => {
+  const ler = async (fs: FileList | File[] | null) => {
     if (!fs?.length) return
+    setMesmoAssim(false)
     setLendo(true)
     try {
       const l = [...fs]
@@ -85,6 +88,13 @@ export default function ImportarFiscal({ open, onClose, processoId }: { open: bo
       setLendo(false)
     }
   }
+  useEffect(() => {
+    if (open && arquivosIniciais?.length) ler(arquivosIniciais)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, arquivosIniciais])
+  // Documento que cita OUTRO processo (ex.: nota do JOI 015.26 dentro do JOI 014.26)
+  const codigoDestino = (lista ?? []).find((x) => x.id === pid)?.codigo ?? (det?.processo as { codigo?: string } | undefined)?.codigo
+  const deOutro = codigoDestino ? lidos.filter((d) => d.codigosProcesso.length > 0 && !d.codigosProcesso.includes(codigoDestino)) : []
   const enviar = () => {
     if (!pid) return
     const custos = Object.fromEntries(CAMPOS_FISCAIS.filter((k) => marcados[k] && junto.custos[k] != null).map((k) => [k, junto.custos[k]!]))
@@ -142,6 +152,17 @@ export default function ImportarFiscal({ open, onClose, processoId }: { open: bo
                   )}
                   {!processoId && citado && pid === citado && <span className="text-xs text-green-300">achado pelo código citado no documento</span>}
                 </div>
+                {deOutro.map((d) => (
+                  <div key={d.nomeArquivo} className="text-sm text-red-200 bg-red-500/10 border border-red-500/40 rounded-lg px-3 py-2 flex gap-2">
+                    <AlertTriangle size={16} className="shrink-0 mt-0.5 text-red-300" />
+                    <span>
+                      <b>Esse documento é do {d.codigosProcesso.join(' / ')}, não do {codigoDestino}.</b> ({d.nomeArquivo})
+                      <label className="flex items-center gap-2 mt-1 text-xs text-red-100">
+                        <input type="checkbox" checked={mesmoAssim} onChange={(e) => setMesmoAssim(e.target.checked)} /> Conferi — gravar no {codigoDestino} mesmo assim
+                      </label>
+                    </span>
+                  </div>
+                ))}
                 {[...junto.avisos, ...lidos.flatMap((d) => d.avisos)].map((t) => (
                   <p key={t} className="text-xs text-amber-300 flex gap-1.5">
                     <AlertTriangle size={13} className="shrink-0 mt-0.5" /> {t}
@@ -221,10 +242,10 @@ export default function ImportarFiscal({ open, onClose, processoId }: { open: bo
               </>
             )}
             <div className="flex justify-end gap-2 pt-1">
-              <Button variant="ghost" onClick={() => setArquivos(null)}>
+              <Button variant="ghost" onClick={() => (setArquivos(null), setMesmoAssim(false))}>
                 Escolher outros
               </Button>
-              <Button disabled={!pid || !det || !lidos.length} loading={importar.isPending} onClick={enviar}>
+              <Button disabled={!pid || !det || !lidos.length || (deOutro.length > 0 && !mesmoAssim)} loading={importar.isPending} onClick={enviar}>
                 Gravar e anexar
               </Button>
             </div>
