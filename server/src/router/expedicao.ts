@@ -356,7 +356,7 @@ async function comCalculos(empresaId: number, pedidos: (typeof expedicaoPedidos.
   }
   // NF do isento só baixa depois do "Pago" com comprovante (2026-12-01).
   const travadosIsento = new Set<number>()
-  for (const p of pedidos) if (p.pagamentoStatus !== 'pago' && clienteIsento(p.clienteCodigo) && p.nfNumero && (await isentoAguardandoPagamento(p))) travadosIsento.add(p.id)
+  for (const p of pedidos) if (p.pagamentoStatus !== 'pago' && p.pagamentoStatus !== 'removido' && clienteIsento(p.clienteCodigo) && p.nfNumero && (await isentoAguardandoPagamento(p))) travadosIsento.add(p.id)
   // Pedido da Odin Tubos tirado pela filial Joitec (sai do estoque 2-REV,
   // nota da Joitec) — selo no card pra equipe saber de onde vem a peça.
   const daJoitec = ids.length
@@ -483,7 +483,8 @@ export async function isentoAguardandoPagamento(
   p: Pick<typeof expedicaoPedidos.$inferSelect, 'pagamentoStatus' | 'clienteCodigo' | 'empresaId' | 'etapa'>
 ): Promise<boolean> {
   // Já coletado = já saiu (pedidos antigos): não trava mais nada.
-  if (p.pagamentoStatus === 'pago' || !p.clienteCodigo || p.etapa === 'coletado') return false
+  // 'removido' = o financeiro tirou da lista de isentos (João, 2026-12-08): não trava a NF.
+  if (p.pagamentoStatus === 'pago' || p.pagamentoStatus === 'removido' || !p.clienteCodigo || p.etapa === 'coletado') return false
   const emp = await db.query.empresas.findFirst({ where: eq(empresas.id, p.empresaId), columns: { slug: true } })
   if (!emp || !EMPRESAS_TRAVA_ISENTO.includes(emp.slug)) return false
   // Vale para TODOS os vendedores (João, 2026-12-01: "pode liberar para todo

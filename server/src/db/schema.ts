@@ -5136,7 +5136,7 @@ export const expedicaoPedidos = sqliteTable(
     finalizadoManual: integer('finalizado_manual', { mode: 'boolean' }).notNull().default(false),
     // Faturista (Dani, financeiro 2026-11-13): pedido de cliente ISENTO —
     // null/'aguardando' = aguardando pagamento, 'pago' = pago.
-    pagamentoStatus: text('pagamento_status', { enum: ['aguardando', 'pago'] }),
+    pagamentoStatus: text('pagamento_status', { enum: ['aguardando', 'pago', 'removido'] }),
     pagamentoAlteradoEm: text('pagamento_alterado_em'),
     pagamentoAlteradoPor: integer('pagamento_alterado_por'),
     // Comprovante(s) do pagamento anexados pela faturista ao marcar "Pago"

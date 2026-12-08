@@ -82,7 +82,7 @@ async function pedidosIsentos() {
       nfNumero: p.nfNumero,
       dataPicking: p.dataPicking,
       coletadoEm: p.coletadoEm,
-      pagamentoStatus: p.pagamentoStatus === 'pago' ? ('pago' as const) : ('aguardando' as const),
+      pagamentoStatus: p.pagamentoStatus === 'pago' ? ('pago' as const) : p.pagamentoStatus === 'removido' ? ('removido' as const) : ('aguardando' as const),
       pagamentoAlteradoEm: p.pagamentoAlteradoEm,
       pagamentoAlteradoPor: p.pagamentoAlteradoPor ? quem.get(p.pagamentoAlteradoPor) ?? null : null,
       comprovantes: lerComprovantes(p.pagamentoComprovantes),
@@ -92,14 +92,15 @@ async function pedidosIsentos() {
 
 export const faturamentoIsentosRouter = router({
   listar: featureProcedure(FEATURE)
-    .input(z.object({ aba: z.enum(['aguardando', 'pago']) }))
+    .input(z.object({ aba: z.enum(['aguardando', 'pago', 'removido']) }))
     .query(async ({ input }) => {
       const todos = await pedidosIsentos()
       const lista = todos.filter((p) => p.pagamentoStatus === input.aba)
       // Aguardando: mais antigos primeiro (esperando há mais tempo). Pago: últimos marcados.
       if (input.aba === 'aguardando') lista.sort((a, b) => a.dataPicking.localeCompare(b.dataPicking))
       else lista.sort((a, b) => (b.pagamentoAlteradoEm ?? '').localeCompare(a.pagamentoAlteradoEm ?? ''))
-      return { lista, total: { aguardando: todos.filter((p) => p.pagamentoStatus === 'aguardando').length, pago: todos.filter((p) => p.pagamentoStatus === 'pago').length } }
+      const conta = (s: string) => todos.filter((p) => p.pagamentoStatus === s).length
+      return { lista, total: { aguardando: conta('aguardando'), pago: conta('pago'), removido: conta('removido') } }
     }),
 
   // "Pago" = conferido/pago: exige o comprovante (João, 2026-12-01) — é ele
@@ -108,7 +109,9 @@ export const faturamentoIsentosRouter = router({
     .input(
       z.object({
         id: z.number(),
-        status: z.enum(['aguardando', 'pago']),
+        // 'removido' = Excluir da lista (João, 2026-12-08): pedido que não é
+        // pra cobrar aqui. Fica na aba Excluídos e pode voltar; não trava a NF.
+        status: z.enum(['aguardando', 'pago', 'removido']),
         comprovantes: z
           .array(z.object({ path: z.string().startsWith('/uploads/'), nome: z.string().max(300), tipo: z.string().max(100).nullish() }))
           .max(10)

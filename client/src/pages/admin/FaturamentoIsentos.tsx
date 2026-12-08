@@ -74,13 +74,15 @@ function MarcarPago({ id, iniciais, onPago, salvando }: { id: number; iniciais: 
 }
 
 export default function FaturamentoIsentos() {
-  const [aba, setAba] = useState<'aguardando' | 'pago'>('aguardando')
+  const [aba, setAba] = useState<'aguardando' | 'pago' | 'removido'>('aguardando')
+  const [excluindo, setExcluindo] = useState<number | null>(null)
   const [busca, setBusca] = useState('')
   const utils = trpc.useUtils()
   const { data, isLoading } = trpc.faturamentoIsentos.listar.useQuery({ aba })
   const marcar = trpc.faturamentoIsentos.marcar.useMutation({
     onSuccess: (_r, v) => {
-      toast.success(v.status === 'pago' ? 'Pago — NF liberada na Expedição com o comprovante' : 'Voltou para aguardando pagamento (NF travada de novo)')
+      toast.success(v.status === 'pago' ? 'Pago — NF liberada na Expedição com o comprovante' : v.status === 'removido' ? 'Excluído da lista (está na aba Excluídos se precisar voltar)' : 'Voltou para aguardando pagamento (NF travada de novo)')
+      setExcluindo(null)
       utils.faturamentoIsentos.listar.invalidate()
       utils.expedicao.fila.invalidate()
     },
@@ -98,13 +100,13 @@ export default function FaturamentoIsentos() {
         </p>
       </div>
       <div className="flex gap-1 border-b border-dark-700">
-        {(['aguardando', 'pago'] as const).map((t) => (
+        {(['aguardando', 'pago', 'removido'] as const).map((t) => (
           <button
             key={t}
             onClick={() => setAba(t)}
             className={`px-3 py-2 text-sm border-b-2 transition-colors ${aba === t ? 'border-gold-500 text-gold-400 font-medium' : 'border-transparent text-dark-400 hover:text-dark-200'}`}
           >
-            {t === 'aguardando' ? 'Aguardando pagamento' : 'Pago'}
+            {t === 'aguardando' ? 'Aguardando pagamento' : t === 'pago' ? 'Pago' : 'Excluídos'}
             {data?.total && <span className="ml-1 text-[11px] text-dark-500">({data.total[t]})</span>}
           </button>
         ))}
@@ -114,7 +116,7 @@ export default function FaturamentoIsentos() {
       {!isLoading && lista.length === 0 && <p className="text-sm text-dark-400">Nenhum pedido aqui.</p>}
       <div className="space-y-2">
         {lista.map((p) => (
-          <div key={p.id} className={`rounded-xl border bg-dark-800 p-3 ${p.pagamentoStatus === 'pago' ? 'border-green-800/50' : 'border-amber-700/50'}`}>
+          <div key={p.id} className={`rounded-xl border bg-dark-800 p-3 ${p.pagamentoStatus === 'pago' ? 'border-green-800/50' : p.pagamentoStatus === 'removido' ? 'border-dark-600 opacity-75' : 'border-amber-700/50'}`}>
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0">
                 <p className="text-sm font-medium text-dark-100">
@@ -135,6 +137,25 @@ export default function FaturamentoIsentos() {
                   <>
                     <span className="text-[11px] font-bold rounded-lg px-2 py-1 border text-amber-200 bg-amber-900/30 border-amber-600/60">💰 AGUARDANDO PAGAMENTO</span>
                     <MarcarPago id={p.id} iniciais={p.comprovantes} salvando={marcar.isPending} onPago={(id, comprovantes) => marcar.mutate({ id, status: 'pago', comprovantes })} />
+                    {excluindo === p.id ? (
+                      <span className="flex items-center gap-1 text-[11px]">
+                        <span className="text-red-300">Excluir da lista?</span>
+                        <Button size="sm" variant="danger" disabled={marcar.isPending} onClick={() => marcar.mutate({ id: p.id, status: 'removido' })}>Sim, excluir</Button>
+                        <button className="text-dark-400 hover:text-dark-200" onClick={() => setExcluindo(null)}>não</button>
+                      </span>
+                    ) : (
+                      <button className="text-[11px] text-dark-500 hover:text-red-400" onClick={() => setExcluindo(p.id)}>🗑 Excluir da lista</button>
+                    )}
+                  </>
+                ) : p.pagamentoStatus === 'removido' ? (
+                  <>
+                    <span className="text-[11px] font-bold rounded-lg px-2 py-1 border text-dark-300 bg-dark-900/40 border-dark-600">🗑 EXCLUÍDO</span>
+                    <span className="text-[11px] text-dark-500">
+                      {p.pagamentoAlteradoEm ? formatDateTime(p.pagamentoAlteradoEm) : ''} {p.pagamentoAlteradoPor ? `· ${p.pagamentoAlteradoPor}` : ''}
+                    </span>
+                    <button className="text-[11px] text-dark-400 hover:text-dark-200" onClick={() => marcar.mutate({ id: p.id, status: 'aguardando' })}>
+                      voltar para aguardando
+                    </button>
                   </>
                 ) : (
                   <>
