@@ -73,7 +73,7 @@ export default function RevendasFinanceiroOdin({ abaInicial }: { abaInicial: Aba
 
   const abas: { id: Aba; label: string; icon: typeof Wallet; pode: boolean; rota: string }[] = [
     { id: 'creditos', label: 'Créditos Odin', icon: BadgePercent, pode: ctx.podeCreditos, rota: '/admin/creditos-odin' },
-    { id: 'pagamentos', label: 'Pagamentos Odin', icon: HandCoins, pode: ctx.podePagamentos, rota: '/admin/pagamentos-odin' },
+    { id: 'pagamentos', label: 'Comissão de Revenda', icon: HandCoins, pode: ctx.podePagamentos, rota: '/admin/pagamentos-odin' },
     { id: 'indicadores', label: 'Indicadores', icon: BarChart3, pode: true, rota: '' },
   ]
   const abaAtual = abas.find((a) => a.id === aba && a.pode) ? aba : abas.find((a) => a.pode)!.id

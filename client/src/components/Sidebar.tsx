@@ -206,7 +206,7 @@ export const ADMIN_LINKS = [
   // Revendas da Odin Compressores (Financeiro, João 2026-11-26): crédito de
   // garantia pra abater em compras + comissões/garantias a pagar.
   { to: '/admin/creditos-odin', label: 'Créditos Odin', icon: PiggyBank, feature: 'creditos_odin' },
-  { to: '/admin/pagamentos-odin', label: 'Pagamentos Odin', icon: CircleDollarSign, feature: 'pagamentos_odin' },
+  { to: '/admin/pagamentos-odin', label: 'Comissão de Revenda', icon: CircleDollarSign, feature: 'pagamentos_odin' },
   // Controle do Estoque (pedido do João, 2026-10-29): fila de expedição que
   // nasce do picking do SAP, desempenho da equipe e cadastro da equipe. Cada
   // empresa tem o próprio estoque; Odin Compressores usa Ordens.

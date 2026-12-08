@@ -125,7 +125,7 @@ function EtapaPedidoForm({
             )}
             {comissaoTextoAntigo && <p className="text-xs text-amber-400 mt-1">Anotado antes: “{comissaoTextoAntigo}” — escolha % ou R$ e digite o número.</p>}
           </div>
-          <p className="col-span-2 text-xs text-dark-500 -mt-1">Com revenda + valor + comissão preenchidos, o pagamento da comissão aparece sozinho no Financeiro → Pagamentos Odin.</p>
+          <p className="col-span-2 text-xs text-dark-500 -mt-1">Com revenda + valor + comissão preenchidos, o pagamento da comissão aparece sozinho no Financeiro → Comissão de Revenda.</p>
         </div>
       )}
 
