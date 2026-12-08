@@ -700,6 +700,61 @@ export const importacoesRouter = router({
     }),
 
   // ── Custos (DI/DUIMP + despesas) ──
+  // DI/DUIMP + nota fiscal lidas do PDF (rota /upload/importacao-planilha,
+  // tipo fiscal) → Custos (só os campos marcados na tela), dados da DI em
+  // campo vazio e os itens da DUIMP se o processo ainda não tem itens.
+  importarFiscal: impProcedure('operar')
+    .input(
+      z.object({
+        processoId: z.number().int(),
+        custos: z.record(z.enum(['cambioDi', 'freteUsd', 'seguroUsd', 'ii', 'ipi', 'pis', 'cofins', 'icms', 'taxasPortuarias', 'outras']), z.number().finite()),
+        dados: z.object({
+          numeroDi: z.string().max(40).optional(),
+          dataDi: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+          canal: z.enum(['verde', 'amarelo', 'vermelho', 'cinza']).optional(),
+          bl: z.string().max(60).optional(),
+          despachante: z.string().max(120).optional(),
+          etaReal: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+          importador: z.string().max(120).optional(),
+        }),
+        itens: z
+          .array(z.object({ codigo: z.string().max(80).nullable(), descricao: z.string().min(1).max(500), ncm: z.string().max(20).nullable(), quantidade: z.number().finite().min(0), precoUnitUsd: z.number().finite().min(0) }))
+          .max(3000)
+          .optional(),
+        arquivos: z.array(z.string().max(200)).max(20).optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const p = await carregar(input.processoId)
+      const feito: string[] = []
+      const chaves = Object.keys(input.custos) as (keyof typeof input.custos)[]
+      if (chaves.length) {
+        const vals = Object.fromEntries(chaves.map((k) => [k, input.custos[k]]))
+        await db
+          .insert(impCustos)
+          .values({ processoId: p.id, ...vals, updatedAt: agoraSqlite() })
+          .onConflictDoUpdate({ target: impCustos.processoId, set: { ...vals, updatedAt: agoraSqlite() } })
+        feito.push(`${chaves.length} campo(s) de custo`)
+      }
+      // Dados da DI: só campo vazio (canal sempre atualiza — é o resultado oficial)
+      const set: Partial<typeof impProcessos.$inferInsert> = {}
+      const d = input.dados
+      const vazio = (k: keyof typeof p) => p[k] == null || p[k] === ''
+      for (const k of ['numeroDi', 'dataDi', 'bl', 'despachante', 'etaReal', 'importador'] as const) if (d[k] && vazio(k)) set[k] = d[k]
+      if (d.canal && p.canal !== d.canal) set.canal = d.canal
+      if (Object.keys(set).length) feito.push(`dados da DI (${Object.keys(set).join(', ')})`)
+      await db.update(impProcessos).set({ ...set, updatedAt: agoraSqlite() }).where(eq(impProcessos.id, p.id))
+      if (input.itens?.length) {
+        const ja = await db.select({ id: impItens.id }).from(impItens).where(and(eq(impItens.processoId, p.id), eq(impItens.eFrete, false))).limit(1)
+        if (!ja.length) {
+          await db.insert(impItens).values(input.itens.map((it, j) => ({ ...it, codigoSap: null, custoEstimadoUnit: null, eFrete: false, invoice: 'DUIMP', processoId: p.id, empresaId: p.empresaId, ordem: j })))
+          feito.push(`${input.itens.length} itens da DUIMP`)
+        }
+      }
+      await historico(p.id, ctx.user.id, 'custos', `Importou ${input.arquivos?.join(' + ') || 'DI/nota fiscal'}: ${feito.join(', ') || 'nada novo'}`)
+      return { ok: true, feito }
+    }),
+
   salvarCustos: impProcedure('operar')
     .input(
       z.object({

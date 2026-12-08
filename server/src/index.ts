@@ -34,6 +34,7 @@ import { trackingRouter, TRACKER_JS } from './routes/tracking.js'
 import { acessoImportacoes } from './lib/importacoesAcesso.js'
 import { lerItensInvoice, lerPlanilhaProcessos } from './lib/importacoesPlanilhas.js'
 import { lerInvoicePdf } from './lib/importacoesPdf.js'
+import { lerDocumentoFiscal } from './lib/importacoesFiscal.js'
 import { lojaEventosRouter } from './routes/lojaEventos.js'
 import { brevoRouter } from './routes/brevo.js'
 import { woocommerceRouter } from './routes/woocommerce.js'
@@ -629,6 +630,20 @@ app.post('/upload/importacao-planilha', async (req, res, next) => {
       console.error('[upload/importacao-planilha]', err)
       return res.status(400).json({ error: 'Não consegui abrir esse arquivo. Confirme se é um Excel (.xlsx ou .xls) válido.' })
     }
+  }
+  // DI/DUIMP e nota fiscal (DANFE) em PDF com texto: leitura exata, sem IA.
+  if (req.body?.tipo === 'fiscal') {
+    const docs = []
+    for (const f of files) {
+      const nomeArquivo = corrigirNomeArquivo(f.originalname)
+      try {
+        docs.push({ ...(await lerDocumentoFiscal(f.buffer)), nomeArquivo, erro: null })
+      } catch (err) {
+        console.error('[upload/importacao-planilha fiscal]', nomeArquivo, err)
+        docs.push({ nomeArquivo, erro: err instanceof Error && /PDF|DANFE|DUIMP/.test(err.message) ? err.message : 'Não consegui abrir esse PDF.' })
+      }
+    }
+    return res.json({ arquivos: docs })
   }
   // Um de cada vez (PDF passa pela IA e demora ~20–60 s cada).
   const arquivos = []

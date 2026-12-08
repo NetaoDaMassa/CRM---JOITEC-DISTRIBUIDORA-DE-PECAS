@@ -32,6 +32,7 @@ import { COLUNAS_QUADRO, STATUS, ATIVO, type ImpStatus } from '@server/lib/impor
 import { TERMOS, brl, dataBr, dataHoraBr, lerProcessos, useAcessoImp, useBaseImp, usd } from '../../lib/importacoesShared'
 import GuiaImportacoes from './GuiaImportacoes'
 import ImportarInvoices from './ImportarInvoices'
+import ImportarFiscal from './ImportarFiscal'
 
 // Importações 2.0 (João, 2026-12-07): procedimento de 13 etapas + planilha
 // de Controle de Importações dentro do CRM. Abas: Painel (o Resumo da
@@ -623,6 +624,7 @@ export default function Importacoes({ abaInicial }: { abaInicial?: Aba }) {
   const [novo, setNovo] = useState(false)
   const [importar, setImportar] = useState(false)
   const [invoices, setInvoices] = useState(false)
+  const [fiscal, setFiscal] = useState(false)
   const irPara = (a: Aba, f?: string) => setParams(f ? { aba: a, filtro: f } : { aba: a })
   const abas: { id: Aba; rotulo: string; icone: typeof Ship }[] = [
     { id: 'painel', rotulo: 'Painel', icone: LayoutDashboard },
@@ -651,6 +653,9 @@ export default function Importacoes({ abaInicial }: { abaInicial?: Aba }) {
             <Button variant="secondary" onClick={() => setInvoices(true)}>
               <FileSpreadsheet size={15} className="mr-1 inline" /> Importar invoices
             </Button>
+            <Button variant="secondary" onClick={() => setFiscal(true)}>
+              <FileSpreadsheet size={15} className="mr-1 inline" /> Importar DI / nota fiscal
+            </Button>
             <Button onClick={() => setNovo(true)}>
               <Plus size={15} className="mr-1 inline" /> Novo processo
             </Button>
@@ -677,6 +682,7 @@ export default function Importacoes({ abaInicial }: { abaInicial?: Aba }) {
       <NovoProcesso open={novo} onClose={() => setNovo(false)} />
       <ImportarPlanilha open={importar} onClose={() => setImportar(false)} />
       <ImportarInvoices open={invoices} onClose={() => setInvoices(false)} />
+      <ImportarFiscal open={fiscal} onClose={() => setFiscal(false)} />
     </div>
   )
 }

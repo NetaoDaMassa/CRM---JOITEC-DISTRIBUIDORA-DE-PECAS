@@ -1,6 +1,7 @@
 import { useAuth } from '../contexts/AuthContext'
 import { trpc } from './trpc'
 import type { InvoiceLida } from '@server/lib/importacoesPlanilhas'
+import type { DocumentoFiscal } from '@server/lib/importacoesFiscalTipos'
 
 // Importações 2.0 (João, 2026-12-07) — helpers da tela. Regras (status,
 // avisos, custo de entrada) ficam em @server/lib/importacoesRegras.
@@ -46,7 +47,7 @@ export async function abrirDocumento(id: number, baixar = false) {
   setTimeout(() => URL.revokeObjectURL(url), 60_000)
 }
 
-async function enviarPlanilhas(arquivos: File[], tipo: 'invoices' | 'processos') {
+async function enviarPlanilhas(arquivos: File[], tipo: 'invoices' | 'processos' | 'fiscal') {
   const fd = new FormData()
   fd.append('tipo', tipo)
   for (const f of arquivos) fd.append('files', f)
@@ -58,6 +59,10 @@ async function enviarPlanilhas(arquivos: File[], tipo: 'invoices' | 'processos')
 export type ArquivoInvoice = (InvoiceLida & { nomeArquivo: string; erro: null }) | { nomeArquivo: string; erro: string }
 export async function lerInvoices(arquivos: File[]): Promise<ArquivoInvoice[]> {
   return (await enviarPlanilhas(arquivos, 'invoices')).arquivos
+}
+export type ArquivoFiscal = (DocumentoFiscal & { nomeArquivo: string; erro: null }) | { nomeArquivo: string; erro: string }
+export async function lerFiscais(arquivos: File[]): Promise<ArquivoFiscal[]> {
+  return (await enviarPlanilhas(arquivos, 'fiscal')).arquivos
 }
 export async function lerProcessos<T>(arquivo: File): Promise<T> {
   return enviarPlanilhas([arquivo], 'processos')

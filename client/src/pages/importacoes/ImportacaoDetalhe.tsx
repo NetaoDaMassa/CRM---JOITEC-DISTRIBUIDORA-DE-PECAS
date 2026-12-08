@@ -38,6 +38,7 @@ import { INCOTERMS, PROXIMO, STATUS, TIPOS_PAGAMENTO, type ImpStatus } from '@se
 import { TERMOS, abrirDocumento, brl, dataBr, dataHoraBr, enviarDocumentos, numOuNull, numParaCampo, useAcessoImp, useBaseImp, usd, usdPreco } from '../../lib/importacoesShared'
 import { SeloStatus } from './Importacoes'
 import ImportarInvoices from './ImportarInvoices'
+import ImportarFiscal from './ImportarFiscal'
 
 type Aba = 'dados' | 'itens' | 'pagamentos' | 'custos' | 'documentos' | 'mensagens' | 'historico'
 const ETAPAS_LINHA: ImpStatus[] = ['em_preparacao', 'aguardando_aprovacao', 'aprovado', 'enviado_fornecedor', 'proforma_pi', 'sinal_pago', 'producao', 'inspecao', 'embarcado', 'em_transito', 'no_porto', 'desembaraco', 'recebido']
@@ -787,6 +788,7 @@ function Custos({ d }: { d: Detalhe }) {
   const valor = (k: string) => (k in form ? form[k] : numParaCampo(c[k]))
   const salvar = trpc.importacoes.salvarCustos.useMutation({ onSuccess: () => (toast.success('Custos salvos'), invalidar()), onError: (e) => toast.error(e.message) })
   const pode = !!acesso?.operar
+  const [fiscal, setFiscal] = useState(false)
   const calc = d.calc
   const cred = d.creditos
   const creditaTxt = (['ipi', 'pis', 'cofins', 'icms'] as const).filter((k) => cred[k]).map((k) => k.toUpperCase())
@@ -796,15 +798,21 @@ function Custos({ d }: { d: Detalhe }) {
         titulo="Custos da DI/DUIMP e despesas"
         icone={Calculator}
         extra={
-          pode &&
-          Object.keys(form).length > 0 && (
-            <Button
-              size="sm"
-              loading={salvar.isPending}
-              onClick={() => salvar.mutate({ processoId: d.processo.id, ...Object.fromEntries(CAMPOS_CUSTO.map((f) => [f.k, numOuNull(valor(f.k))])) })}
-            >
-              Salvar custos
-            </Button>
+          pode && (
+            <div className="flex gap-2">
+              <Button size="sm" variant="secondary" onClick={() => setFiscal(true)}>
+                <FileText size={14} className="mr-1 inline" /> Importar DI / nota fiscal (PDF)
+              </Button>
+              {Object.keys(form).length > 0 && (
+                <Button
+                  size="sm"
+                  loading={salvar.isPending}
+                  onClick={() => salvar.mutate({ processoId: d.processo.id, ...Object.fromEntries(CAMPOS_CUSTO.map((f) => [f.k, numOuNull(valor(f.k))])) })}
+                >
+                  Salvar custos
+                </Button>
+              )}
+            </div>
           )
         }
       >
@@ -838,6 +846,7 @@ function Custos({ d }: { d: Detalhe }) {
           </div>
         ))}
       </Bloco>
+      <ImportarFiscal open={fiscal} onClose={() => setFiscal(false)} processoId={d.processo.id} />
       <Bloco titulo="Custo de entrada" icone={Calculator}>
         {calc.avisos.map((a) => (
           <p key={a} className="text-xs text-amber-300 flex gap-1.5">
