@@ -20,6 +20,15 @@ import type { CamposCusto, DocumentoFiscal, ItemDuimp } from './importacoesFisca
 export type { DocumentoFiscal } from './importacoesFiscalTipos.js'
 
 export async function linhasPdf(buf: Buffer | Uint8Array): Promise<string[]> {
+  // Node 20 não tem Promise.withResolvers (o pdfjs usa) — completa aqui.
+  const P = Promise as unknown as { withResolvers?: () => unknown }
+  if (!P.withResolvers)
+    P.withResolvers = function <T>() {
+      let resolve!: (v: T) => void
+      let reject!: (e: unknown) => void
+      const promise = new Promise<T>((a, b) => ((resolve = a), (reject = b)))
+      return { promise, resolve, reject }
+    }
   // import na hora: se o pdfjs falhar, só esta leitura cai (não o servidor)
   const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
   const tarefa = getDocument({ data: new Uint8Array(buf), useSystemFonts: true, verbosity: 0 })
