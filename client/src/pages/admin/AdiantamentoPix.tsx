@@ -13,6 +13,28 @@ import { formatarMoeda } from '../../lib/moeda'
 
 const TIPO_LABEL: Record<string, string> = { avista: 'À vista / PIX', entrada_boleto: 'Entrada + boleto' }
 
+// Condição com parcelas ("à vista + 28", "entrada + boleto"): o PIX é só a
+// entrada — busca o valor da nota de adiantamento do pedido no SAP.
+const temParcelas = (l: { tipo: string | null; condicaoPagamento: string | null }) => l.tipo === 'entrada_boleto' || /\+/.test(l.condicaoPagamento ?? '')
+function useEntradaSap(l: { vendaId: number; pedidoSapEntry: number | null; tipo: string | null; condicaoPagamento: string | null }, ativo: boolean) {
+  return trpc.adiantamentoPix.entradaSap.useQuery({ vendaId: l.vendaId }, { enabled: ativo && !!l.pedidoSapEntry && temParcelas(l), staleTime: 5 * 60_000 })
+}
+function EntradaSap({ l, ativo }: { l: { vendaId: number; pedidoSapEntry: number | null; tipo: string | null; condicaoPagamento: string | null }; ativo: boolean }) {
+  const { data, isLoading, isFetched } = useEntradaSap(l, ativo)
+  if (!ativo || !l.pedidoSapEntry || !temParcelas(l)) return null
+  if (isLoading) return <p className="text-xs text-dark-500 mt-0.5">Buscando a entrada no SAP…</p>
+  if (!data) return isFetched ? <p className="text-xs text-amber-300 mt-0.5">Entrada não encontrada no SAP (sem nota de adiantamento do pedido) — confira pelo valor combinado.</p> : null
+  return (
+    <p className="mt-1 inline-block rounded-lg border border-emerald-600/60 bg-emerald-900/30 px-2 py-1 text-sm font-bold text-emerald-200">
+      PIX da entrada (SAP): {formatarMoeda(data.valor)} <span className="text-[11px] font-normal text-emerald-300/80">· adiantamento {data.numeros.join(', ')}</span>
+    </p>
+  )
+}
+function TextoConfirmar({ l }: { l: { vendaId: number; pedidoSapEntry: number | null; tipo: string | null; condicaoPagamento: string | null; valor: number } }) {
+  const { data } = useEntradaSap(l, true)
+  return <>{`Confirma que abriu o comprovante e que o PIX ${data ? `da entrada de ${formatarMoeda(data.valor)}` : `de ${formatarMoeda(l.valor)}`} caiu na conta?`}</>
+}
+
 function urlArquivo(path: string) {
   return path.startsWith('/') || path.startsWith('http') ? path : `/uploads/${path}`
 }
@@ -209,6 +231,7 @@ function Lista({ aba }: { aba: 'conferir' | 'conferido' }) {
                   <span className="text-gold-400">{TIPO_LABEL[l.tipo ?? ''] ?? l.tipo}</span>
                   {l.numeroNotaFiscal && <> · NF {l.numeroNotaFiscal}</>}
                 </p>
+                <EntradaSap l={l} ativo={l.status === 'anexado'} />
               </div>
               <div className="flex flex-col items-end gap-1.5 shrink-0">
                 {l.status === 'aguardando' && (
@@ -231,7 +254,7 @@ function Lista({ aba }: { aba: 'conferir' | 'conferido' }) {
                         <p className="text-xs text-dark-100">
                           {l.garantia
                             ? `Confirma que esta venda (${formatarMoeda(l.valor)}) é garantia e não precisa de PIX?`
-                            : `Confirma que abriu o comprovante e que o PIX de ${formatarMoeda(l.valor)} caiu na conta?`}
+                            : <TextoConfirmar l={l} />}
                         </p>
                         <div className="flex justify-end gap-1.5">
                           <Button size="sm" variant="secondary" onClick={() => setConfirmando(null)}>

@@ -251,3 +251,27 @@ export async function pixImpedeFaturar(vendaId: number): Promise<string | null> 
     ? 'FALTA O COMPROVANTE DO PIX — sem ele a venda não é faturada. Anexe no card do cliente.'
     : 'COMPROVANTE DO PIX AGUARDANDO A CONFERÊNCIA DO FINANCEIRO — só fatura depois que a Rubia conferir em Adiantamento PIX.'
 }
+
+// Entrada do pedido no SAP (João, 2026-12-08: pedido 10388 "à vista + 28",
+// total R$ 1.282,79 mas o PIX é só a entrada de R$ 384,84). O SAP guarda a
+// entrada como Nota de adiantamento (DownPayments) "baseada no pedido" —
+// linha com BaseType 17 + BaseEntry = DocEntry do pedido. Cache curto.
+const cacheEntrada = new Map<number, { em: number; v: { valor: number; numeros: number[] } | null }>()
+export async function entradaDoPedidoSap(orderEntry: number): Promise<{ valor: number; numeros: number[] } | null> {
+  const c = cacheEntrada.get(orderEntry)
+  if (c && Date.now() - c.em < (c.v ? 10 : 2) * 60_000) return c.v
+  const { comSessaoSap, sapConfigurado } = await import('./sapServiceLayer.js')
+  if (!sapConfigurado()) return null
+  const v = await comSessaoSap(async (sap) => {
+    const ped = await sap.get<{ CardCode: string }>(`/Orders(${orderEntry})?$select=CardCode`)
+    const cod = ped.CardCode.replace(/'/g, "''")
+    const r = await sap.get<{ value: { DocNum: number; DocTotal: number; Cancelled: string; DocumentLines: { BaseType: number; BaseEntry: number | null }[] }[] }>(
+      `/DownPayments?$filter=CardCode eq '${cod}'&$select=DocNum,DocTotal,Cancelled,DocumentLines&$orderby=DocEntry desc&$top=15`
+    )
+    const doPedido = (r.value ?? []).filter((d) => d.Cancelled !== 'tYES' && d.DocumentLines.some((l) => l.BaseType === 17 && l.BaseEntry === orderEntry))
+    if (!doPedido.length) return null
+    return { valor: Math.round(doPedido.reduce((s, d) => s + d.DocTotal, 0) * 100) / 100, numeros: doPedido.map((d) => d.DocNum) }
+  })
+  cacheEntrada.set(orderEntry, { em: Date.now(), v })
+  return v
+}

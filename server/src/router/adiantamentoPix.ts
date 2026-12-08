@@ -6,7 +6,7 @@ import { router, featureProcedure, protectedProcedure } from './_base.js'
 import { db } from '../db/client.js'
 import { adiantamentosPix, clientes, empresas, users, vendas } from '../db/schema.js'
 import { agoraSqlite } from '../lib/dataBr.js'
-import { EMPRESAS_PIX, MAX_COMPROVANTES_PIX, gravarComprovantes, lerComprovantes, lerPixDesde, lerRegraPix, normalizar, pixDasVendas, regraDataPix, salvarPixDesde, salvarRegraPix, tipoPix } from '../lib/adiantamentoPix.js'
+import { EMPRESAS_PIX, MAX_COMPROVANTES_PIX, gravarComprovantes, lerComprovantes, lerPixDesde, lerRegraPix, normalizar, pixDasVendas, entradaDoPedidoSap, regraDataPix, salvarPixDesde, salvarRegraPix, tipoPix } from '../lib/adiantamentoPix.js'
 import { registrarAuditoria } from '../lib/auditoria.js'
 
 // Tela Adiantamento PIX (financeiro, 2026-11-13) — cross-empresa (Joitec,
@@ -50,6 +50,7 @@ export const adiantamentoPixRouter = router({
           condicaoPagamento: vendas.condicaoPagamento,
           numeroPedido: vendas.numeroPedido,
           numeroNotaFiscal: vendas.numeroNotaFiscal,
+          pedidoSapEntry: vendas.pedidoSapEntry,
           dataFechamento: vendas.dataFechamento,
           clienteNome: clientes.razaoSocial,
           clienteCodigo: clientes.codigo,
@@ -104,6 +105,19 @@ export const adiantamentoPixRouter = router({
       const peso = (l: (typeof lista)[number]) => (l.status === 'anexado' ? 1 : 0) + (l.status === 'anexado' && l.clienteBalcao ? 2 : 0)
       if (input.aba === 'conferir') lista.sort((a, b) => peso(b) - peso(a))
       return lista
+    }),
+
+  // Valor da entrada no SAP (nota de adiantamento do pedido) — só pra conferir.
+  entradaSap: featureProcedure(FEATURE)
+    .input(z.object({ vendaId: z.number() }))
+    .query(async ({ input }) => {
+      const v = await db.query.vendas.findFirst({ where: eq(vendas.id, input.vendaId), columns: { pedidoSapEntry: true } })
+      if (!v?.pedidoSapEntry) return null
+      try {
+        return await entradaDoPedidoSap(v.pedidoSapEntry)
+      } catch {
+        return null
+      }
     }),
 
   contagem: featureProcedure(FEATURE).query(async () => {
