@@ -85,6 +85,7 @@ export interface SyncExpedicaoResultado {
   atrasados: number
   localizacoes: number
   descartadosSap: number
+  canceladosSap: number
   // Card da fila que estava no quadro da empresa errada (antes da regra do
   // vendedor da Odin Tubos) e foi pro certo — só os que ninguém começou.
   trocadosDeEmpresa: number
@@ -190,7 +191,7 @@ async function rodarSincronizacaoExpedicao(): Promise<SyncExpedicaoResultado> {
     for (const o of e.orderEntriesSap.split(',').map(Number)) porPedido.set(o, [...(porPedido.get(o) ?? []), e])
   }
 
-  const resultado: SyncExpedicaoResultado = { listasNoSap: 0, novas: 0, historicas: 0, nfs: 0, soTubosPularam: 0, freteSap: 0, foraDoEscopo: 0, atrasados: 0, localizacoes: 0, descartadosSap: 0, retomados: 0, trocadosDeEmpresa: 0 }
+  const resultado: SyncExpedicaoResultado = { listasNoSap: 0, novas: 0, historicas: 0, nfs: 0, soTubosPularam: 0, freteSap: 0, foraDoEscopo: 0, atrasados: 0, localizacoes: 0, descartadosSap: 0, canceladosSap: 0, retomados: 0, trocadosDeEmpresa: 0 }
 
   await comSessaoSap(async (sap) => {
     const listas = await sap.getTodos<PickListSap>(
@@ -257,14 +258,26 @@ async function rodarSincronizacaoExpedicao(): Promise<SyncExpedicaoResultado> {
       const naFila = ativos.filter((e) => !e.historico && !['coletado', 'descartado', 'cancelado'].includes(e.etapa))
       const remarksPorLista = new Map(listas.map((l) => [l.Absoluteentry, l.Remarks]))
       const ordens = [...new Set(naFila.flatMap((e) => e.orderEntriesSap.split(',').map(Number)))].filter((n) => n > 0)
-      const comentarios = new Map<number, { DocNum: number; Comments: string | null }>()
+      const comentarios = new Map<number, { DocNum: number; Comments: string | null; Cancelled?: string }>()
       for (let i = 0; i < ordens.length; i += 15) {
         const filtro = ordens.slice(i, i + 15).map((e) => `DocEntry eq ${e}`).join(' or ')
-        for (const o of await sap.getTodos<{ DocEntry: number; DocNum: number; Comments: string | null }>(`/Orders?$filter=${filtro}&$select=DocEntry,DocNum,Comments`, 50)) comentarios.set(o.DocEntry, o)
+        for (const o of await sap.getTodos<{ DocEntry: number; DocNum: number; Comments: string | null; Cancelled: string }>(`/Orders?$filter=${filtro}&$select=DocEntry,DocNum,Comments,Cancelled`, 50)) comentarios.set(o.DocEntry, o)
       }
       for (const e of naFila) {
-        const peds = e.orderEntriesSap.split(',').map(Number).map((o) => comentarios.get(o)).filter((x): x is { DocNum: number; Comments: string | null } => !!x)
+        const peds = e.orderEntriesSap.split(',').map(Number).map((o) => comentarios.get(o)).filter((x): x is { DocNum: number; Comments: string | null; Cancelled?: string } => !!x)
         if (!peds.length) continue
+        // Pedido cancelado no SAP → card sai sozinho (da expedição e do
+        // Faturamento — clientes isentos). João, 2026-12-08: pedido 10329
+        // cancelado continuava esperando pagamento. "Reabrir" desfaz.
+        if (peds.every((x) => x.Cancelled === 'tYES')) {
+          await db
+            .update(expedicaoPedidos)
+            .set({ etapa: 'cancelado', etapaAntesCancelar: e.etapa, descartadoEm: agoraSqlite(), descartadoPor: null, motivoDescarte: `Pedido ${peds.map((x) => x.DocNum).join(', ')} cancelado no SAP`, updatedAt: agoraSqlite() })
+            .where(eq(expedicaoPedidos.id, e.id))
+          e.etapa = 'cancelado'
+          resultado.canceladosSap++
+          continue
+        }
         // Picking antigo (fora da janela): sem as observações do picking, só atualiza se o card estava vazio.
         if (!remarksPorLista.has(e.pickListSap) && e.observacaoSap) continue
         const nova = observacaoDoPedido(peds, remarksPorLista.get(e.pickListSap) ?? null)
