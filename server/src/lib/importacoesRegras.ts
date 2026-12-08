@@ -249,7 +249,8 @@ export const INCOTERMS: { id: 'EXW' | 'FOB' | 'CFR' | 'CIF' | 'DDP'; entrega: st
   { id: 'DDP', entrega: 'Na sua porta, com impostos pagos', voce: 'Nada além do preço (raro e caro)', naPlanilha: 'Só o valor da PI.' },
 ]
 
-export const TIPOS_PAGAMENTO: { id: 'sinal' | 'saldo' | 'frete_internacional' | 'impostos' | 'despesas_brasil' | 'outro'; rotulo: string }[] = [
+export const TIPOS_PAGAMENTO: { id: 'parcela' | 'sinal' | 'saldo' | 'frete_internacional' | 'impostos' | 'despesas_brasil' | 'outro'; rotulo: string }[] = [
+  { id: 'parcela', rotulo: 'Parcela do fornecedor' },
   { id: 'sinal', rotulo: 'Sinal' },
   { id: 'saldo', rotulo: 'Saldo' },
   { id: 'frete_internacional', rotulo: 'Frete internacional' },
@@ -257,6 +258,27 @@ export const TIPOS_PAGAMENTO: { id: 'sinal' | 'saldo' | 'frete_internacional' | 
   { id: 'despesas_brasil', rotulo: 'Despesas no Brasil' },
   { id: 'outro', rotulo: 'Outro' },
 ]
+
+// Condição de pagamento personalizável: modelos prontos (os da empresa ficam
+// em configuracoes 'importacoes_modelos_pagamento'). momento = quando paga.
+export type ParcelaModelo = { rotulo: string; percentual: number; momento: string }
+export type ModeloPagamento = { nome: string; parcelas: ParcelaModelo[] }
+export const MODELOS_PAGAMENTO_PADRAO: ModeloPagamento[] = [
+  { nome: '30% sinal / 70% antes do embarque', parcelas: [{ rotulo: 'Sinal', percentual: 30, momento: 'Na confirmação da PI' }, { rotulo: 'Saldo', percentual: 70, momento: 'Antes do embarque' }] },
+  { nome: '30% / 70% contra cópia do BL', parcelas: [{ rotulo: 'Sinal', percentual: 30, momento: 'Na confirmação da PI' }, { rotulo: 'Saldo', percentual: 70, momento: 'Contra cópia do BL' }] },
+  {
+    nome: '30% antes / 30% depois / 40% final',
+    parcelas: [
+      { rotulo: 'Antes da produção', percentual: 30, momento: 'Na confirmação da PI' },
+      { rotulo: 'Depois da produção', percentual: 30, momento: 'Após a inspeção' },
+      { rotulo: 'Final', percentual: 40, momento: 'Contra cópia do BL' },
+    ],
+  },
+  { nome: '100% antecipado', parcelas: [{ rotulo: 'Pagamento único', percentual: 100, momento: 'Antes do embarque' }] },
+]
+export const MOMENTOS_PAGAMENTO = ['Na confirmação da PI', 'Antes da produção', 'Durante a produção', 'Após a inspeção', 'Antes do embarque', 'Contra cópia do BL', 'Na chegada ao porto', 'Após o desembaraço', 'Data combinada']
+export const resumoCondicao = (parcelas: { rotulo: string; percentual: number | null; momento?: string | null }[]) =>
+  parcelas.map((p) => `${p.percentual != null ? `${+p.percentual.toFixed(2)}% ` : ''}${p.rotulo}${p.momento && p.momento !== p.rotulo ? ` (${p.momento})` : ''}`).join(' / ')
 
 // Checklist de documentos do procedimento (pasta de cada processo).
 export const DOCUMENTOS: { id: string; rotulo: string; quando: string; opcional?: boolean }[] = [

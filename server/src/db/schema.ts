@@ -6658,7 +6658,11 @@ export const impPagamentos = sqliteTable(
   {
     id: integer('id').primaryKey({ autoIncrement: true }),
     processoId: integer('processo_id').notNull().references(() => impProcessos.id, { onDelete: 'cascade' }),
-    tipo: text('tipo', { enum: ['sinal', 'saldo', 'frete_internacional', 'impostos', 'despesas_brasil', 'outro'] }).notNull(),
+    // parcela = parte da condição de pagamento do fornecedor (nome livre em rotulo)
+    tipo: text('tipo', { enum: ['parcela', 'sinal', 'saldo', 'frete_internacional', 'impostos', 'despesas_brasil', 'outro'] }).notNull(),
+    rotulo: text('rotulo'),
+    percentual: real('percentual'),
+    ordem: integer('ordem').notNull().default(1000),
     moeda: text('moeda', { enum: ['USD', 'BRL'] }).notNull().default('USD'),
     valor: real('valor').notNull(),
     vencimento: text('vencimento'),

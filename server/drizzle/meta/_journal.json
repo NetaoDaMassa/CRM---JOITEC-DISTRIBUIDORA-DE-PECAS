@@ -1478,6 +1478,13 @@
       "when": 1797000000000,
       "tag": "0210_estoque_maquinas_vagas",
       "breakpoints": true
+    },
+    {
+      "idx": 211,
+      "version": "6",
+      "when": 1797000060000,
+      "tag": "0211_imp_pagamento_parcelas",
+      "breakpoints": true
     }
   ]
 }

@@ -39,6 +39,7 @@ import { TERMOS, abrirDocumento, brl, dataBr, dataHoraBr, enviarDocumentos, numO
 import { SeloStatus } from './Importacoes'
 import ImportarInvoices from './ImportarInvoices'
 import ImportarFiscal from './ImportarFiscal'
+import CondicaoPagamento from './CondicaoPagamento'
 
 type Aba = 'dados' | 'itens' | 'pagamentos' | 'custos' | 'documentos' | 'mensagens' | 'historico'
 const ETAPAS_LINHA: ImpStatus[] = ['em_preparacao', 'aguardando_aprovacao', 'aprovado', 'enviado_fornecedor', 'proforma_pi', 'sinal_pago', 'producao', 'inspecao', 'embarcado', 'em_transito', 'no_porto', 'desembaraco', 'recebido']
@@ -582,20 +583,36 @@ function Itens({ d }: { d: Detalhe }) {
 }
 
 // ── Pagamentos ──
-type PgForm = { id?: number; tipo: string; moeda: 'USD' | 'BRL'; valor: string; vencimento: string; pago: boolean; dataPagamento: string; cambio: string; observacao: string }
+type PgForm = { id?: number; tipo: string; rotulo: string; percentual: number | null; moeda: 'USD' | 'BRL'; valor: string; vencimento: string; pago: boolean; dataPagamento: string; cambio: string; observacao: string }
 
 function Pagamentos({ d }: { d: Detalhe }) {
   const { data: acesso } = useAcessoImp()
   const invalidar = useInvalidar()
   const [form, setForm] = useState<PgForm | null>(null)
+  const [condicao, setCondicao] = useState(false)
   const salvar = trpc.importacoes.salvarPagamento.useMutation({ onSuccess: () => (toast.success('Pagamento salvo'), invalidar(), setForm(null)), onError: (e) => toast.error(e.message) })
   const excluir = trpc.importacoes.excluirPagamento.useMutation({ onSuccess: () => invalidar(), onError: (e) => toast.error(e.message) })
   const pode = !!acesso?.operar
   const fob = d.resumo.mercadoriaUsd || d.processo.valorFobUsd || 0
-  const novo = (tipo: string, valor?: number): PgForm => ({ tipo, moeda: tipo === 'impostos' || tipo === 'despesas_brasil' ? 'BRL' : 'USD', valor: valor ? numParaCampo(Math.round(valor * 100) / 100) : '', vencimento: '', pago: false, dataPagamento: '', cambio: '', observacao: '' })
+  const novo = (tipo: string, valor?: number): PgForm => ({ tipo, rotulo: '', percentual: null, moeda: tipo === 'impostos' || tipo === 'despesas_brasil' ? 'BRL' : 'USD', valor: valor ? numParaCampo(Math.round(valor * 100) / 100) : '', vencimento: '', pago: false, dataPagamento: '', cambio: '', observacao: '' })
   const totUsd = d.pagamentos.filter((x) => x.moeda === 'USD').reduce((s, x) => s + x.valor, 0)
   const pagoBrl = d.pagamentos.filter((x) => x.pago).reduce((s, x) => s + (x.valorBrl ?? 0), 0)
   const rotuloTipo = (t: string) => TIPOS_PAGAMENTO.find((x) => x.id === t)?.rotulo ?? t
+  const doFornecedor = (t: string) => t === 'parcela' || t === 'sinal' || t === 'saldo'
+  const emAberto = d.pagamentos.filter((x) => doFornecedor(x.tipo) && !x.pago).length
+  const editar = (x: (typeof d.pagamentos)[number], pagar = false): PgForm => ({
+    id: x.id,
+    tipo: x.tipo,
+    rotulo: x.rotulo ?? '',
+    percentual: x.percentual,
+    moeda: x.moeda,
+    valor: numParaCampo(x.valor),
+    vencimento: x.vencimento ?? '',
+    pago: pagar || x.pago,
+    dataPagamento: pagar ? new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10) : (x.dataPagamento ?? ''),
+    cambio: numParaCampo(x.cambio),
+    observacao: x.observacao ?? '',
+  })
   return (
     <Bloco
       titulo="Pagamentos e câmbio"
@@ -603,25 +620,23 @@ function Pagamentos({ d }: { d: Detalhe }) {
       extra={
         pode && (
           <div className="flex flex-wrap gap-2">
-            {!d.pagamentos.some((x) => x.tipo === 'sinal') && fob > 0 && (
-              <Button size="sm" variant="secondary" onClick={() => setForm(novo('sinal', fob * 0.3))}>
-                + Sinal 30% ({usd(fob * 0.3, 0)})
-              </Button>
-            )}
-            {!d.pagamentos.some((x) => x.tipo === 'saldo') && fob > 0 && (
-              <Button size="sm" variant="secondary" onClick={() => setForm(novo('saldo', fob * 0.7))}>
-                + Saldo 70% ({usd(fob * 0.7, 0)})
-              </Button>
-            )}
-            <Button size="sm" onClick={() => setForm(novo('outro'))}>
-              <Plus size={14} className="mr-1 inline" /> Pagamento
+            <Button size="sm" onClick={() => setCondicao(true)}>
+              <Wallet size={14} className="mr-1 inline" /> {d.pagamentos.some((x) => doFornecedor(x.tipo)) ? 'Mudar condição de pagamento' : 'Definir condição de pagamento'}
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => setForm(novo('outro'))}>
+              <Plus size={14} className="mr-1 inline" /> Outro pagamento
             </Button>
           </div>
         )
       }
     >
       <p className="text-xs text-dark-400">
-        Lance sinal e saldo assim que a PI chegar, com os vencimentos. Quando pagar, marque como pago com a data e o câmbio do dia <Dica texto={TERMOS.cambio} />. Lance também frete, impostos e despesas no Brasil para ver tudo o que sai do caixa.
+        {d.processo.condicaoPagamento && (
+          <span className="block mb-1 text-dark-200">
+            Condição: <b>{d.processo.condicaoPagamento}</b>
+          </span>
+        )}
+        Assim que a PI chegar, defina a condição de pagamento (quantas parcelas quiser, com nome, % e vencimento). Quando pagar, marque como pago com a data e o câmbio do dia <Dica texto={TERMOS.cambio} />. Lance também frete, impostos e despesas no Brasil para ver tudo o que sai do caixa.
       </p>
       {!d.pagamentos.length ? (
         <p className="text-sm text-dark-500 text-center py-6">Nenhum pagamento lançado.</p>
@@ -641,7 +656,8 @@ function Pagamentos({ d }: { d: Detalhe }) {
               {d.pagamentos.map((x) => (
                 <tr key={x.id} className="border-t border-dark-700/70">
                   <td className="px-1 py-1.5 text-dark-100">
-                    {rotuloTipo(x.tipo)}
+                    {x.rotulo || rotuloTipo(x.tipo)}
+                    {x.percentual != null && <span className="ml-1.5 text-[11px] font-mono text-gold-300">{numParaCampo(Math.round(x.percentual * 100) / 100)}%</span>}
                     {x.observacao && <span className="block text-xs text-dark-500">{x.observacao}</span>}
                   </td>
                   <td className="px-1 py-1.5 text-right font-mono">{x.moeda === 'USD' ? usd(x.valor) : brl(x.valor)}</td>
@@ -665,7 +681,7 @@ function Pagamentos({ d }: { d: Detalhe }) {
                           <button
                             type="button"
                             className="text-xs text-green-300 hover:text-green-200 mr-2"
-                            onClick={() => setForm({ id: x.id, tipo: x.tipo, moeda: x.moeda, valor: numParaCampo(x.valor), vencimento: x.vencimento ?? '', pago: true, dataPagamento: new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10), cambio: numParaCampo(x.cambio), observacao: x.observacao ?? '' })}
+                            onClick={() => setForm(editar(x, true))}
                           >
                             Marcar pago
                           </button>
@@ -673,7 +689,7 @@ function Pagamentos({ d }: { d: Detalhe }) {
                         <button
                           type="button"
                           className="text-dark-400 hover:text-dark-100 mr-2"
-                          onClick={() => setForm({ id: x.id, tipo: x.tipo, moeda: x.moeda, valor: numParaCampo(x.valor), vencimento: x.vencimento ?? '', pago: x.pago, dataPagamento: x.dataPagamento ?? '', cambio: numParaCampo(x.cambio), observacao: x.observacao ?? '' })}
+                          onClick={() => setForm(editar(x))}
                         >
                           <Pencil size={13} />
                         </button>
@@ -698,6 +714,7 @@ function Pagamentos({ d }: { d: Detalhe }) {
           </table>
         </div>
       )}
+      <CondicaoPagamento open={condicao} onClose={() => setCondicao(false)} processoId={d.processo.id} fob={fob} emAberto={emAberto} />
       <Modal open={!!form} onClose={() => setForm(null)} title={form?.id ? 'Editar pagamento' : 'Novo pagamento'}>
         {form && (
           <div className="grid grid-cols-2 gap-3">
@@ -711,6 +728,9 @@ function Pagamentos({ d }: { d: Detalhe }) {
                 { value: 'BRL', label: 'Real (R$)' },
               ]}
             />
+            <div className="col-span-2">
+              <Input label="Nome (opcional)" value={form.rotulo} placeholder="Ex.: Depois da inspeção" onChange={(e) => setForm({ ...form, rotulo: e.target.value })} />
+            </div>
             <Input label="Valor" inputMode="decimal" value={form.valor} onChange={(e) => setForm({ ...form, valor: e.target.value })} />
             <Input label="Vencimento" type="date" value={form.vencimento} onChange={(e) => setForm({ ...form, vencimento: e.target.value })} />
             <label className="col-span-2 flex items-center gap-2 text-sm text-dark-200">
@@ -742,6 +762,8 @@ function Pagamentos({ d }: { d: Detalhe }) {
                     processoId: d.processo.id,
                     id: form.id,
                     tipo: form.tipo as PgForm['tipo'] & 'sinal',
+                    rotulo: form.rotulo.trim() || null,
+                    percentual: form.percentual,
                     moeda: form.moeda,
                     valor: numOuNull(form.valor) ?? 0,
                     vencimento: form.vencimento || null,

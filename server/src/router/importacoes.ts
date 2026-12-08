@@ -10,6 +10,9 @@ import { acessoImportacoes, creditosDaEmpresa, notificarImportacoes, prefixoDaEm
 import {
   ATIVO,
   DOCUMENTOS,
+  MODELOS_PAGAMENTO_PADRAO,
+  resumoCondicao,
+  type ModeloPagamento,
   PREFIXO_PADRAO,
   STATUS,
   alertaPagamento,
@@ -169,7 +172,7 @@ async function montarResumos(ids?: number[]) {
     const alertas: Alerta[] = alertasDoProcesso({ ...p, custosLancados: calc.pronto, pendenciasEncerramento: pendencias }, hoje)
     for (const x of pg) {
       const a = alertaPagamento(x, hoje)
-      if (a) alertas.push({ ...a, chave: `${a.chave}_${x.id}`, texto: `${a.texto}: ${x.tipo === 'sinal' ? 'sinal' : x.tipo === 'saldo' ? 'saldo' : 'pagamento'} ${x.moeda === 'USD' ? 'US$' : 'R$'} ${x.valor.toLocaleString('pt-BR')}` })
+      if (a) alertas.push({ ...a, chave: `${a.chave}_${x.id}`, texto: `${a.texto}: ${x.rotulo ?? (x.tipo === 'sinal' ? 'sinal' : x.tipo === 'saldo' ? 'saldo' : 'pagamento')} ${x.moeda === 'USD' ? 'US$' : 'R$'} ${x.valor.toLocaleString('pt-BR')}` })
     }
     out.push({
       id: p.id,
@@ -353,7 +356,7 @@ export const importacoesRouter = router({
       const p = await carregar(input.id)
       const [resumo] = await montarResumos([p.id])
       const itens = await db.select().from(impItens).where(eq(impItens.processoId, p.id)).orderBy(impItens.ordem, impItens.id)
-      const pagamentos = await db.select().from(impPagamentos).where(eq(impPagamentos.processoId, p.id)).orderBy(impPagamentos.vencimento, impPagamentos.id)
+      const pagamentos = await db.select().from(impPagamentos).where(eq(impPagamentos.processoId, p.id)).orderBy(impPagamentos.ordem, impPagamentos.vencimento, impPagamentos.id)
       const custos = (await db.query.impCustos.findFirst({ where: eq(impCustos.processoId, p.id) })) ?? null
       const docs = await db.select().from(impDocumentos).where(eq(impDocumentos.processoId, p.id)).orderBy(desc(impDocumentos.id))
       const hist = await db
@@ -374,7 +377,8 @@ export const importacoesRouter = router({
             .join('; ')}${itens.length > 3 ? '…' : ''}`
         : ''
       const msg = msgDoProcesso(resumo, resumoItens, p.condicaoPagamento, p.prazoProducaoDias)
-      const sinal = pagamentos.find((x) => x.tipo === 'sinal' && x.pago)
+      // 1ª parcela do fornecedor paga (sinal)
+      const sinal = pagamentos.find((x) => (x.tipo === 'sinal' || x.tipo === 'parcela') && x.pago)
       return {
         processo: p,
         resumo,
@@ -669,7 +673,9 @@ export const importacoesRouter = router({
       z.object({
         processoId: z.number().int(),
         id: z.number().int().optional(),
-        tipo: z.enum(['sinal', 'saldo', 'frete_internacional', 'impostos', 'despesas_brasil', 'outro']),
+        tipo: z.enum(['parcela', 'sinal', 'saldo', 'frete_internacional', 'impostos', 'despesas_brasil', 'outro']),
+        rotulo: txtZ(80),
+        percentual: numZ,
         moeda: z.enum(['USD', 'BRL']),
         valor: z.number().finite().positive(),
         vencimento: dataZ,
@@ -687,8 +693,79 @@ export const importacoesRouter = router({
       else await db.insert(impPagamentos).values({ ...campos, processoId })
       await db.update(impProcessos).set({ updatedAt: agoraSqlite() }).where(eq(impProcessos.id, p.id))
       const valorTxt = `${campos.moeda === 'USD' ? 'US$' : 'R$'} ${campos.valor.toLocaleString('pt-BR')}`
-      await historico(p.id, ctx.user.id, 'pagamento', `${id ? 'Atualizou' : 'Lançou'} ${campos.tipo.replace('_', ' ')} ${valorTxt}${campos.pago ? ` — pago${campos.cambio ? ` (câmbio ${campos.cambio})` : ''}` : ''}`)
+      await historico(p.id, ctx.user.id, 'pagamento', `${id ? 'Atualizou' : 'Lançou'} ${campos.rotulo || campos.tipo.replace('_', ' ')} ${valorTxt}${campos.pago ? ` — pago${campos.cambio ? ` (câmbio ${campos.cambio})` : ''}` : ''}`)
       return { ok: true }
+    }),
+
+  // ── Condição de pagamento personalizável ──
+  modelosPagamento: impProcedure('ver').query(async () => {
+    const proprios = JSON.parse((await getConfigTexto('importacoes_modelos_pagamento')) ?? '[]') as ModeloPagamento[]
+    return { padrao: MODELOS_PAGAMENTO_PADRAO, proprios }
+  }),
+  salvarModeloPagamento: impProcedure('operar')
+    .input(z.object({ nome: z.string().trim().min(1).max(80), parcelas: z.array(z.object({ rotulo: z.string().trim().min(1).max(80), percentual: z.number().finite().min(0).max(1000), momento: z.string().max(80) })).min(1).max(20) }))
+    .mutation(async ({ input }) => {
+      const lista = (JSON.parse((await getConfigTexto('importacoes_modelos_pagamento')) ?? '[]') as ModeloPagamento[]).filter((m) => m.nome !== input.nome)
+      await setConfig('importacoes_modelos_pagamento', JSON.stringify([...lista, input]))
+      return { ok: true }
+    }),
+  excluirModeloPagamento: impProcedure('operar')
+    .input(z.object({ nome: z.string() }))
+    .mutation(async ({ input }) => {
+      const lista = (JSON.parse((await getConfigTexto('importacoes_modelos_pagamento')) ?? '[]') as ModeloPagamento[]).filter((m) => m.nome !== input.nome)
+      await setConfig('importacoes_modelos_pagamento', JSON.stringify(lista))
+      return { ok: true }
+    }),
+  // Grava as parcelas do fornecedor. As que já foram pagas nunca são
+  // apagadas; "substituir" troca só as em aberto (parcela/sinal/saldo).
+  definirCondicao: impProcedure('operar')
+    .input(
+      z.object({
+        processoId: z.number().int(),
+        substituir: z.boolean(),
+        parcelas: z
+          .array(
+            z.object({
+              rotulo: z.string().trim().min(1).max(80),
+              percentual: z.number().finite().min(0).max(1000).nullable(),
+              valor: z.number().finite().positive(),
+              moeda: z.enum(['USD', 'BRL']),
+              vencimento: dataZ,
+              momento: z.string().max(80).nullable(),
+            })
+          )
+          .min(1)
+          .max(20),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const p = await carregar(input.processoId)
+      const atuais = await db.select().from(impPagamentos).where(eq(impPagamentos.processoId, p.id))
+      const doFornecedor = (t: string) => t === 'parcela' || t === 'sinal' || t === 'saldo'
+      let removidas = 0
+      if (input.substituir) {
+        const ids = atuais.filter((x) => doFornecedor(x.tipo) && !x.pago).map((x) => x.id)
+        if (ids.length) await db.delete(impPagamentos).where(inArray(impPagamentos.id, ids))
+        removidas = ids.length
+      }
+      const base = atuais.filter((x) => doFornecedor(x.tipo) && (x.pago || !input.substituir)).length
+      await db.insert(impPagamentos).values(
+        input.parcelas.map((x, i) => ({
+          processoId: p.id,
+          tipo: 'parcela' as const,
+          rotulo: x.rotulo,
+          percentual: x.percentual,
+          ordem: base + i,
+          moeda: x.moeda,
+          valor: Math.round(x.valor * 100) / 100,
+          vencimento: x.vencimento,
+          observacao: x.momento || null,
+        }))
+      )
+      const resumo = resumoCondicao(input.parcelas)
+      await db.update(impProcessos).set({ condicaoPagamento: resumo.slice(0, 200), updatedAt: agoraSqlite() }).where(eq(impProcessos.id, p.id))
+      await historico(p.id, ctx.user.id, 'pagamento', `Definiu a condição de pagamento: ${resumo}${removidas ? ` (trocou ${removidas} parcela(s) em aberto)` : ''}`)
+      return { ok: true, resumo }
     }),
 
   excluirPagamento: impProcedure('operar')
