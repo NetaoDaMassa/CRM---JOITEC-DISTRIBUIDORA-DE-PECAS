@@ -926,6 +926,7 @@ function Editor({ id, clienteId, propostaId = null, onFechar, onCriado }: { id: 
                 : 'Inscrição estadual não encontrada — complete ou marque Isento.'
           }` })
       } else if (d.pessoa === 'juridica') av.push({ tipo: 'info', texto: 'Não consegui ler a Receita agora — preencha na mão.' })
+      if (r.sapSemResposta) av.push({ tipo: 'info', texto: 'O SAP demorou pra responder e não deu pra ver se esse documento já existe lá. Pode seguir: ao Enviar o CRM confere de novo.' })
       setAviso(av)
     },
     onError: (e) => toast.error(e.message),

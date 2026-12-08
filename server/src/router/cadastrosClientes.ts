@@ -505,12 +505,20 @@ export const cadastrosClientesRouter = router({
     })
     const vendedorCrm = noCrm?.vendedorAtualId ? (await nomesUsuarios([noCrm.vendedorAtualId])).get(noCrm.vendedorAtualId) ?? null : null
     const dadosParaSap = { pessoa: input.pessoa, cnpj: input.pessoa === 'juridica' ? doc : '', cpf: input.pessoa === 'fisica' ? doc : '' } as DadosCadastro
-    const [receita, noSap, ieBase] = await Promise.all([
-      input.pessoa === 'juridica' ? buscarCnpj(doc).catch(() => null) : null,
-      sapConfigurado() ? procurarNoSap(dadosParaSap).catch(() => null) : null,
-      input.pessoa === 'juridica' ? buscarInscricaoEstadual(doc).catch(() => null) : null,
+    // Cada consulta tem tempo máximo (João, 2026-12-08): sem isso, SAP ou
+    // CNPJ.ws lentos passavam dos 60 s do nginx e o vendedor via "Unexpected
+    // token '<' … is not valid JSON" (página de erro 504) e nada preenchia.
+    // A checagem no SAP se repete no Enviar, então pular aqui não libera duplicado.
+    const [receitaR, noSapR, ieR] = await Promise.all([
+      input.pessoa === 'juridica' ? noMaximo(buscarCnpj(doc).catch(() => null), 12_000) : null,
+      sapConfigurado() ? noMaximo(procurarNoSap(dadosParaSap).catch(() => null), 15_000) : null,
+      input.pessoa === 'juridica' ? noMaximo(buscarInscricaoEstadual(doc).catch(() => null), 12_000) : null,
     ])
-    return { receita, inscricaoEstadual: ieBase?.sugerida ?? null, inscricoesEstaduais: ieBase?.todas ?? null, noSap, noCrm: noCrm ? { ...noCrm, vendedor: vendedorCrm, ehSap: /^C\d{4,}$/i.test(noCrm.codigo) } : null }
+    const receita = receitaR === TEMPO_ESGOTADO ? null : receitaR
+    const noSap = noSapR === TEMPO_ESGOTADO ? null : noSapR
+    const ieBase = ieR === TEMPO_ESGOTADO ? null : ieR
+    const sapSemResposta = noSapR === TEMPO_ESGOTADO
+    return { receita, inscricaoEstadual: ieBase?.sugerida ?? null, inscricoesEstaduais: ieBase?.todas ?? null, noSap, sapSemResposta, noCrm: noCrm ? { ...noCrm, vendedor: vendedorCrm, ehSap: /^C\d{4,}$/i.test(noCrm.codigo) } : null }
   }),
 
   // Banco SAP de Cadastros (João, 2026-12-03): o CNPJ já foi cadastrado no
