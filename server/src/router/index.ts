@@ -36,6 +36,7 @@ import { adiantamentoPixRouter } from './adiantamentoPix.js'
 import { pilotoFinanceiroRouter } from './pilotoFinanceiro.js'
 import { linksPagamentoRouter } from './linksPagamento.js'
 import { faturamentoIsentosRouter } from './faturamentoIsentos.js'
+import { alertaBalcaoRouter } from './alertaBalcao.js'
 import { arquivosContabilidadeRouter } from './arquivosContabilidade.js'
 import { cobrancaSapRouter } from './cobrancaSap.js'
 import { instagramRouter } from './instagram.js'
@@ -144,6 +145,7 @@ export const appRouter = router({
   pilotoFinanceiro: pilotoFinanceiroRouter,
   linksPagamento: linksPagamentoRouter,
   faturamentoIsentos: faturamentoIsentosRouter,
+  alertaBalcao: alertaBalcaoRouter,
   arquivosContabilidade: arquivosContabilidadeRouter,
   cobrancaSap: cobrancaSapRouter,
   liberacaoCredito: liberacaoCreditoRouter,
