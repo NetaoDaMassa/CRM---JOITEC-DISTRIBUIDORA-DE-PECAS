@@ -741,7 +741,12 @@ export const cadastrosClientesRouter = router({
       }
     } catch (e) {
       if (e instanceof TRPCError) throw e
-      const msg = erroSap(e)
+      // "This CNPJ already exists , 'C012818'": o código citado é o que o SAP
+      // ia dar ao cliente novo, não o que já existe (confundiu a Yasmim, que
+      // procurou o C012818 no Portal One — era outro cliente criado depois).
+      const msg = /(CNPJ|CPF)[^']*already exists/i.test(erroSap(e))
+        ? `O SAP já tem esse ${/CPF/i.test(erroSap(e)) ? 'CPF' : 'CNPJ'} em outro cadastro (provavelmente antigo, com outro nome). Não crie outro: fale com a Isa para achar o código. (O código que o SAP mostra na mensagem é o que seria criado, não o que já existe.)`
+        : erroSap(e)
       await db.update(cadastrosClientesSap).set({ erroSap: msg, historico: comHistorico(l, autor, 'SAP recusou o envio', msg), updatedAt: agoraSqlite() }).where(eq(cadastrosClientesSap.id, l.id))
       throw new TRPCError({ code: 'BAD_REQUEST', message: `O SAP recusou: ${msg}` })
     }
