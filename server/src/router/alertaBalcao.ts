@@ -18,7 +18,9 @@ export const alertaBalcaoRouter = router({
     // Só quem tem a permissão de verdade (quem confere) — superadmin sem a
     // permissão não fica ouvindo apito.
     const vePix = u.role === 'admin' && (await temFeature(u.id, 'adiantamento_pix'))
-    const veCredito = u.role === 'admin' && (await temFeature(u.id, 'solicitacao_credito'))
+    // Crédito só pro financeiro (quem também confere PIX): gestor comercial com
+    // 'solicitacao_credito' (Jaciel, marcio, Victor) não apita (João, 2026-12-09).
+    const veCredito = vePix && (await temFeature(u.id, 'solicitacao_credito'))
     const desdeUtc = new Date(Date.now() - JANELA_HORAS * 3600_000).toISOString().replace('T', ' ').slice(0, 19)
     const desdeDia = desdeUtc.slice(0, 10)
 
