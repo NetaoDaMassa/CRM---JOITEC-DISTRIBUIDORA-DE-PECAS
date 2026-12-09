@@ -74,6 +74,13 @@ function AnaliseLigacaoIA({ ligacaoId, soResumo }: { ligacaoId: number; soResumo
               <ul className="list-disc pl-5 text-dark-200 space-y-0.5">{a.pontosMelhorar.map((p, i) => <li key={i}>{p}</li>)}</ul>
             </div>
           )}
+          {a.fonteTranscricao === 'ia-gratis' && (
+            <p className="text-xs text-amber-300/90">
+              {soResumo
+                ? 'Feito pela IA grátis — pode ter erros em nomes, números e quem falou o quê. Na dúvida, ouça a gravação.'
+                : 'Feita em cima da transcrição grátis (pedida por vendedor), que costuma ter erros. Clique em "Avaliar de novo" para refazer com a transcrição boa.'}
+            </p>
+          )}
           {a.proximoPasso && (
             <p className="text-dark-200"><span className="text-sky-300 font-medium">Próximo passo: </span>{a.proximoPasso}</p>
           )}

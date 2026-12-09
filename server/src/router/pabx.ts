@@ -368,7 +368,8 @@ export const pabxRouter = router({
       // Vendedor também pode pedir (João, 2026-12-09) — mas só recebe o resumo, ver avaliacaoLigacao abaixo.
       const lig = await db.query.pabxLigacoesProcessadas.findFirst({ where: eq(pabxLigacoesProcessadas.id, input.ligacaoId) })
       if (!lig || !(await podeOuvirLigacao(ctx.user, ctx.empresaId, lig))) throw new Error('Sem permissão para essa ligação.')
-      await iniciarAvaliacao(input.ligacaoId, ctx.user.id)
+      // Vendedor: só modelos grátis (João, 2026-12-09).
+      await iniciarAvaliacao(input.ligacaoId, ctx.user.id, { gratis: ctx.user.role === 'vendor' && !ctx.user.superAdmin })
       return { ok: true }
     }),
 

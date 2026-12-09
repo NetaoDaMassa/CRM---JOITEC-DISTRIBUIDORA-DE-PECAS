@@ -18,6 +18,11 @@ import { baixarAudioGravacao } from './gravacaoAudio.js'
 const MODELO_TRANSCRICAO = () => process.env.OPENROUTER_MODEL_TRANSCRICAO || 'google/gemini-3.8-flash'
 const MODELO_AVALIACAO = () => process.env.OPENROUTER_MODEL_AVALIACAO || 'nvidia/nemotron-3-ultra-550b-a55b:free'
 const MODELO_AVALIACAO_RESERVA = 'anthropic/claude-haiku-5.5'
+// Resumo pedido por vendedor: só modelo grátis (João, 2026-12-09). A
+// transcrição grátis erra bastante (testado: troca palavras e quem falou) —
+// ele preferiu custo zero mesmo assim. Quando o gestor abre uma ligação
+// transcrita assim, a transcrição é refeita com o modelo pago.
+const MODELO_TRANSCRICAO_GRATIS = () => process.env.OPENROUTER_MODEL_TRANSCRICAO_GRATIS || 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free'
 
 const AvaliacaoSchema = z.object({
   nota: z.number().int().min(0).max(10),
@@ -53,7 +58,7 @@ async function chamarOpenRouter(model: string, content: unknown, extra: Record<s
   return texto
 }
 
-async function transcrever(links: string[], empresa: string, vendedor: string): Promise<string> {
+async function transcrever(links: string[], empresa: string, vendedor: string, gratis = false): Promise<string> {
   const partes: unknown[] = []
   for (const [i, link] of links.entries()) {
     const { audio, ext } = await baixarAudioGravacao(link)
@@ -68,6 +73,8 @@ async function transcrever(links: string[], empresa: string, vendedor: string): 
       'Trecho que não dá pra entender: [inaudível]. Música de espera, URA ou caixa postal: descreva entre colchetes. ' +
       'Responda só com a transcrição, sem comentários.',
   })
+  // O modelo grátis "pensa" até estourar o limite se o raciocínio ficar ligado.
+  if (gratis) return chamarOpenRouter(MODELO_TRANSCRICAO_GRATIS(), partes, { reasoning: { enabled: false } })
   return chamarOpenRouter(MODELO_TRANSCRICAO(), partes)
 }
 
@@ -91,12 +98,12 @@ function promptAvaliacao(transcricao: string, empresa: string, vendedor: string)
   )
 }
 
-async function avaliar(transcricao: string, empresa: string, vendedor: string): Promise<{ avaliacao: Avaliacao; modelo: string }> {
+async function avaliar(transcricao: string, empresa: string, vendedor: string, gratis = false): Promise<{ avaliacao: Avaliacao; modelo: string }> {
   const { $schema: _s, ...schema } = z.toJSONSchema(AvaliacaoSchema) as Record<string, unknown>
   const extra = { response_format: { type: 'json_schema', json_schema: { name: 'avaliacao', strict: true, schema } } }
   const prompt = promptAvaliacao(transcricao, empresa, vendedor)
   let ultimoErro: unknown
-  for (const modelo of [MODELO_AVALIACAO(), MODELO_AVALIACAO_RESERVA]) {
+  for (const modelo of gratis ? [MODELO_AVALIACAO()] : [MODELO_AVALIACAO(), MODELO_AVALIACAO_RESERVA]) {
     try {
       const texto = await chamarOpenRouter(modelo, prompt, extra)
       const json = JSON.parse(texto.slice(texto.indexOf('{'), texto.lastIndexOf('}') + 1))
@@ -106,13 +113,14 @@ async function avaliar(transcricao: string, empresa: string, vendedor: string): 
       console.error('[avaliacao-ligacao] avaliação falhou com', modelo, (e as Error).message)
     }
   }
+  if (gratis) throw new Error('A IA grátis está ocupada agora — tente de novo em 1 minuto.')
   throw ultimoErro instanceof Error ? ultimoErro : new Error('Não foi possível avaliar a ligação.')
 }
 
 // Ligação em andamento há mais que isso = processo morreu (ex: deploy no meio) — deixa refazer.
 const TRAVADA_MS = 10 * 60_000
 
-export async function iniciarAvaliacao(ligacaoId: number, userId: number): Promise<void> {
+export async function iniciarAvaliacao(ligacaoId: number, userId: number, opts: { gratis?: boolean } = {}): Promise<void> {
   if (!iaLigacaoDisponivel()) throw new Error('A IA não está configurada no servidor (falta a chave do OpenRouter).')
   const lig = await db.query.pabxLigacoesProcessadas.findFirst({ where: eq(pabxLigacoesProcessadas.id, ligacaoId) })
   if (!lig) throw new Error('Ligação não encontrada.')
@@ -129,14 +137,15 @@ export async function iniciarAvaliacao(ligacaoId: number, userId: number): Promi
     .values({ ligacaoId, ...zerado })
     .onConflictDoUpdate({ target: ligacaoAvaliacoes.ligacaoId, set: zerado })
 
-  void processar(ligacaoId, lig, links, transcricaoCentral)
+  void processar(ligacaoId, lig, links, transcricaoCentral, !!opts.gratis)
 }
 
 async function processar(
   ligacaoId: number,
   lig: typeof pabxLigacoesProcessadas.$inferSelect,
   links: string[],
-  transcricaoCentral: string
+  transcricaoCentral: string,
+  gratis: boolean
 ) {
   try {
     const [emp, vend] = await Promise.all([
@@ -147,14 +156,17 @@ async function processar(
     const nomeVendedor = vend?.name ?? 'o vendedor'
     // Reaproveita a transcrição já feita numa análise anterior (refazer só a avaliação sai de graça).
     const anterior = await db.query.ligacaoAvaliacoes.findFirst({ where: eq(ligacaoAvaliacoes.ligacaoId, ligacaoId), columns: { transcricao: true, fonteTranscricao: true } })
-    let transcricao = anterior?.transcricao ?? ''
-    let fonte = anterior?.fonteTranscricao ?? null
+    // Gestor não reaproveita a transcrição grátis (sai com erros) — refaz com o modelo pago.
+    const reaproveita = !!anterior?.transcricao && (gratis || anterior.fonteTranscricao !== 'ia-gratis')
+    let transcricao = reaproveita ? anterior!.transcricao! : ''
+    let fonte = reaproveita ? (anterior!.fonteTranscricao ?? null) : null
     if (!transcricao) {
       if (transcricaoCentral.length >= 40) [transcricao, fonte] = [transcricaoCentral, 'central']
+      else if (gratis) [transcricao, fonte] = [await transcrever(links, nomeEmpresa, nomeVendedor, true), 'ia-gratis']
       else [transcricao, fonte] = [await transcrever(links, nomeEmpresa, nomeVendedor), 'ia']
       await db.update(ligacaoAvaliacoes).set({ transcricao, fonteTranscricao: fonte, atualizadoEm: sql`(datetime('now'))` }).where(eq(ligacaoAvaliacoes.ligacaoId, ligacaoId))
     }
-    const { avaliacao, modelo } = await avaliar(transcricao, nomeEmpresa, nomeVendedor)
+    const { avaliacao, modelo } = await avaliar(transcricao, nomeEmpresa, nomeVendedor, gratis)
     await db
       .update(ligacaoAvaliacoes)
       .set({
@@ -164,7 +176,7 @@ async function processar(
         pontosFortes: JSON.stringify(avaliacao.pontosFortes.slice(0, 3)),
         pontosMelhorar: JSON.stringify(avaliacao.pontosMelhorar.slice(0, 3)),
         proximoPasso: avaliacao.proximoPasso,
-        modelo: fonte === 'ia' ? `${MODELO_TRANSCRICAO()} + ${modelo}` : modelo,
+        modelo: fonte === 'ia' ? `${MODELO_TRANSCRICAO()} + ${modelo}` : fonte === 'ia-gratis' ? `${MODELO_TRANSCRICAO_GRATIS()} + ${modelo}` : modelo,
         atualizadoEm: sql`(datetime('now'))`,
       })
       .where(eq(ligacaoAvaliacoes.ligacaoId, ligacaoId))
