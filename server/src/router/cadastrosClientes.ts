@@ -44,7 +44,8 @@ import {
   corrigirClienteSap,
   criarClienteSap,
   faltando,
-  procurarNoSap,
+  procurarNoSap as procurarNoSapPeloCampo,
+  buscarNoSapPorCodigo,
   situacaoNoSap,
   type DadosCadastro,
 } from '../lib/sapCadastroCliente.js'
@@ -155,6 +156,30 @@ function comHistorico(l: Linha, por: string, acao: string, detalhe?: string) {
 }
 
 const so = (s: string) => (s ?? '').replace(/\D/g, '')
+// Já existe no SAP com esse CNPJ/CPF? A busca do SAP olha só o campo
+// FederalTaxID, que fica vazio em cadastro antigo com o CNPJ só nas
+// identificações fiscais do endereço. Aí o CRM não achava, tentava criar e o
+// SAP recusava com "This CNPJ already exists, 'C0128xx'" — e esse código é o
+// que o SAP IA dar, não o cliente que existe (EGS COMERCIAL = C009788 ELEOIZA
+// HELENA GUMA SOARES ME, Yasmim, 2026-12-08). Segunda tentativa: algum cliente
+// do CRM (qualquer empresa) com esse documento e código do SAP, conferido lá.
+async function procurarNoSap(d: DadosCadastro): Promise<{ codigo: string; nome: string; tipo: string; ativo: boolean } | null> {
+  const achado = await procurarNoSapPeloCampo(d)
+  if (achado) return achado
+  const doc = so(d.pessoa === 'juridica' ? d.cnpj : d.cpf)
+  if (!doc) return null
+  const candidatos = await db
+    .selectDistinct({ codigo: clientes.codigo })
+    .from(clientes)
+    .where(and(d.pessoa === 'juridica' ? eq(clientes.cnpj, doc) : eq(clientes.cpf, doc), sql`${clientes.codigo} GLOB 'C[0-9][0-9][0-9][0-9]*'`))
+    .limit(5)
+  for (const c of candidatos) {
+    const b = await buscarNoSapPorCodigo(c.codigo.trim().toUpperCase())
+    if (b) return b
+  }
+  return null
+}
+
 const erroSap = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 600)
 
 // Tipos (sino "Cadastros" + aviso grande na tela): cadastro_para_aprovar

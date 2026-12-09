@@ -341,6 +341,18 @@ export async function procurarNoSap(d: DadosCadastro): Promise<{ codigo: string;
   })
 }
 
+// Um cadastro do SAP pelo código (pra conferir um código que o CRM já liga a
+// esse CNPJ/CPF — ver procurarNoSapOuCrm em router/cadastrosClientes.ts).
+export async function buscarNoSapPorCodigo(codigo: string): Promise<{ codigo: string; nome: string; tipo: string; ativo: boolean } | null> {
+  return comSessaoSap(async (sap) => {
+    const b = await sap
+      .get<{ CardCode: string; CardName: string; CardType: string; Valid: string; Frozen: string }>(`/BusinessPartners('${esc(codigo)}')?$select=CardCode,CardName,CardType,Valid,Frozen`)
+      .catch(() => null)
+    if (!b?.CardCode || b.CardType === 'cSupplier') return null
+    return { codigo: b.CardCode, nome: b.CardName, tipo: b.CardType === 'cLid' ? 'lead' : 'cliente', ativo: b.Valid === 'tYES' && b.Frozen !== 'tYES' }
+  })
+}
+
 // Cria o cliente INATIVO no SAP. Devolve o código (C0xxxxx).
 export async function criarClienteSap(d: DadosCadastro, vendedorSap: number | null, formas: string[]): Promise<string> {
   return comSessaoSap(async (sap) => {
