@@ -5,14 +5,16 @@ import { useAuth } from '../../contexts/AuthContext'
 // "Analisar ligação" (João, 2026-11-23): a IA transcreve a gravação e dá
 // nota + o que foi bem + o que melhorar. Servidor: lib/avaliacaoLigacao.ts.
 // Só consulta quando a pessoa clica (não pesa nas listas com muitas gravações).
-// Só gestores veem (admin/gestor/superAdmin) — João, 2026-11-23.
+// Gestor (admin/gestor/superAdmin) vê a análise completa; vendedor vê só o
+// "Resumo da ligação" (resumo + próximo passo + transcrição) — João, 2026-12-09.
+// O servidor é quem esconde a nota/pontos do vendedor.
 export default function AnaliseLigacao({ ligacaoId }: { ligacaoId: number }) {
   const { user } = useAuth()
-  if (!user || (user.role === 'vendor' && !user.superAdmin)) return null
-  return <AnaliseLigacaoGestor ligacaoId={ligacaoId} />
+  if (!user) return null
+  return <AnaliseLigacaoIA ligacaoId={ligacaoId} soResumo={user.role === 'vendor' && !user.superAdmin} />
 }
 
-function AnaliseLigacaoGestor({ ligacaoId }: { ligacaoId: number }) {
+function AnaliseLigacaoIA({ ligacaoId, soResumo }: { ligacaoId: number; soResumo: boolean }) {
   const [aberta, setAberta] = useState(false)
   const [verTranscricao, setVerTranscricao] = useState(false)
   const utils = trpc.useUtils()
@@ -31,7 +33,7 @@ function AnaliseLigacaoGestor({ ligacaoId }: { ligacaoId: number }) {
   if (!aberta)
     return (
       <button type="button" onClick={(e) => (e.stopPropagation(), abrir())} className="text-gold-400 hover:underline text-sm">
-        ✨ Análise da IA
+        {soResumo ? '📝 Resumo da ligação' : '✨ Análise da IA'}
       </button>
     )
 
@@ -42,11 +44,11 @@ function AnaliseLigacaoGestor({ ligacaoId }: { ligacaoId: number }) {
   return (
     <div onClick={(e) => e.stopPropagation()} className="rounded-lg border border-dark-600 bg-dark-800/60 p-3 space-y-2 text-sm max-w-2xl">
       <div className="flex items-center justify-between gap-2">
-        <span className="font-medium text-dark-100">✨ Análise da IA</span>
+        <span className="font-medium text-dark-100">{soResumo ? '📝 Resumo da ligação' : '✨ Análise da IA'}</span>
         <button type="button" onClick={() => setAberta(false)} className="text-xs text-dark-400 hover:underline">fechar</button>
       </div>
       {data && !data.disponivel && <p className="text-dark-300">A IA não está configurada no servidor.</p>}
-      {processando && <p className="text-dark-300">Ouvindo a ligação e avaliando… leva uns 20–40 segundos.</p>}
+      {processando && <p className="text-dark-300">{soResumo ? 'Ouvindo a ligação e resumindo…' : 'Ouvindo a ligação e avaliando…'} leva uns 20–40 segundos.</p>}
       {analisar.error && <p className="text-red-300">{analisar.error.message}</p>}
       {a?.status === 'erro' && !processando && (
         <div className="space-y-1">
@@ -57,7 +59,7 @@ function AnaliseLigacaoGestor({ ligacaoId }: { ligacaoId: number }) {
       {a?.status === 'pronta' && !processando && (
         <div className="space-y-2">
           <div className="flex items-start gap-3">
-            <span className={`shrink-0 rounded-md px-2 py-1 text-lg font-bold ${corNota(a.nota ?? 0)}`}>{a.nota}/10</span>
+            {a.nota != null && <span className={`shrink-0 rounded-md px-2 py-1 text-lg font-bold ${corNota(a.nota)}`}>{a.nota}/10</span>}
             <p className="text-dark-200">{a.resumo}</p>
           </div>
           {a.pontosFortes.length > 0 && (
@@ -79,7 +81,7 @@ function AnaliseLigacaoGestor({ ligacaoId }: { ligacaoId: number }) {
             <button type="button" onClick={() => setVerTranscricao((v) => !v)} className="text-gold-400 hover:underline">
               {verTranscricao ? 'Esconder transcrição' : 'Ver transcrição'}
             </button>
-            <button type="button" onClick={() => analisar.mutate({ ligacaoId })} className="text-dark-400 hover:underline">Avaliar de novo</button>
+            <button type="button" onClick={() => analisar.mutate({ ligacaoId })} className="text-dark-400 hover:underline">{soResumo ? 'Resumir de novo' : 'Avaliar de novo'}</button>
           </div>
           {verTranscricao && <p className="whitespace-pre-wrap text-dark-300 text-xs border-t border-dark-600 pt-2">{a.transcricao}</p>}
         </div>
