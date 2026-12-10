@@ -13,6 +13,7 @@ import { trpc } from '../lib/trpc'
 import { useAtualizarAoGravarLigacao } from './ui/ContatoButtons'
 import MetaLigacoesHoje from './MetaLigacoesHoje'
 import AlertaBalcao from './AlertaBalcao'
+import RecadoPopup from './RecadoPopup'
 
 // Cor de destaque de cada empresa (design novo, teste) — ver
 // html[data-empresa] no index.css. Fica no <html> pra valer no app todo.
@@ -130,6 +131,7 @@ export default function Layout() {
         <BolhasSemResposta />
         <LembretesCompromisso />
         <AlertaBalcao />
+        <RecadoPopup />
         <MenuCelular abrirMenu={() => setMenuAberto(true)} />
         <BuscaRapida />
       </div>

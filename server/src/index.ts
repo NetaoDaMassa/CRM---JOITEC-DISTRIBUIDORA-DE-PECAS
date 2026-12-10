@@ -4,6 +4,7 @@ import cors from 'cors'
 import path from 'path'
 import fs from 'fs'
 import multer from 'multer'
+import { podeDarRecado } from './router/recados.js'
 import { randomUUID } from 'crypto'
 import { createExpressMiddleware } from '@trpc/server/adapters/express'
 import { config } from 'dotenv'
@@ -340,6 +341,32 @@ app.post('/upload/garantia-anexo', uploadGarantia.single('file'), async (req, re
   if (!req.file) return res.status(400).json({ error: 'Nenhum arquivo enviado ou tipo não permitido' })
   res.json({ path: `/uploads/${req.file.filename}`, nome: corrigirNomeArquivo(req.file.originalname), tipo: req.file.mimetype, tamanho: req.file.size })
 })
+
+// Imagens dos Recados — só quem pode dar recado. A extensão vem do tipo da
+// imagem (não do nome enviado), porque /uploads é servido sem login.
+const EXT_IMAGEM_RECADO: Record<string, string> = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif' }
+const uploadRecado = multer({
+  storage: multer.diskStorage({
+    destination: UPLOADS_DIR,
+    filename: (req, file, cb) => cb(null, `recado-${randomUUID()}${EXT_IMAGEM_RECADO[file.mimetype]}`),
+  }),
+  limits: { fileSize: 15 * 1024 * 1024, files: 1 },
+  fileFilter: (req, file, cb) => cb(null, file.mimetype in EXT_IMAGEM_RECADO),
+})
+app.post(
+  '/upload/recado-imagem',
+  async (req, res, next) => {
+    const user = authenticate(req)
+    if (!user) return res.status(401).json({ error: 'Não autenticado' })
+    if (!(await podeDarRecado(user))) return res.status(403).json({ error: 'Sem permissão para dar recados' })
+    next()
+  },
+  uploadRecado.single('file'),
+  (req, res) => {
+    if (!req.file) return res.status(400).json({ error: 'Envie uma imagem (JPG, PNG, WEBP ou GIF)' })
+    res.json({ path: `/uploads/${req.file.filename}`, nome: corrigirNomeArquivo(req.file.originalname) })
+  }
+)
 
 // Anexos de Propostas (PDF da proposta, dados cadastrais etc.) — mesmo
 // padrão de ordem-anexo.

@@ -70,7 +70,7 @@ export async function backfillPermissoesVendedor() {
   })
   if (vendedores.length === 0) return
 
-  const featuresParaPreservar = FEATURES_VENDEDOR.filter((f) => f !== 'banco_clientes')
+  const featuresParaPreservar = FEATURES_VENDEDOR.filter((f) => f !== 'banco_clientes' && f !== 'dar_recados')
   const linhas = vendedores.flatMap((v) => featuresParaPreservar.map((feature) => ({ userId: v.id, feature })))
   await db.insert(permissoesAdmin).values(linhas)
   console.log(`[permissoes] backfill da Sidebar do vendedor aplicado a ${vendedores.length} vendedor(es)`)

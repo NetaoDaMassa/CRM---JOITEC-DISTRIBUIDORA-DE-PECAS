@@ -243,6 +243,8 @@ export const FEATURES_ADMIN = [
   // Pedido do João, 2026-10-02: quer escolher pessoa por pessoa antes de
   // mandar pra produção.
   'chat',
+  // Dar recados (João, 2026-12-10) — receber/ver recado é de todo mundo.
+  'dar_recados',
 ] as const
 
 // "Arquivos/Mídia" (Marketing) NÃO tem chave aqui de propósito — é liberado
@@ -325,6 +327,8 @@ export const FEATURES_VENDEDOR = [
   'importacoes_aprovar',
   // Chat Grupo Odin — mesma chave de FEATURES_ADMIN acima.
   'chat',
+  // Dar recados (João, 2026-12-10) — receber/ver recado é de todo mundo.
+  'dar_recados',
 ] as const
 
 // Abas de dentro de Relatórios — controle mais fino que o 'relatorios' acima

@@ -949,6 +949,35 @@ export const pabxLigacoesProcessadas = sqliteTable('pabx_ligacoes_processadas', 
   userDataIdx: index('idx_pabx_ligacoes_user_data').on(t.userId, t.dataHora),
 }))
 
+// Recados (João, 2026-12-10) — ver router/recados.ts. `imagens` = JSON
+// [{path,nome}]. Nome/empresa de quem recebeu ficam gravados no envio pra o
+// histórico de "quem viu" não depender da conta continuar existindo.
+export const recados = sqliteTable('recados', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  autorId: integer('autor_id').references(() => users.id, { onDelete: 'set null' }),
+  autorNome: text('autor_nome').notNull(),
+  titulo: text('titulo').notNull(),
+  mensagem: text('mensagem').notNull().default(''),
+  imagens: text('imagens').notNull().default('[]'),
+  alvo: text('alvo', { enum: ['todas', 'empresas', 'pessoas'] }).notNull(),
+  alvoDescricao: text('alvo_descricao').notNull(),
+  retiradoEm: text('retirado_em'),
+  retiradoPorNome: text('retirado_por_nome'),
+  createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
+})
+
+export const recadoDestinatarios = sqliteTable('recado_destinatarios', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  recadoId: integer('recado_id').notNull().references(() => recados.id, { onDelete: 'cascade' }),
+  userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+  userNome: text('user_nome').notNull(),
+  empresaNome: text('empresa_nome').notNull(),
+  vistoEm: text('visto_em'),
+}, (t) => ({
+  uq: uniqueIndex('uq_recado_destinatario').on(t.recadoId, t.userId),
+  userIdx: index('idx_recado_destinatarios_user').on(t.userId, t.vistoEm),
+}))
+
 // "Analisar ligação" (João, 2026-11-23): transcrição + avaliação por IA de
 // uma gravação (lib/avaliacaoLigacao.ts). Uma por ligação; refazer
 // sobrescreve. pontosFortes/pontosMelhorar = JSON (lista de textos).

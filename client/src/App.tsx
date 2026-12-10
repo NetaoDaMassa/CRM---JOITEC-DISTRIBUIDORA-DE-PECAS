@@ -60,6 +60,7 @@ import HistoricoSap from './pages/admin/HistoricoSap'
 import AutomacaoLeads from './pages/admin/AutomacaoLeads'
 import WhatsappCaptura from './pages/admin/WhatsappCaptura'
 import Demandas from './pages/Demandas'
+import Recados from './pages/Recados'
 import Boletos from './pages/admin/Boletos'
 import Negociacoes from './pages/admin/Negociacoes'
 
@@ -335,6 +336,7 @@ export default function App() {
           {/* Admin routes */}
           <Route path="admin" element={<AdminGuard><InicioAdmin /></AdminGuard>} />
           <Route path="admin/kanban" element={<AdminGuard><FeatureGuard feature="kanban"><AdminKanban /></FeatureGuard></AdminGuard>} />
+          <Route path="admin/recados" element={<AdminGuard><Recados /></AdminGuard>} />
           <Route path="admin/demandas" element={<AdminGuard><FeatureGuard feature="demandas"><Demandas /></FeatureGuard></AdminGuard>} />
           <Route path="admin/calendario" element={<AdminGuard><FeatureGuard feature="agenda"><AdminCalendario /></FeatureGuard></AdminGuard>} />
           <Route path="admin/minha-agenda" element={<AdminGuard><MinhaAgenda /></AdminGuard>} />
@@ -460,6 +462,7 @@ export default function App() {
           <Route path="vendedor/ligacoes" element={<LigacoesPabx />} />
           <Route path="vendedor/servicos" element={<Servicos />} />
           <Route path="vendedor/demandas" element={<Demandas />} />
+          <Route path="vendedor/recados" element={<Recados />} />
           <Route path="vendedor/clientes" element={<Clientes />} />
           <Route path="vendedor/boletos-carteira" element={<BoletosCarteira />} />
           <Route path="vendedor/conferencia-sap" element={<ConferenciaSap />} />

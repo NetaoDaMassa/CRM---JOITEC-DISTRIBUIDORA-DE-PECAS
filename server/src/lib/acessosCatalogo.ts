@@ -162,6 +162,7 @@ export const CATALOGO: ItemCatalogo[] = [
   { id: 'painel_ecommerce', area: 'Painéis de TV', nome: 'Painel de TV E-commerce', dica: 'Gerencia = muda as metas, as fotos e de quem é cada conta', niveis: { 1: ['painel_ecommerce'], 3: ['painel_ecommerce_config'] } },
 
   // Configurações
+  { id: 'dar_recados', area: 'Configurações', nome: 'Dar recados', dica: 'Manda recado que aparece na tela de pessoas, empresas ou do grupo todo', niveis: { 2: ['dar_recados'] } },
   { id: 'usuarios', area: 'Configurações', nome: 'Vendedores (usuários da empresa)', niveis: { 3: ['usuarios'] } },
   { id: 'configuracoes', area: 'Configurações', nome: 'Configurações', niveis: { 3: ['configuracoes'] } },
   { id: 'lixeira', area: 'Configurações', nome: 'Lixeira', niveis: { 3: ['lixeira'] } },

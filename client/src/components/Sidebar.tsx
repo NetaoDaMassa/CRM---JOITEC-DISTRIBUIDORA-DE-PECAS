@@ -57,7 +57,7 @@ const EMPRESAS_ANALYTICS_MARKETING = ['joitec', 'odin-tubos', 'odin-compressores
 // 'boletos_carteira' (2026-10-30): cada vendedor só vê os boletos dos
 // próprios clientes, então fica liberado pra todos (Joitec e Odin Tubos).
 // 'conferencia_sap' (2026-10-30): idem — o vendedor só vê as próprias vendas.
-export const FEATURES_SEMPRE_LIBERADAS = new Set(['minha_agenda', 'demandas', 'arquivos', 'boletos_carteira', 'conferencia_sap', 'chat', 'minhas_ligacoes', 'servicos'])
+export const FEATURES_SEMPRE_LIBERADAS = new Set(['minha_agenda', 'demandas', 'arquivos', 'boletos_carteira', 'conferencia_sap', 'chat', 'minhas_ligacoes', 'servicos', 'recados'])
 // Piloto do financeiro (2026-11-16): o item com essa chave aparece só pra
 // quem está no piloto (Piloto do financeiro, superAdmin edita).
 const FEATURES_DO_PILOTO = new Set(['pedir_link_pagamento'])
@@ -95,6 +95,7 @@ export const ADMIN_LINKS = [
   // SLUGS_SERVICOS em server/src/lib/servicos.ts).
   { to: '/admin/servicos', label: 'Serviços', icon: HardHat, somenteEmpresas: ['compretec-loja-fisica'], feature: 'servicos' },
   { to: '/admin/demandas', label: 'Demandas', icon: ClipboardList, feature: 'demandas' },
+  { to: '/admin/recados', label: 'Recados', icon: Megaphone, feature: 'recados' },
   { to: '/admin/pos-venda', label: 'Fila de Pós-venda', icon: Wrench, somenteEmpresa: SO_ODIN_COMPRESSORES, feature: 'pos_venda' },
   // Agenda pessoal + salas (João, 2026-12-07) — liberado pra todos.
   { to: '/admin/minha-agenda', label: 'Minha agenda', icon: CalendarDays, feature: 'minha_agenda' },
@@ -273,6 +274,7 @@ export const VENDOR_LINKS = [
   // SLUGS_SERVICOS em server/src/lib/servicos.ts).
   { to: '/vendedor/servicos', label: 'Serviços', icon: HardHat, somenteEmpresas: ['compretec-loja-fisica'], feature: 'servicos' },
   { to: '/vendedor/demandas', label: 'Demandas', icon: ClipboardList, feature: 'demandas' },
+  { to: '/vendedor/recados', label: 'Recados', icon: Megaphone, feature: 'recados' },
   // Minha agenda pra todos (João, 2026-12-07) — antes dependia de 'agenda'.
   { to: '/vendedor/calendario', label: 'Minha agenda', icon: CalendarDays, feature: 'minha_agenda' },
   { to: '/vendedor/salas-reuniao', label: 'Salas de reunião', icon: DoorOpen, feature: 'minha_agenda' },
@@ -369,6 +371,7 @@ export const EXTRAS_CATALOGO: { to: string; label: string }[] = [
 // transferir/excluir dependem do que foi liberado.
 const GESTOR_LINKS: { to: string; label: string; icon: LucideIcon; end?: boolean }[] = [
   { to: '/vendedor/leads', label: 'Leads', icon: UserPlus },
+  { to: '/vendedor/recados', label: 'Recados', icon: Megaphone },
   // Gestor sempre pode pedir compra (comprasProcesso.ts libera o papel).
   { to: '/vendedor/compras-solicitar', label: 'Solicitar compra', icon: ShoppingBag },
 ]
