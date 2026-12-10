@@ -27,6 +27,8 @@ function formatarMoeda(v: number | null | undefined): string {
 }
 
 const STATUS_LABEL: Record<string, string> = { pendente: 'Pendente', liberado: 'Liberado', negado: 'Negado' }
+// Confirmar pagamento usa as mesmas situações com outro nome.
+const STATUS_PAGAMENTO: Record<string, string> = { pendente: 'Conferindo', liberado: 'Confirmado', negado: 'Golpe' }
 const STATUS_COR: Record<string, string> = {
   pendente: 'text-amber-400 bg-amber-900/20 border-amber-700/40',
   liberado: 'text-green-400 bg-green-900/20 border-green-700/40',
@@ -142,10 +144,11 @@ function FormularioNovaSolicitacao() {
   const [cnpj, setCnpj] = useState('')
   const [nomeEmpresa, setNomeEmpresa] = useState('')
   const soCnpj = podeSoCnpj && semCadastro
-  const [tipo, setTipo] = useState<'consulta' | 'limite'>('consulta')
+  const [tipo, setTipo] = useState<'consulta' | 'limite' | 'pagamento'>('consulta')
   const [tipoConsulta, setTipoConsulta] = useState<'geral' | 'limpo'>('geral')
   const [cliente, setCliente] = useState<{ id: number; razaoSocial: string } | null>(null)
   const [valorPedido, setValorPedido] = useState('')
+  const [valorPagamento, setValorPagamento] = useState('')
   const [informacoesFiscais, setInformacoesFiscais] = useState('')
   const [observacoes, setObservacoes] = useState('')
   const [clienteBalcao, setClienteBalcao] = useState(false)
@@ -174,12 +177,14 @@ function FormularioNovaSolicitacao() {
       setCnpj('')
       setNomeEmpresa('')
       setValorPedido('')
+      setValorPagamento('')
       setInformacoesFiscais('')
       setObservacoes('')
       setClienteBalcao(false)
       setAnexos([])
       setPedidoPropostaId(null)
       utils.solicitacaoCredito.meusPedidos.invalidate()
+      utils.solicitacaoCredito.pedidosDaEmpresa.invalidate()
       utils.pedidosCreditoProposta.fila.invalidate()
     },
     onError: (e) => toast.error(e.message),
@@ -207,6 +212,8 @@ function FormularioNovaSolicitacao() {
     } else if (!cliente) return toast.error('Escolha o cliente')
     const pedidoNumero = tipo === 'limite' && valorPedido ? parseValorBr(valorPedido) : undefined
     if (tipo === 'limite' && valorPedido && !pedidoNumero) return toast.error('Valor do pedido inválido')
+    const pagamentoNumero = tipo === 'pagamento' ? parseValorBr(valorPagamento) : undefined
+    if (tipo === 'pagamento' && !(pagamentoNumero && pagamentoNumero > 0)) return toast.error('Informe o valor do pagamento')
     criarMut.mutate({
       clienteId: soCnpj ? undefined : cliente!.id,
       cnpjAvulso: soCnpj ? cnpj : undefined,
@@ -214,7 +221,8 @@ function FormularioNovaSolicitacao() {
       tipo,
       tipoConsulta: tipo === 'consulta' ? tipoConsulta : undefined,
       valorPedido: pedidoNumero,
-      informacoesFiscais: informacoesFiscais.trim() || undefined,
+      valorSolicitado: pagamentoNumero ?? undefined,
+      informacoesFiscais: tipo === 'pagamento' ? undefined : informacoesFiscais.trim() || undefined,
       observacoes: observacoes.trim() || undefined,
       anexos: anexos.length ? anexos : undefined,
       clienteBalcao,
@@ -249,18 +257,24 @@ function FormularioNovaSolicitacao() {
 
       <div>
         <p className="text-sm text-dark-200 font-medium mb-1.5">O que você precisa?</p>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button variant={tipo === 'consulta' ? 'primary' : 'secondary'} size="sm" onClick={() => setTipo('consulta')}>
             Consulta
           </Button>
           <Button variant={tipo === 'limite' ? 'primary' : 'secondary'} size="sm" onClick={() => setTipo('limite')}>
             Limite de crédito
           </Button>
+          <Button variant={tipo === 'pagamento' ? 'primary' : 'secondary'} size="sm" onClick={() => { setTipo('pagamento'); setPedidoPropostaId(null) }}>
+            Confirmar pagamento
+          </Button>
         </div>
       </div>
 
       {tipo === 'consulta' && (
         <p className="text-xs text-dark-400">O financeiro responde primeiro se o cliente está limpo no Serasa (com a data da consulta) e o limite.</p>
+      )}
+      {tipo === 'pagamento' && (
+        <p className="text-xs text-dark-400">O financeiro confere se o dinheiro caiu na conta. Não precisa gerar pedido: fica ligado ao cliente. Espere a confirmação antes de entregar.</p>
       )}
       {false && (
         <div>
@@ -318,13 +332,19 @@ function FormularioNovaSolicitacao() {
         </div>
       )}
 
-      <Textarea
+      {tipo === 'pagamento' && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <Input label="Valor do pagamento *" value={valorPagamento} onChange={(e) => setValorPagamento(e.target.value)} placeholder="R$ 0,00" inputMode="decimal" />
+        </div>
+      )}
+
+      {tipo !== 'pagamento' && <Textarea
         label="Informações fiscais (opcional)"
         placeholder="CNPJ, IE, situação fiscal, limite já usado, etc."
         rows={2}
         value={informacoesFiscais}
         onChange={(e) => setInformacoesFiscais(e.target.value)}
-      />
+      />}
       <Textarea
         label="Observações (opcional)"
         placeholder="Contexto da negociação, urgência, o que o cliente pediu..."
@@ -341,7 +361,7 @@ function FormularioNovaSolicitacao() {
       </label>
 
       <div className="space-y-2">
-        <p className="text-sm text-dark-200 font-medium">Anexos (print, comprovante, áudio, vídeo...)</p>
+        <p className="text-sm text-dark-200 font-medium">{tipo === 'pagamento' ? 'Comprovante do pagamento (foto, print ou PDF)' : 'Anexos (print, comprovante, áudio, vídeo...)'}</p>
         <div className="flex items-center gap-2 flex-wrap">
           {anexos.map((a, i) => (
             <span key={i} className="flex items-center gap-1 text-xs bg-dark-700 border border-dark-600 rounded-full px-2 py-1 text-dark-200">
@@ -365,12 +385,13 @@ function FormularioNovaSolicitacao() {
   )
 }
 
-const TIPO_LABEL: Record<string, string> = { consulta: 'Consulta', limite: 'Limite de crédito' }
+const TIPO_LABEL: Record<string, string> = { consulta: 'Consulta', limite: 'Limite de crédito', pagamento: 'Confirmar pagamento' }
 const TIPO_CONSULTA_LABEL: Record<string, string> = { geral: 'Consulta geral', limpo: 'Só verificar se está limpo' }
 
 type Solicitacao = {
   id: number
   clienteId: number | null
+  vendedorNome: string
   clienteNome: string
   clienteCodigo: string
   tipo: string
@@ -391,7 +412,8 @@ type Solicitacao = {
   anexos: { id: number; origem: string; urlArquivo: string; nomeArquivo: string }[]
 }
 
-function LinhaSolicitacao({ s }: { s: Solicitacao }) {
+function LinhaSolicitacao({ s, mostrarVendedor }: { s: Solicitacao; mostrarVendedor?: boolean }) {
+  const ehPagamento = s.tipo === 'pagamento'
   const { user } = useAuth()
   const [aberto, setAberto] = useState(false)
   const anexosVendedor = s.anexos.filter((a) => a.origem === 'vendedor')
@@ -408,6 +430,7 @@ function LinhaSolicitacao({ s }: { s: Solicitacao }) {
           <p className="text-xs text-dark-500">
             {s.tipo === 'consulta' && s.tipoConsulta ? TIPO_CONSULTA_LABEL[s.tipoConsulta] : TIPO_LABEL[s.tipo]} · Cód. {s.clienteCodigo} ·{' '}
             {formatDateTime(s.createdAt)}
+            {mostrarVendedor && <> · pedido de {s.vendedorNome}</>}
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -418,7 +441,13 @@ function LinhaSolicitacao({ s }: { s: Solicitacao }) {
               <span className="block text-base font-bold text-green-400">{formatarMoeda(s.valorLiberado)}</span>
             </span>
           )}
-          <Badge className={STATUS_COR[s.status]}>{STATUS_LABEL[s.status]}</Badge>
+          {ehPagamento && s.valorSolicitado != null && (
+            <span className="text-right leading-tight">
+              <span className="block text-[10px] uppercase tracking-wide text-dark-500">{s.status === 'negado' ? 'valor perdido' : s.status === 'liberado' ? 'valor recebido' : 'valor a confirmar'}</span>
+              <span className={`block text-base font-bold ${s.status === 'negado' ? 'text-red-400' : s.status === 'liberado' ? 'text-green-400' : 'text-amber-400'}`}>{formatarMoeda(s.valorSolicitado)}</span>
+            </span>
+          )}
+          <Badge className={STATUS_COR[s.status]}>{(ehPagamento ? STATUS_PAGAMENTO : STATUS_LABEL)[s.status]}</Badge>
           {aberto ? <ChevronUp size={16} className="text-dark-500" /> : <ChevronDown size={16} className="text-dark-500" />}
         </div>
       </button>
@@ -454,7 +483,9 @@ function LinhaSolicitacao({ s }: { s: Solicitacao }) {
           {s.status !== 'pendente' && (
             <div className="bg-dark-900/60 rounded-lg p-3 space-y-2 border border-dark-700">
               <p className="text-xs text-dark-500 uppercase tracking-wide">Resposta do Financeiro</p>
-              {s.status === 'liberado' &&
+              {ehPagamento && s.status === 'liberado' && <p className="text-green-400 font-medium">Pagamento confirmado — {formatarMoeda(s.valorSolicitado)}</p>}
+              {ehPagamento && s.status === 'negado' && <p className="text-red-400 font-medium">Golpe — {formatarMoeda(s.valorSolicitado)} perdido</p>}
+              {!ehPagamento && s.status === 'liberado' &&
                 (s.tipo === 'consulta' && s.tipoConsulta === 'limpo' ? (
                   <p className="text-green-400 font-medium">Cliente está limpo</p>
                 ) : (
@@ -463,7 +494,7 @@ function LinhaSolicitacao({ s }: { s: Solicitacao }) {
                     <p className="text-[11px] text-dark-500">Valor de limite de crédito do cliente</p>
                   </div>
                 ))}
-              {s.status === 'negado' && (
+              {!ehPagamento && s.status === 'negado' && (
                 <p className="text-red-400 font-medium">
                   {s.tipo === 'consulta' && s.tipoConsulta === 'limpo' ? 'Cliente não está limpo' : 'Negado'}
                 </p>
@@ -588,7 +619,13 @@ function PesquisarCliente() {
 }
 
 export default function SolicitacaoCredito() {
-  const { data: pedidos, isLoading } = trpc.solicitacaoCredito.meusPedidos.useQuery()
+  const { data: meus, isLoading: carregandoMeus } = trpc.solicitacaoCredito.meusPedidos.useQuery()
+  // Gestor com a permissão vê também as consultas de toda a empresa (só leitura).
+  const { data: daEmpresa } = trpc.solicitacaoCredito.pedidosDaEmpresa.useQuery()
+  const [verEmpresa, setVerEmpresa] = useState(true)
+  const mostraEmpresa = !!daEmpresa && verEmpresa
+  const pedidos = mostraEmpresa ? daEmpresa : meus
+  const isLoading = carregandoMeus
 
   return (
     <div className="p-6 max-w-3xl space-y-4">
@@ -608,7 +645,7 @@ export default function SolicitacaoCredito() {
             <b>Pesquise antes:</b> na caixa "Antes de pedir", digite o código, o CNPJ/CPF ou o nome do cliente. Se ele foi consultado há pouco tempo ou já tem pedido esperando, não precisa mandar de novo.
           </>,
           <>
-            Em <b>Nova solicitação</b>, escolha <b>Consulta</b> (o financeiro diz se o cliente está limpo no Serasa e qual o limite) ou <b>Limite de crédito</b> (quando precisa de limite para um pedido; informe o valor do pedido).
+            Em <b>Nova solicitação</b>, escolha <b>Consulta</b> (o financeiro diz se o cliente está limpo no Serasa e qual o limite) ou <b>Limite de crédito</b> (quando precisa de limite para um pedido; informe o valor do pedido). Para o financeiro conferir um pagamento antes do pedido, use <b>Confirmar pagamento</b>.
           </>,
           <>
             Escolha o <b>cliente da sua carteira</b>. Se quiser, preencha informações fiscais e observações e anexe prints ou documentos.
@@ -638,11 +675,22 @@ export default function SolicitacaoCredito() {
 
       <FormularioNovaSolicitacao />
 
+      {daEmpresa && (
+        <div className="flex gap-2">
+          <Button size="sm" variant={mostraEmpresa ? 'primary' : 'secondary'} onClick={() => setVerEmpresa(true)}>
+            Consultas da empresa
+          </Button>
+          <Button size="sm" variant={!mostraEmpresa ? 'primary' : 'secondary'} onClick={() => setVerEmpresa(false)}>
+            Só as minhas
+          </Button>
+        </div>
+      )}
+
       <div className="bg-dark-800 border border-dark-600 rounded-2xl divide-y divide-dark-700">
         {isLoading && <p className="p-4 text-dark-400 text-sm">Carregando...</p>}
         {!isLoading && !pedidos?.length && <p className="p-4 text-dark-400 text-sm">Nenhuma solicitação ainda.</p>}
         {pedidos?.map((s) => (
-          <LinhaSolicitacao key={s.id} s={s as Solicitacao} />
+          <LinhaSolicitacao key={s.id} s={s as Solicitacao} mostrarVendedor={mostraEmpresa} />
         ))}
       </div>
     </div>

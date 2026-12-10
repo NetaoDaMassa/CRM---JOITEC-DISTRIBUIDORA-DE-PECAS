@@ -45,7 +45,8 @@ export default function CreditoRespostaPopup({ items }: { items: Aviso[] | undef
 
   if (!atual) return null
   const pix = atual.type === 'pix_comprovante'
-  const liberado = atual.type === 'credito_resposta_liberado'
+  const pagamento = atual.type.startsWith('credito_resposta_pagamento_')
+  const liberado = atual.type === 'credito_resposta_liberado' || atual.type === 'credito_resposta_pagamento_ok'
   const cor = pix ? 'amber' : liberado ? 'green' : 'red'
 
   function fechar(abrir: boolean) {
@@ -83,7 +84,7 @@ export default function CreditoRespostaPopup({ items }: { items: Aviso[] | undef
             <BadgeDollarSign className="w-12 h-12 [@media(min-height:760px)]:w-16 [@media(min-height:760px)]:h-16" strokeWidth={1.6} />
           )}
         </div>
-        <p className={`mt-4 [@media(min-height:760px)]:mt-6 text-3xl md:text-4xl font-extrabold ${cor === 'amber' ? 'text-amber-300' : liberado ? 'text-green-400' : 'text-red-400'}`}>{pix ? 'ANEXE O COMPROVANTE DO PIX' : liberado ? 'LIBERADO' : 'NEGADO'}</p>
+        <p className={`mt-4 [@media(min-height:760px)]:mt-6 text-3xl md:text-4xl font-extrabold ${cor === 'amber' ? 'text-amber-300' : liberado ? 'text-green-400' : 'text-red-400'}`}>{pix ? 'ANEXE O COMPROVANTE DO PIX' : pagamento ? (liberado ? 'PAGAMENTO CONFIRMADO' : 'GOLPE') : liberado ? 'LIBERADO' : 'NEGADO'}</p>
         <p className="mt-3 text-base font-semibold text-dark-50">{atual.title}</p>
         <p className="mt-2 text-sm text-dark-300">{atual.message}</p>
         {pix && (

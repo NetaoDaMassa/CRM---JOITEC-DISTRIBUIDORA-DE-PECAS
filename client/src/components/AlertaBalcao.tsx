@@ -150,7 +150,7 @@ export default function AlertaBalcao() {
         {data?.credito.map((c) => (
           <li key={`c${c.id}`} className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
             <span className="min-w-0">
-              <b>🔎 {c.tipo === 'limite' ? 'Pedido de limite' : 'Consulta de crédito'}</b> · {c.cliente}
+              <b>🔎 {c.tipo === 'pagamento' ? 'Confirmar pagamento' : c.tipo === 'limite' ? 'Pedido de limite' : 'Consulta de crédito'}</b> · {c.cliente}
               <span className="block text-[11px] text-red-100">
                 {c.empresa} · 👤 {c.vendedor}
               </span>

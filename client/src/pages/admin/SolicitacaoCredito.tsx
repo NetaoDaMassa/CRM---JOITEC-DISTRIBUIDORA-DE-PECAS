@@ -20,12 +20,14 @@ function formatarMoeda(v: number | null | undefined): string {
 }
 
 const STATUS_LABEL: Record<string, string> = { pendente: 'Pendente', liberado: 'Liberado', negado: 'Negado' }
+const STATUS_PAGAMENTO: Record<string, string> = { pendente: 'A conferir', liberado: 'Confirmado', negado: 'Golpe' }
+const rotuloStatus = (tipo: string, status: string) => (tipo === 'pagamento' ? STATUS_PAGAMENTO : STATUS_LABEL)[status]
 const STATUS_COR: Record<string, string> = {
   pendente: 'text-amber-400 bg-amber-900/20 border-amber-700/40',
   liberado: 'text-green-400 bg-green-900/20 border-green-700/40',
   negado: 'text-red-400 bg-red-900/20 border-red-700/40',
 }
-const TIPO_LABEL: Record<string, string> = { consulta: 'Consulta', limite: 'Limite de crédito' }
+const TIPO_LABEL: Record<string, string> = { consulta: 'Consulta', limite: 'Limite de crédito', pagamento: 'Confirmar pagamento' }
 export const QUEM_LIBERA = ['Jessica (financeiro)', 'Rubia (financeiro)', 'Guilherme (diretor)'] as const
 const diasDesde = (d: string) => Math.max(0, Math.round((Date.now() - new Date(`${d}T12:00:00`).getTime()) / 86_400_000))
 
@@ -129,7 +131,7 @@ function DetalheSolicitacaoModal({ id, onClose }: { id: number; onClose: () => v
   }
 
   return (
-    <Modal open onClose={onClose} title="Solicitação de crédito" size="xl">
+    <Modal open onClose={onClose} title={data?.tipo === 'pagamento' ? 'Confirmar pagamento' : 'Solicitação de crédito'} size="xl">
       {isLoading && <p className="text-dark-400 text-sm">Carregando...</p>}
       {data && (
         <div className="space-y-5">
@@ -156,16 +158,22 @@ function DetalheSolicitacaoModal({ id, onClose }: { id: number; onClose: () => v
             <div className="flex items-center gap-2 shrink-0">
               <ConversarSobreIssoButton tipoOrigem="consulta_credito" idOrigem={data.id} titulo={`Consulta de crédito — ${data.clienteNome}`} />
               <SeloTempo t={data.tempo} />
-              <Badge className={STATUS_COR[data.status]}>{STATUS_LABEL[data.status]}</Badge>
+              <Badge className={STATUS_COR[data.status]}>{rotuloStatus(data.tipo, data.status)}</Badge>
             </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-dark-900/60 border border-dark-700 rounded-xl p-4 text-sm">
             {/* Valor liberado em destaque; "limite desejado" saiu do pedido (João, 2026-11-25). */}
-            {data.valorSolicitado != null && data.tipo !== 'limite' && (
+            {data.valorSolicitado != null && data.tipo === 'consulta' && (
               <div>
                 <p className="text-xs text-dark-500 uppercase tracking-wide">Valor do pedido (cotação)</p>
                 <p className="text-dark-100">{formatarMoeda(data.valorSolicitado)}</p>
+              </div>
+            )}
+            {data.tipo === 'pagamento' && (
+              <div className="md:col-span-2">
+                <p className="text-xs text-dark-500 uppercase tracking-wide">{data.status === 'negado' ? 'Valor perdido (golpe)' : data.status === 'liberado' ? 'Valor recebido' : 'Valor a confirmar'}</p>
+                <p className={`text-2xl font-bold ${data.status === 'negado' ? 'text-red-400' : data.status === 'liberado' ? 'text-green-400' : 'text-amber-400'}`}>{formatarMoeda(data.valorSolicitado)}</p>
               </div>
             )}
             {data.status === 'liberado' && data.valorLiberado != null && (
@@ -218,7 +226,9 @@ function DetalheSolicitacaoModal({ id, onClose }: { id: number; onClose: () => v
             <HistoricoClienteView data={historico} isLoading={carregandoHistorico} />
           </div>
 
-          {!!data.respostas.length && (
+          {data.tipo === 'pagamento' && <RespostaPagamento data={data} />}
+
+          {data.tipo !== 'pagamento' && !!data.respostas.length && (
             <div className="space-y-3 border-t border-dark-700 pt-4">
               <p className="text-sm font-semibold text-dark-200">
                 {data.respostas.length > 1 ? 'Histórico de análises' : 'Resposta registrada'}
@@ -277,7 +287,7 @@ function DetalheSolicitacaoModal({ id, onClose }: { id: number; onClose: () => v
             </div>
           )}
 
-          {(data.status === 'pendente' || novaAnaliseAberta) && (
+          {data.tipo !== 'pagamento' && (data.status === 'pendente' || novaAnaliseAberta) && (
             <div className="space-y-3 border-t border-dark-700 pt-4">
               <p className="text-sm font-semibold text-dark-200">{data.respostas.length ? 'Nova análise' : 'Responder'}</p>
               <div className="rounded-xl border border-dark-600 bg-dark-900/50 p-3 space-y-2">
@@ -373,8 +383,79 @@ function DetalheSolicitacaoModal({ id, onClose }: { id: number; onClose: () => v
   )
 }
 
+// Confirmar pagamento sem pedido (2026-12-10): o financeiro olha o banco e
+// diz se o dinheiro caiu ou se foi golpe (valor perdido). Dá pra corrigir depois.
+type DetalhePagamento = {
+  id: number
+  status: string
+  podeConfirmarPagamento: boolean
+  respostas: { id: number; status: string; quemLiberou: string; motivoResposta: string; decididoEm: string }[]
+  anexos: { id: number; origem: string; urlArquivo: string; nomeArquivo: string }[]
+}
+function RespostaPagamento({ data }: { data: DetalhePagamento }) {
+  const utils = trpc.useUtils()
+  const [observacao, setObservacao] = useState('')
+  const [certeza, setCerteza] = useState(false)
+  const mut = trpc.solicitacaoCredito.responderPagamento.useMutation({
+    onSuccess() {
+      toast.success('Resposta registrada')
+      setObservacao('')
+      setCerteza(false)
+      utils.solicitacaoCredito.listar.invalidate()
+      utils.solicitacaoCredito.relatorio.invalidate()
+      utils.solicitacaoCredito.detalhe.invalidate({ id: data.id })
+    },
+    onError: (e) => toast.error(e.message),
+  })
+  const responder = (decisao: 'confirmado' | 'golpe') => mut.mutate({ id: data.id, decisao, observacao: observacao.trim() || undefined })
+  return (
+    <div className="space-y-3 border-t border-dark-700 pt-4">
+      {data.respostas.map((r) => (
+        <div key={r.id} className="space-y-1 text-sm bg-dark-900/40 border border-dark-700 rounded-lg p-3">
+          <p className={`font-medium ${r.status === 'liberado' ? 'text-green-400' : 'text-red-400'}`}>{r.status === 'liberado' ? 'Pagamento confirmado' : 'Golpe — valor perdido'}</p>
+          <p className="text-dark-200">{r.motivoResposta}</p>
+          <p className="text-xs text-dark-500">
+            {r.quemLiberou} · {formatDateTime(r.decididoEm)}
+          </p>
+        </div>
+      ))}
+      {!data.podeConfirmarPagamento ? (
+        <p className="text-sm text-dark-400">Só o financeiro (quem confere PIX) confirma pagamento.</p>
+      ) : (
+        <>
+          <p className="text-sm font-semibold text-dark-200">{data.status === 'pendente' ? 'O dinheiro caiu na conta?' : 'Corrigir a resposta'}</p>
+          <Textarea label="Observação (opcional)" rows={2} placeholder="Ex: caiu no Sicoob às 14h / comprovante falso" value={observacao} onChange={(e) => setObservacao(e.target.value)} />
+          <p className="text-xs text-dark-500">Se ainda não caiu, não responda: o pedido continua esperando.</p>
+          <div className="flex flex-wrap gap-2">
+            {data.status !== 'liberado' && (
+              <Button loading={mut.isPending} onClick={() => responder('confirmado')}>
+                Caiu — confirmar pagamento
+              </Button>
+            )}
+            {data.status !== 'negado' &&
+              (certeza ? (
+                <>
+                  <Button variant="danger" loading={mut.isPending} onClick={() => responder('golpe')}>
+                    Sim, marcar como golpe (valor perdido)
+                  </Button>
+                  <Button variant="secondary" onClick={() => setCerteza(false)}>
+                    Cancelar
+                  </Button>
+                </>
+              ) : (
+                <Button variant="secondary" onClick={() => setCerteza(true)}>
+                  Foi golpe
+                </Button>
+              ))}
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
 type Filtros = {
-  tipo: 'consulta' | 'limite' | ''
+  tipo: 'consulta' | 'limite' | 'pagamento' | ''
   status: 'pendente' | 'liberado' | 'negado' | ''
   dataDe: string
   dataAte: string
@@ -426,9 +507,10 @@ function BarraFiltros({ f, set, mostrarStatus }: { f: Filtros; set: (p: Partial<
           value={f.tipo}
           onChange={(e) => set({ tipo: e.target.value as Filtros['tipo'] })}
           options={[
-            { value: '', label: 'Consulta e limite' },
+            { value: '', label: 'Todos os tipos' },
             { value: 'consulta', label: 'Só consultas' },
             { value: 'limite', label: 'Só pedidos de limite' },
+            { value: 'pagamento', label: 'Só pagamentos' },
           ]}
         />
       </div>
@@ -440,8 +522,8 @@ function BarraFiltros({ f, set, mostrarStatus }: { f: Filtros; set: (p: Partial<
             onChange={(e) => set({ status: e.target.value as Filtros['status'] })}
             options={[
               { value: 'pendente', label: 'Pendentes' },
-              { value: 'liberado', label: 'Liberados' },
-              { value: 'negado', label: 'Negados' },
+              { value: 'liberado', label: 'Liberados / pagos' },
+              { value: 'negado', label: 'Negados / golpe' },
               { value: '', label: 'Todas' },
             ]}
           />
@@ -497,8 +579,8 @@ function ListaPedidos({ f, onAbrir }: { f: Filtros; onAbrir: (id: number) => voi
               <p className="mb-1 inline-block rounded bg-orange-500 px-2 py-0.5 text-[11px] font-extrabold text-dark-900">🏪 CLIENTE ESPERANDO NO BALCÃO — PRIORIDADE</p>
             )}
             <p className="text-sm text-dark-100 font-medium">
-              <span className={`mr-2 text-[11px] font-semibold rounded border px-1.5 py-0.5 ${l.tipo === 'limite' ? 'bg-violet-900/40 text-violet-200 border-violet-700/50' : 'bg-sky-900/40 text-sky-200 border-sky-700/50'}`}>
-                {l.tipo === 'limite' ? 'LIMITE' : 'CONSULTA'}
+              <span className={`mr-2 text-[11px] font-semibold rounded border px-1.5 py-0.5 ${l.tipo === 'pagamento' ? 'bg-emerald-900/40 text-emerald-200 border-emerald-700/50' : l.tipo === 'limite' ? 'bg-violet-900/40 text-violet-200 border-violet-700/50' : 'bg-sky-900/40 text-sky-200 border-sky-700/50'}`}>
+                {l.tipo === 'pagamento' ? 'PAGAMENTO' : l.tipo === 'limite' ? 'LIMITE' : 'CONSULTA'}
               </span>
               {l.clienteNome}
               {l.cotacaoId && (
@@ -512,12 +594,13 @@ function ListaPedidos({ f, onAbrir }: { f: Filtros; onAbrir: (id: number) => voi
               {l.empresaNome} · pedido de {l.vendedorNome} · {formatDateTime(l.createdAt)}
                             {l.cotacaoId && l.valorSolicitado != null && <> · pedido {formatarMoeda(l.valorSolicitado)}</>}
               {l.status === 'liberado' && l.valorLiberado != null && <> · <span className="font-semibold text-green-400">liberado {formatarMoeda(l.valorLiberado)}</span></>}
+              {l.tipo === 'pagamento' && l.valorSolicitado != null && <> · <span className={`font-semibold ${l.status === 'negado' ? 'text-red-400' : l.status === 'liberado' ? 'text-green-400' : 'text-amber-400'}`}>{l.status === 'negado' ? 'perdido' : l.status === 'liberado' ? 'recebido' : 'a confirmar'} {formatarMoeda(l.valorSolicitado)}</span></>}
               {l.quemLiberou && <> · decidido por {l.quemLiberou}</>}
               {l.serasaLimpo != null && <> · Serasa {l.serasaLimpo ? 'limpo' : 'não limpo'}</>}
             </p>
           </div>
           <div className="flex flex-col items-end gap-1 shrink-0">
-            <Badge className={STATUS_COR[l.status]}>{STATUS_LABEL[l.status]}</Badge>
+            <Badge className={STATUS_COR[l.status]}>{rotuloStatus(l.tipo, l.status)}</Badge>
             <SeloTempo t={l.tempo} />
           </div>
         </button>
@@ -561,6 +644,14 @@ function Relatorios({ f, irParaLista }: { f: Filtros; irParaLista: (p: Partial<F
         <CartaoTotal titulo="Serasa limpo" valor={t.serasaLimpos} detalhe="entre os já consultados" />
         <CartaoTotal titulo="Serasa não limpo" valor={t.serasaNaoLimpos} cor="text-red-400" detalhe="entre os já consultados" />
       </div>
+
+      {data.pagamentos.confirmado.qtd + data.pagamentos.perdido.qtd + data.pagamentos.pendente.qtd > 0 && (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <CartaoTotal titulo="Pagamentos confirmados" valor={moeda(data.pagamentos.confirmado.valor)} cor="text-green-400" detalhe={`${data.pagamentos.confirmado.qtd} pagamento(s)`} />
+          <CartaoTotal titulo="Perdido em golpe" valor={moeda(data.pagamentos.perdido.valor)} cor="text-red-400" detalhe={`${data.pagamentos.perdido.qtd} golpe(s)`} />
+          <CartaoTotal titulo="Pagamentos a confirmar" valor={moeda(data.pagamentos.pendente.valor)} detalhe={`${data.pagamentos.pendente.qtd} esperando o financeiro`} />
+        </div>
+      )}
 
       <TabelaRelatorio
         titulo="Por vendedor"
@@ -728,9 +819,10 @@ function PesquisarCliente({ onAbrir }: { onAbrir: (id: number) => void }) {
                       <span className="text-dark-200">{formatDateTime(p.createdAt)}</span> · {p.tipo === 'consulta' && p.tipoConsulta ? TIPO_CONSULTA_LABEL[p.tipoConsulta] : TIPO_LABEL[p.tipo]} · Cód.{' '}
                       {p.clienteCodigo} · {p.empresaNome} · pedido de {p.vendedorNome}
                       {p.status === 'liberado' && p.valorLiberado != null && <> · <span className="font-semibold text-green-400">liberado {formatarMoeda(p.valorLiberado)}</span></>}
+                      {p.tipo === 'pagamento' && <> · <span className={`font-semibold ${p.status === 'negado' ? 'text-red-400' : 'text-dark-200'}`}>{p.status === 'negado' ? 'perdido ' : ''}{formatarMoeda(p.valorSolicitado)}</span></>}
                       {p.serasaConsultaEm && <> · Serasa {dataBr(p.serasaConsultaEm)} {p.serasaLimpo ? 'limpo' : 'não limpo'}</>}
                     </p>
-                    <Badge className={STATUS_COR[p.status]}>{STATUS_LABEL[p.status]}</Badge>
+                    <Badge className={STATUS_COR[p.status]}>{rotuloStatus(p.tipo, p.status)}</Badge>
                   </button>
                 ))}
               </div>
@@ -759,7 +851,7 @@ export default function SolicitacaoCredito() {
         <ShieldCheck size={20} className="text-gold-400" />
         <div>
           <h1 className="font-heading text-xl text-dark-50">Consulta/Solicitação de Crédito</h1>
-          <p className="text-sm text-dark-400">Consultas e pedidos de limite feitos pelos vendedores, tudo junto para o financeiro responder.</p>
+          <p className="text-sm text-dark-400">Consultas, pedidos de limite e pagamentos a confirmar feitos pelos vendedores, tudo junto para o financeiro responder.</p>
         </div>
       </div>
 

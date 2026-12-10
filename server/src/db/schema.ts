@@ -4385,7 +4385,10 @@ export const solicitacoesCredito = sqliteTable(
     // 'geral' é o fluxo de sempre (libera/nega com valor); 'limpo' é só
     // confirmar se o cliente está limpo ou não, sem valor nenhum. Pedido do
     // João, 2026-10-05.
-    tipo: text('tipo', { enum: ['consulta', 'limite'] }).notNull().default('consulta'),
+    // 'pagamento' (2026-12-10): confirmar pagamento de cliente SEM pedido — o
+    // valor fica em valorSolicitado; liberado = dinheiro caiu, negado = golpe
+    // (valor perdido). Não preenche valorLiberado (não é limite de crédito).
+    tipo: text('tipo', { enum: ['consulta', 'limite', 'pagamento'] }).notNull().default('consulta'),
     tipoConsulta: text('tipo_consulta', { enum: ['geral', 'limpo'] }),
     // Preenchido pelo vendedor na hora de abrir.
     valorSolicitado: real('valor_solicitado'),

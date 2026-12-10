@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { and, desc, eq, gte, inArray, isNotNull, isNull, like, lte, or, sql } from 'drizzle-orm'
+import { and, desc, eq, gte, inArray, isNotNull, isNull, like, lte, ne, or, sql } from 'drizzle-orm'
 import { router, adminOrFeatureProcedure, featureProcedure, protectedProcedure, temFeature } from './_base.js'
 import { TRPCError } from '@trpc/server'
 import { db } from '../db/client.js'
@@ -36,6 +36,16 @@ async function podeVerTempo(user: { id: number; superAdmin?: boolean | null }) {
   return !!user.superAdmin || (await temFeature(user.id, FEATURE_TEMPO_CREDITO))
 }
 
+// Dizer que o dinheiro caiu (ou que foi golpe) é só do financeiro: quem também
+// confere o PIX. Gestor comercial com 'solicitacao_credito' vê, mas não confirma.
+async function podeConfirmarPagamento(user: { id: number; superAdmin?: boolean | null }) {
+  return !!user.superAdmin || (await temFeature(user.id, 'adiantamento_pix'))
+}
+
+// Gestor que acompanha as consultas de TODOS os vendedores da própria empresa,
+// só leitura (Flavio, Compretec Loja Física — 2026-12-10).
+export const FEATURE_VER_CREDITO_EMPRESA = 'ver_credito_empresa'
+
 // Tempo até a 1ª resposta de cada pedido (horário de trabalho). Sem
 // resposta ainda = tempo esperando até agora.
 async function temposDeResposta(linhas: { id: number; createdAt: string; decididoEm: string | null; quemLiberou: string | null }[]) {
@@ -67,7 +77,7 @@ async function temposDeResposta(linhas: { id: number; createdAt: string; decidid
 const filtrosInput = z
   .object({
     status: z.enum(['pendente', 'liberado', 'negado']).optional(),
-    tipo: z.enum(['consulta', 'limite']).optional(),
+    tipo: z.enum(['consulta', 'limite', 'pagamento']).optional(),
     dataDe: z.string().optional(),
     dataAte: z.string().optional(),
     vendedorId: z.number().optional(),
@@ -222,6 +232,66 @@ async function pesquisarClienteCredito(input: { q: string }) {
   return { grupos: lista.slice(0, 30), muitos: lista.length > 30 || achados.length === 60 }
 }
 
+// Pedidos com anexos e quem decidiu — "meus" ou da empresa inteira.
+async function listarPedidosCredito(onde: ReturnType<typeof eq>) {
+    const linhas = await db
+      .select({
+        id: solicitacoesCredito.id,
+        clienteId: solicitacoesCredito.clienteId,
+        vendedorNome: users.name,
+        clienteNome: clienteNomeSql,
+        clienteCodigo: clienteCodigoSql,
+        cnpjAvulso: solicitacoesCredito.cnpjAvulso,
+        tipo: solicitacoesCredito.tipo,
+        tipoConsulta: solicitacoesCredito.tipoConsulta,
+        status: solicitacoesCredito.status,
+        valorSolicitado: solicitacoesCredito.valorSolicitado,
+        informacoesFiscais: solicitacoesCredito.informacoesFiscais,
+        observacoes: solicitacoesCredito.observacoes,
+        valorLiberado: solicitacoesCredito.valorLiberado,
+        quemLiberou: solicitacoesCredito.quemLiberou,
+        motivoResposta: solicitacoesCredito.motivoResposta,
+        serasaObservacao: solicitacoesCredito.serasaObservacao,
+        serasaLimpo: solicitacoesCredito.serasaLimpo,
+        serasaConsultaEm: solicitacoesCredito.serasaConsultaEm,
+        valorPedido: solicitacoesCredito.valorPedido,
+        decididoPor: solicitacoesCredito.decididoPor,
+        decididoEm: solicitacoesCredito.decididoEm,
+        clienteBalcao: solicitacoesCredito.clienteBalcao,
+        createdAt: solicitacoesCredito.createdAt,
+      })
+      .from(solicitacoesCredito)
+      .leftJoin(clientes, eq(clientes.id, solicitacoesCredito.clienteId))
+      .innerJoin(users, eq(users.id, solicitacoesCredito.vendedorSolicitanteId))
+      .where(onde)
+      .orderBy(desc(solicitacoesCredito.createdAt))
+      .limit(200)
+
+      const ids = linhas.map((l) => l.id)
+      const anexos = ids.length
+        ? await db.query.solicitacaoCreditoAnexos.findMany({ where: inArray(solicitacaoCreditoAnexos.solicitacaoId, ids) })
+        : []
+      const anexosPorSolicitacao = new Map<number, typeof anexos>()
+      for (const a of anexos) {
+        const lista = anexosPorSolicitacao.get(a.solicitacaoId) ?? []
+        lista.push(a)
+        anexosPorSolicitacao.set(a.solicitacaoId, lista)
+      }
+
+      const decisorIds = [...new Set(linhas.map((l) => l.decididoPor).filter((id): id is number => id !== null))]
+      const decisores = decisorIds.length
+        ? await db.query.users.findMany({ where: inArray(users.id, decisorIds), columns: { id: true, name: true, whatsapp: true } })
+        : []
+      const decisorPorId = new Map(decisores.map((d) => [d.id, d]))
+
+      return linhas.map((l) => ({
+        ...l,
+        anexos: anexosPorSolicitacao.get(l.id) ?? [],
+        decisorNome: l.decididoPor ? decisorPorId.get(l.decididoPor)?.name ?? null : null,
+        decisorWhatsapp: l.decididoPor ? decisorPorId.get(l.decididoPor)?.whatsapp ?? null : null,
+      }))
+}
+
 // Fluxo completo de solicitação de crédito: o vendedor abre o pedido (com
 // tudo que tem sobre o cliente, inclusive anexos — print, áudio, vídeo) e
 // quem cuida do Financeiro (feature 'solicitacao_credito') responde com a
@@ -239,7 +309,7 @@ export const solicitacaoCreditoRouter = router({
         clienteId: z.number().optional(),
         cnpjAvulso: z.string().trim().optional(),
         nomeAvulso: z.string().trim().optional(),
-        tipo: z.enum(['consulta', 'limite']),
+        tipo: z.enum(['consulta', 'limite', 'pagamento']),
         // Só faz sentido (e é obrigatório) quando tipo='consulta' —
         // 'limite' não tem sub-tipo, é sempre "quanto de limite pra esse
         // cliente". Checado abaixo, não dá pra exigir isso no próprio
@@ -261,6 +331,10 @@ export const solicitacaoCreditoRouter = router({
       // "Só verificar se está limpo" saiu (financeiro, 2026-11-13): toda
       // consulta já responde primeiro se está limpo.
       if (input.tipo === 'consulta') input.tipoConsulta = 'geral'
+      if (input.tipo === 'pagamento' && !input.valorSolicitado) throw new Error('Informe o valor do pagamento')
+      // Pagamento: o mesmo cliente pode ter dois pagamentos diferentes
+      // esperando; só barra o mesmo valor repetido (clique duplo).
+      const mesmoValor = input.tipo === 'pagamento' ? eq(solicitacoesCredito.valorSolicitado, input.valorSolicitado!) : undefined
 
       let cnpjAvulso: string | null = null
       let cliente: typeof clientes.$inferSelect | undefined
@@ -271,7 +345,7 @@ export const solicitacaoCreditoRouter = router({
         if (cnpjAvulso.length !== 14) throw new Error('Digite o CNPJ completo (14 números)')
         if (!input.nomeAvulso || input.nomeAvulso.length < 2) throw new Error('Digite o nome da empresa')
         const pendenteAvulso = await db.query.solicitacoesCredito.findFirst({
-          where: and(eq(solicitacoesCredito.cnpjAvulso, cnpjAvulso), eq(solicitacoesCredito.status, 'pendente'), eq(solicitacoesCredito.tipo, input.tipo)),
+          where: and(eq(solicitacoesCredito.cnpjAvulso, cnpjAvulso), eq(solicitacoesCredito.status, 'pendente'), eq(solicitacoesCredito.tipo, input.tipo), mesmoValor),
         })
         if (pendenteAvulso) throw new Error('Já existe uma solicitação desse tipo pendente pra este CNPJ.')
       } else {
@@ -296,7 +370,8 @@ export const solicitacaoCreditoRouter = router({
         where: and(
           eq(solicitacoesCredito.clienteId, cliente.id),
           eq(solicitacoesCredito.status, 'pendente'),
-          eq(solicitacoesCredito.tipo, input.tipo)
+          eq(solicitacoesCredito.tipo, input.tipo),
+          mesmoValor
         ),
       })
       if (pendente) throw new Error('Já existe uma solicitação desse tipo pendente pra este cliente.')
@@ -336,61 +411,12 @@ export const solicitacaoCreditoRouter = router({
   // Histórico do próprio vendedor — status de cada pedido que ele fez,
   // inclusive já respondidos (pra ver a decisão e usar o botão "Contestar
   // no WhatsApp").
-  meusPedidos: adminOrFeatureProcedure('solicitacao_credito').query(async ({ ctx }) => {
-    const linhas = await db
-      .select({
-        id: solicitacoesCredito.id,
-        clienteId: solicitacoesCredito.clienteId,
-        clienteNome: clienteNomeSql,
-        clienteCodigo: clienteCodigoSql,
-        cnpjAvulso: solicitacoesCredito.cnpjAvulso,
-        tipo: solicitacoesCredito.tipo,
-        tipoConsulta: solicitacoesCredito.tipoConsulta,
-        status: solicitacoesCredito.status,
-        valorSolicitado: solicitacoesCredito.valorSolicitado,
-        informacoesFiscais: solicitacoesCredito.informacoesFiscais,
-        observacoes: solicitacoesCredito.observacoes,
-        valorLiberado: solicitacoesCredito.valorLiberado,
-        quemLiberou: solicitacoesCredito.quemLiberou,
-        motivoResposta: solicitacoesCredito.motivoResposta,
-        serasaObservacao: solicitacoesCredito.serasaObservacao,
-        serasaLimpo: solicitacoesCredito.serasaLimpo,
-        serasaConsultaEm: solicitacoesCredito.serasaConsultaEm,
-        valorPedido: solicitacoesCredito.valorPedido,
-        decididoPor: solicitacoesCredito.decididoPor,
-        decididoEm: solicitacoesCredito.decididoEm,
-        clienteBalcao: solicitacoesCredito.clienteBalcao,
-        createdAt: solicitacoesCredito.createdAt,
-      })
-      .from(solicitacoesCredito)
-      .leftJoin(clientes, eq(clientes.id, solicitacoesCredito.clienteId))
-      .where(eq(solicitacoesCredito.vendedorSolicitanteId, ctx.user.id))
-      .orderBy(desc(solicitacoesCredito.createdAt))
-      .limit(200)
+  meusPedidos: adminOrFeatureProcedure('solicitacao_credito').query(({ ctx }) => listarPedidosCredito(eq(solicitacoesCredito.vendedorSolicitanteId, ctx.user.id))),
 
-      const ids = linhas.map((l) => l.id)
-      const anexos = ids.length
-        ? await db.query.solicitacaoCreditoAnexos.findMany({ where: inArray(solicitacaoCreditoAnexos.solicitacaoId, ids) })
-        : []
-      const anexosPorSolicitacao = new Map<number, typeof anexos>()
-      for (const a of anexos) {
-        const lista = anexosPorSolicitacao.get(a.solicitacaoId) ?? []
-        lista.push(a)
-        anexosPorSolicitacao.set(a.solicitacaoId, lista)
-      }
-
-      const decisorIds = [...new Set(linhas.map((l) => l.decididoPor).filter((id): id is number => id !== null))]
-      const decisores = decisorIds.length
-        ? await db.query.users.findMany({ where: inArray(users.id, decisorIds), columns: { id: true, name: true, whatsapp: true } })
-        : []
-      const decisorPorId = new Map(decisores.map((d) => [d.id, d]))
-
-      return linhas.map((l) => ({
-        ...l,
-        anexos: anexosPorSolicitacao.get(l.id) ?? [],
-        decisorNome: l.decididoPor ? decisorPorId.get(l.decididoPor)?.name ?? null : null,
-        decisorWhatsapp: l.decididoPor ? decisorPorId.get(l.decididoPor)?.whatsapp ?? null : null,
-      }))
+  // Todas as consultas da empresa da pessoa (só leitura). null = não tem a permissão.
+  pedidosDaEmpresa: protectedProcedure.query(async ({ ctx }) => {
+    if (!ctx.user.superAdmin && !(await temFeature(ctx.user.id, FEATURE_VER_CREDITO_EMPRESA))) return null
+    return listarPedidosCredito(eq(solicitacoesCredito.empresaId, ctx.empresaId))
   }),
 
   // Nomes dos vendedores que já têm alguma solicitação — alimenta o filtro
@@ -479,7 +505,7 @@ export const solicitacaoCreditoRouter = router({
     .query(async ({ ctx, input }) => {
       const verTempo = await podeVerTempo(ctx.user)
       const filtros = montarFiltros(input)
-      const linhas = await db
+      const todas = await db
         .select({
           id: solicitacoesCredito.id,
           clienteId: solicitacoesCredito.clienteId,
@@ -502,6 +528,15 @@ export const solicitacaoCreditoRouter = router({
         .innerJoin(empresas, eq(empresas.id, solicitacoesCredito.empresaId))
         .innerJoin(users, eq(users.id, solicitacoesCredito.vendedorSolicitanteId))
         .where(filtros.length ? and(...filtros) : undefined)
+
+      // Confirmação de pagamento não é crédito: sai das contas abaixo e tem
+      // os próprios totais (quanto entrou, quanto foi perdido em golpe).
+      const linhas = todas.filter((l) => l.tipo !== 'pagamento')
+      const somaPag = (status: string) => {
+        const ls = todas.filter((l) => l.tipo === 'pagamento' && l.status === status)
+        return { qtd: ls.length, valor: ls.reduce((t, l) => t + (l.valorSolicitado ?? 0), 0) }
+      }
+      const pagamentos = { confirmado: somaPag('liberado'), perdido: somaPag('negado'), pendente: somaPag('pendente') }
 
       // Todas as análises (inclusive réplicas) das solicitações filtradas —
       // "por quem decidiu" conta cada resposta dada, não só a última.
@@ -617,6 +652,7 @@ export const solicitacaoCreditoRouter = router({
           }))
           .sort((a, b) => b.respostas - a.respostas),
         verTempo,
+        pagamentos,
         porMes: [...porMesMap.values()].map(comPct).sort((a, b) => b.mes.localeCompare(a.mes)),
         porEmpresa: [...porEmpresaMap.values()].map(comPct).sort((a, b) => b.pedidos - a.pedidos),
         porCliente: [...porClienteMap.values()]
@@ -679,7 +715,9 @@ export const solicitacaoCreditoRouter = router({
       return {
         muitos: r.muitos,
         grupos: r.grupos.map((g) => {
-          const pendente = g.pedidos.find((p) => p.status === 'pendente')
+          // Pagamento a confirmar não é consulta — não conta como "já pediu".
+          const consultas = g.pedidos.filter((p) => p.tipo !== 'pagamento')
+          const pendente = consultas.find((p) => p.status === 'pendente')
           return {
             chave: g.chave,
             nome: g.nome,
@@ -691,7 +729,7 @@ export const solicitacaoCreditoRouter = router({
             sapSerasaEm: g.sap?.data ?? null,
             soNoSap: g.soNoSap,
             pendenteDesde: pendente?.createdAt ?? null,
-            totalPedidos: g.pedidos.length,
+            totalPedidos: consultas.length,
           }
         }),
       }
@@ -704,7 +742,7 @@ export const solicitacaoCreditoRouter = router({
     .input(z.object({ dataDe: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), dataAte: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), tipo: z.enum(['consulta', 'limite']).optional() }))
     .query(async ({ ctx, input }) => {
       if (!(await podeVerTempo(ctx.user))) throw new TRPCError({ code: 'FORBIDDEN', message: 'Relatório restrito' })
-      const filtros = [gte(solicitacoesCredito.createdAt, input.dataDe), lte(solicitacoesCredito.createdAt, `${input.dataAte} 23:59:59`)]
+      const filtros = [ne(solicitacoesCredito.tipo, 'pagamento'), gte(solicitacoesCredito.createdAt, input.dataDe), lte(solicitacoesCredito.createdAt, `${input.dataAte} 23:59:59`)]
       if (input.tipo) filtros.push(eq(solicitacoesCredito.tipo, input.tipo))
       const linhas = await db
         .select({
@@ -815,6 +853,7 @@ export const solicitacaoCreditoRouter = router({
       vendedorWhatsapp: vendedor?.whatsapp ?? null,
       anexos,
       respostas: respostas.map((r) => ({ ...r, decisorNome: r.decididoPor ? decisorPorId.get(r.decididoPor) ?? null : null })),
+      podeConfirmarPagamento: await podeConfirmarPagamento(ctx.user),
       tempo: (await podeVerTempo(ctx.user)) ? (await temposDeResposta([solicitacao])).get(solicitacao.id) ?? null : null,
     }
   }),
@@ -826,6 +865,38 @@ export const solicitacaoCreditoRouter = router({
   historicoCliente: featureProcedure('solicitacao_credito')
     .input(z.object({ clienteId: z.number() }))
     .query(async ({ input }) => buildHistoricoCliente(input.clienteId)),
+
+  // Confirmar pagamento sem pedido (2026-12-10): o financeiro diz se o
+  // dinheiro caiu ou se foi golpe. Golpe = o valor aparece como PERDIDO.
+  responderPagamento: featureProcedure('solicitacao_credito')
+    .input(z.object({ id: z.number(), decisao: z.enum(['confirmado', 'golpe']), observacao: z.string().trim().max(1000).optional(), anexos: z.array(anexoInput).optional() }))
+    .mutation(async ({ ctx, input }) => {
+      if (!(await podeConfirmarPagamento(ctx.user))) throw new TRPCError({ code: 'FORBIDDEN', message: 'Só o financeiro confirma pagamento' })
+      const sol = await db.query.solicitacoesCredito.findFirst({ where: eq(solicitacoesCredito.id, input.id) })
+      if (!sol || sol.tipo !== 'pagamento') throw new Error('Pagamento não encontrado')
+      const caiu = input.decisao === 'confirmado'
+      const status = caiu ? ('liberado' as const) : ('negado' as const)
+      const decididoEm = agoraSqlite()
+      const motivo = input.observacao || (caiu ? 'Pagamento confirmado' : 'Golpe — valor perdido')
+      await db
+        .update(solicitacoesCredito)
+        .set({ status, quemLiberou: ctx.user.name, motivoResposta: motivo, decididoPor: ctx.user.id, decididoEm, updatedAt: decididoEm })
+        .where(eq(solicitacoesCredito.id, sol.id))
+      await db.insert(solicitacaoCreditoRespostas).values({ solicitacaoId: sol.id, status, quemLiberou: ctx.user.name, motivoResposta: motivo, decididoPor: ctx.user.id, decididoEm })
+      if (input.anexos?.length)
+        await db.insert(solicitacaoCreditoAnexos).values(input.anexos.map((a) => ({ solicitacaoId: sol.id, origem: 'financeiro' as const, ...a })))
+
+      const cli = sol.clienteId != null ? await db.query.clientes.findFirst({ where: eq(clientes.id, sol.clienteId), columns: { razaoSocial: true } }) : null
+      const nome = cli?.razaoSocial ?? sol.nomeAvulso ?? 'cliente'
+      const valor = (sol.valorSolicitado ?? 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+      await db.insert(notifications).values({
+        vendedorId: sol.vendedorSolicitanteId,
+        type: caiu ? 'credito_resposta_pagamento_ok' : 'credito_resposta_pagamento_golpe',
+        title: caiu ? `Pagamento CONFIRMADO — ${nome}` : `GOLPE, valor perdido — ${nome}`,
+        message: `${caiu ? `${valor} caiu na conta` : `${valor} perdido`}. ${motivo} — ${ctx.user.name}`,
+      })
+      return { success: true }
+    }),
 
   responder: featureProcedure('solicitacao_credito')
     .input(
@@ -845,6 +916,7 @@ export const solicitacaoCreditoRouter = router({
     .mutation(async ({ ctx, input }) => {
       const solicitacao = await db.query.solicitacoesCredito.findFirst({ where: eq(solicitacoesCredito.id, input.id) })
       if (!solicitacao) throw new Error('Solicitação não encontrada')
+      if (solicitacao.tipo === 'pagamento') throw new Error('Pagamento se responde em "Confirmar pagamento"')
       // tipo='consulta'+'limpo' é só "está limpo ou não", sem valor nenhum
       // — pedido do João, 2026-10-05. Pros outros dois casos (consulta
       // geral e limite), valor continua obrigatório pra liberar.

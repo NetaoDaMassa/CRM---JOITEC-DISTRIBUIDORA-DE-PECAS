@@ -228,6 +228,9 @@ export const FEATURES_ADMIN = [
   // Admin que vende (Odin Compressores, 2026-11-27) pede crédito pela tela
   // do vendedor sem ganhar a tela do Financeiro.
   'pedir_credito',
+  // Gestor vê (só leitura) as consultas de crédito de todos os vendedores da
+  // própria empresa — Flavio, Loja Física (2026-12-10). Fora do catálogo.
+  'ver_credito_empresa',
   // Odin Compressores (2026-12-04): quem faz as consultas/limites pedidos
   // pelas propostas (Agatha). Fora do catálogo de funções.
   'credito_propostas_odin',

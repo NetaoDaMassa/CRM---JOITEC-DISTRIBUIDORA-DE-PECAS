@@ -10,7 +10,7 @@ const RH_FEATURES = ['dashboard', 'vagas', 'candidatos', 'mensagens_rh'] as cons
 
 const DEFAULTS: { nome: string; role: 'admin' | 'vendor'; features: readonly string[] }[] = [
   { nome: 'Vendedor', role: 'vendor', features: FEATURES_VENDEDOR.filter((f) => f !== 'banco_clientes' && f !== 'dar_recados') },
-  { nome: 'Administrador', role: 'admin', features: FEATURES_ADMIN.filter((f) => f !== 'dar_recados') },
+  { nome: 'Administrador', role: 'admin', features: FEATURES_ADMIN.filter((f) => f !== 'dar_recados' && f !== 'ver_credito_empresa') },
   // As 4 abaixo nascem só com o que o setor costuma usar — de propósito SEM
   // painel_tv/painel_financeiro/kanban/carteira etc pra quem não é do
   // comercial. O superAdmin edita/renomeia/cria à vontade depois em Funções;
