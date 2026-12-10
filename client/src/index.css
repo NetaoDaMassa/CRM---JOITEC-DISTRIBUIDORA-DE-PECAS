@@ -417,3 +417,8 @@ html.light ::-webkit-scrollbar-thumb { background: #c2ccd8; }
 @media (prefers-reduced-motion: reduce) {
   .credito-moeda { animation: none; }
 }
+
+/* Painel do Mapa de clientes: entra deslizando quando troca o estado/cidade. */
+@keyframes mapaEntrar {
+  from { opacity: 0; transform: translateX(12px); }
+}

@@ -212,7 +212,7 @@ export function BarraFiltros({ f, semPeriodo, semVendedor }: { f: Filtros; semPe
         onClick={async () => {
           setGirando(true)
           try {
-            await utils.reports.invalidate()
+            await Promise.all([utils.reports.invalidate(), utils.mapaClientes.invalidate()])
           } finally {
             setGirando(false)
           }

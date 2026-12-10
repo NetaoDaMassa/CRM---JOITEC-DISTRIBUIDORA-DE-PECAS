@@ -18,6 +18,7 @@ import { Orcamentos, Perdas, Produtos, TodasEmpresas, Vendas } from './detalhes/
 import { Contatos, Ligacoes } from './detalhes/Contatos'
 import { ItensSap } from './detalhes/ItensSap'
 import { LeadSite } from './detalhes/LeadSite'
+import { MapaClientes } from './detalhes/MapaClientes'
 import type { PropsDetalhe } from './detalhes/tipos'
 
 // Exportar relatórios (pedido do João, 2026-10-20): escolhe quais relatórios
@@ -36,6 +37,7 @@ const COMPONENTES: Record<string, ComponentType<PropsDetalhe>> = {
   'curva-abc': CurvaAbc,
   vendas: Vendas,
   'lead-site': LeadSite,
+  'mapa-clientes': MapaClientes,
   orcamentos: Orcamentos,
   produtos: Produtos,
   'itens-sap': ItensSap,

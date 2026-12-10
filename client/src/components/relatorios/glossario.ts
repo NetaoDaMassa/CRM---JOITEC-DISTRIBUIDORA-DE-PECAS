@@ -134,6 +134,18 @@ export const GLOSSARIO: Record<string, Explicacao[]> = {
     { termo: 'Vendedor', texto: 'Quem fechou o negócio no Kanban daquele mês.' },
     VARIACAO,
   ],
+  'mapa-clientes': [
+    { termo: 'Clientes', texto: 'Cadastros do CRM naquele lugar, pela cidade e estado escritos no cadastro. "Todos" inclui carteira dos vendedores, Banco de Clientes e prospecção; dá pra separar no filtro "Quem entra". CNPJs diferentes contam separados.' },
+    { termo: 'Compraram no período', texto: 'Clientes com pelo menos uma compra dentro das datas escolhidas.' },
+    { termo: 'Ativos (180 dias)', texto: 'Clientes que compraram nos 180 dias antes da data final do filtro.' },
+    { termo: 'Faturamento', texto: 'Soma das vendas do período (Carteira, Pedidos e histórico do SAP), contada na cidade do CLIENTE, não importa quem vendeu. Por isso, filtrando um vendedor, pode dar diferente do relatório de Vendas.' },
+    { termo: 'Clientes por 100 mil habitantes', texto: 'Clientes divididos pela população (Censo 2022 do IBGE). Serve pra comparar cidade grande com pequena: mostra onde a presença é forte pro tamanho da cidade.' },
+    { termo: 'Cidades para focar — Sem cliente', texto: 'Cidades com 50 mil habitantes ou mais e nenhum cliente cadastrado na empresa.' },
+    { termo: 'Cidades para focar — Pouca presença', texto: 'Cidades com 50 mil habitantes ou mais que têm menos da metade dos clientes que teriam se seguissem a média do próprio estado. "Espaço" = quantos clientes faltam pra chegar nessa média.' },
+    { termo: 'Cidades para focar — Clientes parados', texto: 'Cidades com 5 clientes ou mais em que menos de 10% compraram nos últimos 180 dias.' },
+    { termo: 'Cidades para focar — Vendas caindo', texto: 'Cidades que venderam pelo menos 30% a menos que no período de comparação (e pelo menos R$ 1.000 a menos).' },
+    { termo: 'Sem cidade no cadastro', texto: 'Clientes sem cidade ou estado preenchido (ou com nome que não existe no IBGE). Contam no total, mas não têm como aparecer no mapa até alguém completar o cadastro.' },
+  ],
   'lead-site': [
     { termo: 'Total vendido (Lead Site)', texto: 'Soma das vendas do período pra clientes marcados como "Cliente de Marketing → Lead Site", mais as vendas de balcão marcadas assim na hora de registrar.' },
     VENDAS_QTD,

@@ -214,7 +214,7 @@ async function pedidosOdin(params: Parameters<typeof vendasSap>[0]) {
 
 // Tudo que é venda mas não está na tabela `vendas` (Carteira): histórico do
 // SAP + Pedidos da Odin. Mesmo formato (data "YYYY-MM-DD").
-async function vendasExtras(params: Parameters<typeof vendasSap>[0]) {
+export async function vendasExtras(params: Parameters<typeof vendasSap>[0]) {
   const [sap, pedidos] = await Promise.all([vendasSap(params), pedidosOdin(params)])
   return [...sap.map((v) => ({ ...v, origem: 'sap' as const })), ...pedidos]
 }

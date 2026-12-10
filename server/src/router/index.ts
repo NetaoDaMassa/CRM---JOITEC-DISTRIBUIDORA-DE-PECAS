@@ -6,6 +6,7 @@ import { contatosRouter } from './contatos.js'
 import { carteiraRouter } from './carteira.js'
 import { usersRouter } from './users.js'
 import { reportsRouter } from './reports.js'
+import { mapaClientesRouter } from './mapaClientes.js'
 import { notificationsRouter } from './notifications.js'
 import { messageTemplatesRouter } from './messageTemplates.js'
 import { configuracoesRouter } from './configuracoes.js'
@@ -120,6 +121,7 @@ export const appRouter = router({
   carteira: carteiraRouter,
   users: usersRouter,
   reports: reportsRouter,
+  mapaClientes: mapaClientesRouter,
   notifications: notificationsRouter,
   messageTemplates: messageTemplatesRouter,
   configuracoes: configuracoesRouter,
