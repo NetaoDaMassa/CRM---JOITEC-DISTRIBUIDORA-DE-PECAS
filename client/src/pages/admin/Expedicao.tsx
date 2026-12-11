@@ -669,6 +669,8 @@ function PedidoModal({ pedido: p, colaboradores, onClose }: { pedido: Pedido; co
   const registrarErro = trpc.expedicao.registrarErro.useMutation(opts)
   const removerErro = trpc.expedicao.removerErro.useMutation(opts)
   const { data: podeDescartar } = trpc.expedicao.podeDescartar.useQuery()
+  const { data: acessoDescarte } = trpc.expedicao.podeDescartarPedido.useQuery()
+  const podeDescartarEste = acessoDescarte === 'admin' || (acessoDescarte === 'estoque' && !['coletado', 'cancelado'].includes(p.etapa))
   const [descartando, setDescartando] = useState(false)
   const mudancas = lerMudancas(p)
   const [motivo, setMotivo] = useState(p.alteracaoSap ? 'Pedido alterado no SAP — picking refeito' : '')
@@ -829,7 +831,7 @@ function PedidoModal({ pedido: p, colaboradores, onClose }: { pedido: Pedido; co
           <div className="text-sm text-orange-100 bg-orange-900/25 border border-orange-700/50 rounded-lg px-3 py-2 space-y-1">
             <p className="font-semibold">⚠ {p.alteracaoSap}</p>
             <p className="text-xs text-orange-200/90">
-              {podeDescartar ? 'Descarte este pedido: ele vai para "Descartados" e o card novo é criado com o picking atual do SAP.' : 'Chame um administrador para descartar este pedido e recriar com o picking atual.'}
+              {podeDescartarEste ? 'Descarte este pedido: ele vai para "Descartados" e o card novo é criado com o picking atual do SAP.' : 'Chame um administrador para descartar este pedido e recriar com o picking atual.'}
             </p>
           </div>
         )}
@@ -1270,7 +1272,7 @@ function PedidoModal({ pedido: p, colaboradores, onClose }: { pedido: Pedido; co
 
         <MaisAcoes pedido={p} colaboradores={colaboradores} podeAdmin={!!podeDescartar} onFeito={recarregar} onFechar={onClose} />
 
-        {podeDescartar && (
+        {podeDescartarEste && (
           <div className="rounded-xl border border-red-800/40 bg-red-900/10 p-3 space-y-2">
             {!descartando ? (
               <button type="button" className="text-sm text-red-300 hover:text-red-200" onClick={() => setDescartando(true)}>

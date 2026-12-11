@@ -56,6 +56,15 @@ const prazoLimite = prazoLimitePedido
 
 export const TIPOS_ERRO = ['faltou', 'sobrou', 'trocado', 'quantidade', 'avaria', 'outro', 'volume_ficou', 'envio_errado', 'nao_despachado', 'etiqueta_errada', 'embalagem_mal_feita'] as const
 
+// Quem descarta pedido: 'admin' = tem a permissão (qualquer pedido);
+// 'estoque' = equipe das empresas abaixo (só pedido que ainda está na fila).
+const EMPRESAS_ESTOQUE_DESCARTA = ['odin-tubos']
+async function podeDescartarPedido(ctx: { user: { id: number; superAdmin: boolean }; empresaId: number }): Promise<'admin' | 'estoque' | false> {
+  if (ctx.user.superAdmin || (await temFeature(ctx.user.id, FEATURE_DESCARTAR))) return 'admin'
+  const e = await db.query.empresas.findFirst({ where: eq(empresas.id, ctx.empresaId), columns: { slug: true } })
+  return EMPRESAS_ESTOQUE_DESCARTA.includes(e?.slug ?? '') ? 'estoque' : false
+}
+
 async function acharPedido(empresaId: number, id: number) {
   const p = await db.query.expedicaoPedidos.findFirst({ where: and(eq(expedicaoPedidos.id, id), eq(expedicaoPedidos.empresaId, empresaId)) })
   if (!p) throw new TRPCError({ code: 'NOT_FOUND', message: 'Pedido não encontrado' })
@@ -1570,15 +1579,23 @@ export const expedicaoRouter = router({
 
   // Descartar = pedido que voltou (o SAP mudou o picking): sai da fila, fica
   // em "Descartados" com o motivo, e a busca no SAP já cria o card novo com
-  // o picking atual. Só quem tem `expedicao_descartar` (admin), pedido do
+  // o picking atual. `expedicao_descartar` (admin) — ver podeDescartarPedido; pedido do
   // João, 2026-10-29.
   podeDescartar: featureProcedure(FEATURE).query(({ ctx }) => (ctx.user.superAdmin ? true : temFeature(ctx.user.id, FEATURE_DESCARTAR))),
 
-  descartar: featureProcedure(FEATURE_DESCARTAR)
+  // Só o descarte (o resto do `expedicao_descartar` segue só do admin): na
+  // Odin Tubos, todo o estoque descarta (João, 2026-12-11).
+  podeDescartarPedido: featureProcedure(FEATURE).query(({ ctx }) => podeDescartarPedido(ctx)),
+
+  descartar: featureProcedure(FEATURE)
     .input(z.object({ id: z.number(), motivo: z.string().trim().min(3, 'Escreva o motivo do descarte') }))
     .mutation(async ({ ctx, input }) => {
+      const acesso = await podeDescartarPedido(ctx)
+      if (!acesso) throw new TRPCError({ code: 'FORBIDDEN', message: 'Só um administrador descarta o pedido.' })
       const p = await acharPedido(ctx.empresaId, input.id)
       if (p.etapa === 'descartado') return { recriado: false }
+      if (acesso === 'estoque' && ['coletado', 'cancelado'].includes(p.etapa))
+        throw new TRPCError({ code: 'FORBIDDEN', message: 'Pedido coletado ou cancelado: só um administrador descarta.' })
       await db
         .update(expedicaoPedidos)
         .set({ etapa: 'descartado', etapaAntesCancelar: p.etapa, descartadoEm: agoraSqlite(), descartadoPor: ctx.user.id, motivoDescarte: input.motivo, updatedAt: agoraSqlite() })
