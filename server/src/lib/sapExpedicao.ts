@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNotNull, isNull, lte, notInArray, sql } from 'drizzle-orm'
 import { db } from '../db/client.js'
-import { clientes, empresas, expedicaoAgendamentos, expedicaoErros, expedicaoItens, expedicaoPausas, expedicaoPedidos, notifications, permissoesAdmin, sapPedidosPendentes, users } from '../db/schema.js'
+import { clientes, empresas, expedicaoAgendamentos, expedicaoErros, expedicaoFotos, expedicaoItens, expedicaoPausas, expedicaoPedidos, notifications, permissoesAdmin, sapPedidosPendentes, users } from '../db/schema.js'
 import { agoraSqlite, hojeBrString } from './dataBr.js'
 import { getConfigTexto } from './configuracoes.js'
 import { comSessaoSap, dataSap, type SapSessao } from './sapServiceLayer.js'
@@ -420,6 +420,8 @@ async function rodarSincronizacaoExpedicao(): Promise<SyncExpedicaoResultado> {
       if (anterior && (await herdarTrabalho(anterior.id, c.id))) resultado.retomados++
     }
 
+    await trazerFotosDoDescartado()
+
     // Cards que entraram antes disso existir (ou cujo anterior só foi
     // descartado depois): marca o que mudou em relação ao anterior.
     const semMarca = await db
@@ -630,6 +632,33 @@ async function pularConferenciaSoTubos(): Promise<number> {
 
 const ETAPAS_FILA = ['separacao', 'conferencia', 'embalagem', 'nf', 'agendamento', 'coleta'] as const
 type EtapaFila = (typeof ETAPAS_FILA)[number]
+
+// Fotos (bancada e NF) do card descartado vão pro card que ficou no lugar
+// dele (João, 2026-12-11) — mesmo se o novo já começou a ser separado. Roda
+// a cada rodada; foto já movida não é achada de novo.
+export async function trazerFotosDoDescartado(): Promise<number> {
+  const comFoto = await db
+    .selectDistinct({ id: expedicaoPedidos.id, empresaId: expedicaoPedidos.empresaId, ordens: expedicaoPedidos.orderEntriesSap })
+    .from(expedicaoPedidos)
+    .innerJoin(expedicaoFotos, eq(expedicaoFotos.expedicaoId, expedicaoPedidos.id))
+    .where(eq(expedicaoPedidos.etapa, 'descartado'))
+  if (!comFoto.length) return 0
+  const naFila = await db
+    .select({ id: expedicaoPedidos.id, empresaId: expedicaoPedidos.empresaId, ordens: expedicaoPedidos.orderEntriesSap })
+    .from(expedicaoPedidos)
+    .where(and(isNotNull(expedicaoPedidos.substituiId), eq(expedicaoPedidos.historico, false), notInArray(expedicaoPedidos.etapa, ['coletado', 'cancelado', 'descartado'])))
+  let n = 0
+  for (const velho of comFoto) {
+    const ordens = new Set(velho.ordens.split(','))
+    const novo = naFila
+      .filter((c) => c.id > velho.id && c.empresaId === velho.empresaId && c.ordens.split(',').some((o) => ordens.has(o)))
+      .sort((x, y) => x.id - y.id)[0]
+    if (!novo) continue
+    await db.update(expedicaoFotos).set({ expedicaoId: novo.id }).where(eq(expedicaoFotos.expedicaoId, velho.id))
+    n++
+  }
+  return n
+}
 
 // Copia pro card novo o trabalho feito no card descartado do mesmo pedido.
 // Etapa = a que ele estava ao ser descartado (etapaAntesCancelar; card
