@@ -14,6 +14,7 @@ import { useAtualizarAoGravarLigacao } from './ui/ContatoButtons'
 import MetaLigacoesHoje from './MetaLigacoesHoje'
 import AlertaBalcao from './AlertaBalcao'
 import RecadoPopup from './RecadoPopup'
+import MarcosIa from './MarcosIa'
 
 // Cor de destaque de cada empresa (design novo, teste) — ver
 // html[data-empresa] no index.css. Fica no <html> pra valer no app todo.
@@ -128,6 +129,7 @@ export default function Layout() {
       </main>
       <div className="contents print:hidden">
         <ChatFloatingButton />
+        <MarcosIa />
         <BolhasSemResposta />
         <LembretesCompromisso />
         <AlertaBalcao />

@@ -6702,3 +6702,25 @@ export const impHistorico = sqliteTable(
   },
   (t) => ({ processoIdx: index('idx_imp_historico_processo').on(t.processoId) })
 )
+
+// Marcos IA (João, 2026-12-11) — ver lib/marcosIa.ts.
+export const marcosPerguntas = sqliteTable(
+  'marcos_perguntas',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+    empresaId: integer('empresa_id').notNull(),
+    conversaId: text('conversa_id').notNull(),
+    // Dia de Brasília (YYYY-MM-DD) — o limite diário conta por ele.
+    dia: text('dia').notNull(),
+    pergunta: text('pergunta').notNull(),
+    resposta: text('resposta'),
+    situacao: text('situacao', { enum: ['respondendo', 'respondida', 'fora_do_assunto', 'erro'] }).notNull().default('respondendo'),
+    consultas: text('consultas').notNull().default('[]'),
+    tokensEntrada: integer('tokens_entrada').notNull().default(0),
+    tokensSaida: integer('tokens_saida').notNull().default(0),
+    custoUsd: real('custo_usd').notNull().default(0),
+    createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
+  },
+  (t) => ({ diaIdx: index('idx_marcos_dia').on(t.dia, t.userId), conversaIdx: index('idx_marcos_conversa').on(t.conversaId, t.id) })
+)

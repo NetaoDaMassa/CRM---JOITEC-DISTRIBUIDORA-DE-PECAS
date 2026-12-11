@@ -1,3 +1,4 @@
+import { marcosIaRouter } from './marcosIa.js'
 import { recadosRouter } from './recados.js'
 import { authRouter } from './auth.js'
 import { clientesRouter } from './clientes.js'
@@ -225,6 +226,7 @@ export const appRouter = router({
   preCadastroOdin: preCadastroOdinRouter,
   fotosProdutos: fotosProdutosRouter,
   recados: recadosRouter,
+  marcosIa: marcosIaRouter,
 })
 
 export type AppRouter = typeof appRouter

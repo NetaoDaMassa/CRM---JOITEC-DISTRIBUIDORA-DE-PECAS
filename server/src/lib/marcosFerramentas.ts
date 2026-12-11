@@ -1,0 +1,294 @@
+import Anthropic from '@anthropic-ai/sdk'
+import { z } from 'zod'
+import { and, eq } from 'drizzle-orm'
+import { db } from '../db/client.js'
+import { users } from '../db/schema.js'
+import type { AuthUser } from '../types/context.js'
+import { temFeature } from '../router/_base.js'
+import { STATUS_VALUES } from './leadsStatus.js'
+import { hojeBrString } from './dataBr.js'
+
+// Ferramentas do Marcos: SÓ LEITURA. Cada uma chama as mesmas rotas que as
+// telas usam, com o login de quem perguntou — a regra de quem vê o quê é a
+// da própria rota, não existe caminho paralelo no banco. Onde a trava de
+// admin hoje é só no menu (relatórios), `exige` repete a permissão aqui.
+
+export type CtxMarcos = { user: AuthUser; empresaId: number }
+
+async function chamar(ctx: CtxMarcos) {
+  const { appRouter } = await import('../router/index.js')
+  return appRouter.createCaller({ user: ctx.user, empresaId: ctx.empresaId })
+}
+
+// Vendedor e gestor só recebem os próprios números das rotas; admin precisa ter a tela.
+async function exige(ctx: CtxMarcos, feature: string) {
+  if (ctx.user.superAdmin || ctx.user.role !== 'admin') return
+  if (!(await temFeature(ctx.user.id, feature))) throw new ErroFerramenta('Essa pessoa não tem permissão para ver isso no CRM.')
+}
+
+// Lista de preço de tabela do SAP (a mesma base da tela de Cotações).
+const LISTA_BASE = 1
+
+export class ErroFerramenta extends Error {}
+
+const semAcento = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+
+async function idDoVendedor(ctx: CtxMarcos, nome: string | undefined): Promise<number | undefined> {
+  if (!nome) return undefined
+  if (ctx.user.role !== 'admin') {
+    const meu = semAcento(ctx.user.name)
+    if (!meu.includes(semAcento(nome))) throw new ErroFerramenta('Essa pessoa só pode ver os próprios números, não os de colegas.')
+    return ctx.user.id
+  }
+  const lista = await db.query.users.findMany({ where: and(eq(users.empresaId, ctx.empresaId), eq(users.isActive, true)), columns: { id: true, name: true } })
+  const achados = lista.filter((u) => semAcento(u.name).includes(semAcento(nome)))
+  const exato = achados.find((u) => semAcento(u.name) === semAcento(nome))
+  if (exato) return exato.id
+  if (achados.length === 1) return achados[0].id
+  if (!achados.length) throw new ErroFerramenta(`Nenhum vendedor chamado "${nome}" nesta empresa.`)
+  throw new ErroFerramenta(`Mais de uma pessoa com esse nome: ${achados.map((u) => u.name).join(', ')}. Pergunte qual.`)
+}
+
+const r2 = (n: number | null | undefined) => Math.round((n ?? 0) * 100) / 100
+const dia = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+const periodo = { de: dia, ate: dia, vendedor: z.string().max(80).optional() }
+
+function agrupar<T>(linhas: T[], chave: (l: T) => string, valor: (l: T) => number, max: number) {
+  const m = new Map<string, { nome: string; quantidade: number; valor: number }>()
+  for (const l of linhas) {
+    const nome = chave(l) || '—'
+    const a = m.get(nome) ?? { nome, quantidade: 0, valor: 0 }
+    a.quantidade++
+    a.valor += valor(l)
+    m.set(nome, a)
+  }
+  const tudo = [...m.values()].sort((a, b) => b.valor - a.valor)
+  return { total: tudo.length, maiores: tudo.slice(0, max).map((x) => ({ ...x, valor: r2(x.valor) })) }
+}
+
+type Ferramenta = { descricao: string; rotulo: string; entrada: z.ZodObject<z.ZodRawShape>; rodar: (ctx: CtxMarcos, e: any) => Promise<unknown> }
+
+const propsPeriodo = 'Datas em YYYY-MM-DD. vendedor = nome (só admin vê o de outra pessoa).'
+
+export const FERRAMENTAS: Record<string, Ferramenta> = {
+  meu_mes: {
+    rotulo: 'resumo do mês',
+    descricao: 'Resumo do mês atual: vendido x meta, quanto falta por dia, cobertura da carteira, conversão, positivação, ligações de hoje, agenda de hoje e urgências. Para admin, sem vendedor = empresa toda.',
+    entrada: z.object({ vendedor: z.string().max(80).optional() }),
+    async rodar(ctx, e) {
+      await exige(ctx, 'kanban')
+      const vendedorId = await idDoVendedor(ctx, e.vendedor)
+      const p = await (await chamar(ctx)).funil.painelDoDia({ vendedorId, todos: ctx.user.role === 'admin' && !vendedorId })
+      return { ...p, urgencias: { ...p.urgencias, clientesCompromissosAtrasados: undefined, pararamDeComprar: p.urgencias.pararamDeComprar.length } }
+    },
+  },
+  vendas: {
+    rotulo: 'vendas',
+    descricao: `Vendas de um período: total, ticket médio, ranking por vendedor e por cliente e as maiores vendas. ${propsPeriodo}`,
+    entrada: z.object(periodo),
+    async rodar(ctx, e) {
+      await exige(ctx, 'relatorio_visao_geral')
+      const vendedorId = await idDoVendedor(ctx, e.vendedor)
+      const c = await chamar(ctx)
+      const entrada = { dataInicio: e.de, dataFim: e.ate, vendedorId }
+      const [t, lista] = await Promise.all([c.reports.vendas(entrada), c.reports.vendasLista(entrada)])
+      const linhas = Array.isArray(lista) ? lista : (lista as { linhas: any[] }).linhas
+      return {
+        quantidade: t.quantidade,
+        valorTotal: r2(t.valorTotal),
+        ticketMedio: r2(t.ticketMedio),
+        porVendedor: agrupar(linhas, (l: any) => l.vendedor, (l: any) => l.valor, 30),
+        porCliente: agrupar(linhas, (l: any) => l.cliente, (l: any) => l.valor, 20),
+        ultimasVendas: [...linhas].sort((a: any, b: any) => b.data.localeCompare(a.data)).slice(0, 15).map((l: any) => ({ data: l.data, cliente: l.cliente, vendedor: l.vendedor, valor: r2(l.valor), pedido: l.numero, pagamento: l.condicaoPagamento })),
+      }
+    },
+  },
+  buscar_cliente: {
+    rotulo: 'clientes',
+    descricao: 'Procura cliente por nome, código ou CNPJ. Devolve o id, usado em ficha_cliente.',
+    entrada: z.object({ busca: z.string().min(2).max(80) }),
+    async rodar(ctx, e) {
+      await exige(ctx, 'clientes')
+      const l = await (await chamar(ctx)).clientes.list({ q: e.busca, pagina: 1 })
+      return { total: l.total, clientes: l.items.slice(0, 15).map((c) => ({ id: c.id, nome: c.razaoSocial, codigo: c.codigo, cidade: c.cidade, estado: c.estado, vendedor: c.vendedorAtual?.name })) }
+    },
+  },
+  ficha_cliente: {
+    rotulo: 'ficha do cliente',
+    descricao: 'Tudo de um cliente: dados, compras, cotações, boletos e atrasos, e em que passo estão os pedidos dele (separação, nota, coleta). Precisa do id (use buscar_cliente antes).',
+    entrada: z.object({ cliente_id: z.number().int() }),
+    async rodar(ctx, e) {
+      await exige(ctx, 'clientes')
+      const c = await chamar(ctx)
+      const cli = await c.clientes.get({ id: e.cliente_id })
+      const vazio = () => null
+      const [compras, cotacoes, boletos, pedidos] = await Promise.all([
+        c.historicoSap.vendasDoCliente({ clienteId: cli.id }).catch(vazio),
+        c.historicoSap.cotacoesDoCliente({ clienteId: cli.id }).catch(vazio),
+        c.sapFinanceiro.doCliente({ clienteId: cli.id }).catch(vazio),
+        c.expedicao.jornadaCliente({ clienteId: cli.id }).catch(vazio),
+      ])
+      return {
+        nome: cli.razaoSocial,
+        codigo: cli.codigo,
+        cidade: cli.cidade,
+        estado: cli.estado,
+        telefone: cli.telefoneWhatsapp,
+        vendedor: cli.vendedorAtual?.name,
+        contatosRegistrados: cli.qtdContatos,
+        compras: compras && { total: r2(compras.total), pedidos: compras.qtd, ticketMedio: r2(compras.ticketMedio), ultimaCompra: compras.ultimaCompra, porAno: compras.porAno, ultimas: compras.linhas.slice(0, 8) },
+        cotacoes: cotacoes && { emAberto: cotacoes.aberto, taxaFechamento: cotacoes.taxaFechamento, ultimas: cotacoes.cotacoes.slice(0, 8) },
+        financeiro: boletos && { inadimplente: boletos.inadimplente, vencido: boletos.vencido, aVencer: boletos.aVencer },
+        pedidosEmAndamento: pedidos?.slice(0, 8).map((p: any) => ({ pedido: p.pedido, situacao: p.texto, detalhe: p.detalhe, data: p.data, atrasado: p.atrasado, transportadora: p.transportadora })),
+      }
+    },
+  },
+  achar_pedido: {
+    rotulo: 'pedidos',
+    descricao: 'Acha um pedido/venda pelo número (mínimo 3 números): cliente, vendedor, etapa e valor.',
+    entrada: z.object({ numero: z.string().min(3).max(30) }),
+    async rodar(ctx, e) {
+      await exige(ctx, 'kanban')
+      return (await chamar(ctx)).funil.buscarPedidoTodosMeses({ termo: e.numero })
+    },
+  },
+  clientes_parados: {
+    rotulo: 'clientes parados',
+    descricao: 'Clientes da carteira sem comprar ou sem contato há pelo menos N dias. tipo: sem_compra ou sem_contato.',
+    entrada: z.object({ tipo: z.enum(['sem_compra', 'sem_contato']), dias: z.number().int().min(1).max(1500), vendedor: z.string().max(80).optional() }),
+    async rodar(ctx, e) {
+      await exige(ctx, 'relatorio_alertas')
+      const vendedorId = await idDoVendedor(ctx, e.vendedor)
+      const c = await chamar(ctx)
+      const entrada = { minimoDias: e.dias, vendedorId }
+      const bruto: any = e.tipo === 'sem_compra' ? await c.reports.clientesSemVendaDias(entrada) : await c.reports.diasSemContato(entrada)
+      const linhas: any[] = Array.isArray(bruto) ? bruto : bruto.itens
+      // Quem nunca comprou vem primeiro e esconderia quem parou de comprar.
+      const dias = (l: any) => (e.tipo === 'sem_compra' ? l.diasSemVenda : l.dias) ?? null
+      const com = linhas.filter((l) => dias(l) != null).sort((a, b) => dias(a) - dias(b))
+      return { total: linhas.length, nunca: linhas.length - com.length, amostra_dos_mais_recentes: com.slice(0, 30) }
+    },
+  },
+  orcamentos_abertos: {
+    rotulo: 'orçamentos em aberto',
+    descricao: 'Orçamentos em negociação: valor total, maiores e há quantos dias estão parados.',
+    entrada: z.object({ vendedor: z.string().max(80).optional() }),
+    async rodar(ctx, e) {
+      await exige(ctx, 'relatorio_orcamentos')
+      const r = await (await chamar(ctx)).reports.orcamentosAbertos({ vendedorId: await idDoVendedor(ctx, e.vendedor) })
+      return { quantidade: r.quantidade, valorTotal: r2(r.valorTotal), porVendedor: agrupar(r.linhas, (l) => l.vendedorNome, (l) => l.valorOrcado ?? 0, 30), maiores: r.linhas.slice(0, 25) }
+    },
+  },
+  produtos_mais_vendidos: {
+    rotulo: 'produtos vendidos',
+    descricao: `Produtos mais comprados pelos clientes no período. ${propsPeriodo}`,
+    entrada: z.object(periodo),
+    async rodar(ctx, e) {
+      await exige(ctx, 'relatorio_orcamentos')
+      return (await (await chamar(ctx)).reports.itensMaisComprados({ dataInicio: e.de, dataFim: e.ate, vendedorId: await idDoVendedor(ctx, e.vendedor) })).slice(0, 25)
+    },
+  },
+  produto_preco_estoque: {
+    rotulo: 'preço e estoque',
+    descricao: 'Preço de tabela e estoque de um produto, por nome ou código (Joitec, Automação e Odin Tubos).',
+    entrada: z.object({ busca: z.string().min(2).max(80) }),
+    async rodar(ctx, e) {
+      const c = await chamar(ctx)
+      const palavras = semAcento(e.busca).split(/\s+/).filter(Boolean)
+      const achados = (await c.cotacoesCrm.catalogo({ lista: LISTA_BASE })).filter((i) => {
+        const alvo = semAcento(`${i.codigo} ${i.codigoAntigo ?? ''} ${i.nome}`)
+        return palavras.every((p) => alvo.includes(p))
+      })
+      return { total: achados.length, itens: achados.sort((a, b) => b.estoque - a.estoque).slice(0, 15).map((i) => ({ codigo: i.codigo, codigoAntigo: i.codigoAntigo, nome: i.nome, unidade: i.unidade, precoDeTabela: i.preco, estoque: i.estoque })) }
+    },
+  },
+  boletos: {
+    rotulo: 'boletos',
+    descricao: 'Boletos em aberto dos clientes da carteira. situacao: vencidos ou a_vencer.',
+    entrada: z.object({ situacao: z.enum(['vencidos', 'a_vencer']), vendedor: z.string().max(80).optional() }),
+    async rodar(ctx, e) {
+      const r = await (await chamar(ctx)).sapFinanceiro.boletosCarteira({ vendedorId: await idDoVendedor(ctx, e.vendedor) })
+      const hoje = hojeBrString()
+      const l = r.linhas.filter((x) => (e.situacao === 'vencidos' ? x.vencimento < hoje : x.vencimento >= hoje))
+      return { atualizadoEm: r.atualizadoEm, porCliente: agrupar(l, (x) => x.cliente, (x) => x.valor, 25), valorTotal: r2(l.reduce((s, x) => s + x.valor, 0)), boletos: l.slice(0, 25).map((x) => ({ cliente: x.cliente, documento: x.documento, vencimento: x.vencimento, valor: r2(x.valor), vendedor: x.vendedor })) }
+    },
+  },
+  leads: {
+    rotulo: 'leads',
+    descricao: 'Leads: contagem por etapa e lista. busca por nome/empresa. Datas opcionais em YYYY-MM-DD.',
+    entrada: z.object({ status: z.enum(STATUS_VALUES).optional(), busca: z.string().max(80).optional(), de: dia.optional(), ate: dia.optional() }),
+    async rodar(ctx, e) {
+      if (!ctx.user.superAdmin && !(await temFeature(ctx.user.id, 'leads'))) throw new ErroFerramenta('Essa pessoa não tem a tela de Leads liberada.')
+      const l = await (await chamar(ctx)).leads.list({ status: e.status, search: e.busca, dateFrom: e.de, dateTo: e.ate, page: 1, pageSize: 3000 })
+      const porEtapa: Record<string, number> = {}
+      for (const x of l.data) porEtapa[x.status] = (porEtapa[x.status] ?? 0) + 1
+      return { total: l.total, porEtapa, lista: l.data.slice(0, 20).map((x: any) => ({ nome: x.name, empresa: x.company, cidade: x.city, etapa: x.status, vendedor: x.vendor?.name, origem: x.source, proximoContato: x.nextContactAt, criadoEm: x.createdAt })) }
+    },
+  },
+  agenda: {
+    rotulo: 'agenda',
+    descricao: 'Compromissos de um período. Datas em YYYY-MM-DD.',
+    entrada: z.object({ de: dia, ate: dia, vendedor: z.string().max(80).optional() }),
+    async rodar(ctx, e) {
+      // Sem nome, é sempre a agenda de quem perguntou (a rota traz a de todos pro admin).
+      const vendedorId = (await idDoVendedor(ctx, e.vendedor)) ?? ctx.user.id
+      if (vendedorId !== ctx.user.id) await exige(ctx, 'agenda')
+      const l = await (await chamar(ctx)).compromissos.listar({ dataInicio: e.de, dataFim: e.ate, vendedorId })
+      return { total: l.length, lista: l.slice(0, 30).map((x: any) => ({ quando: x.dataHora, tipo: x.tipo, titulo: x.titulo, cliente: x.cliente?.razaoSocial, feito: x.concluido })) }
+    },
+  },
+  propostas_odin: {
+    rotulo: 'propostas',
+    descricao: 'Funil de propostas da Odin Compressores: quantidade por etapa e as mais recentes.',
+    entrada: z.object({ vendedor: z.string().max(80).optional() }),
+    async rodar(ctx, e) {
+      const l: any[] = await (await chamar(ctx)).propostas.listar({ vendedorId: await idDoVendedor(ctx, e.vendedor) })
+      const porEtapa: Record<string, number> = {}
+      for (const p of l) porEtapa[p.stage] = (porEtapa[p.stage] ?? 0) + 1
+      return { total: l.length, porEtapa, recentes: l.slice(0, 20).map((p) => ({ cliente: p.clienteNome, produtos: p.produtosDescricao?.slice(0, 120), etapa: p.stage, vendedor: p.vendedor?.name, retorno: p.dataRetorno, atualizada: p.updatedAt })) }
+    },
+  },
+}
+
+// Esquema que a IA recebe. Ordem fixa (cache).
+function esquema(o: z.ZodObject<z.ZodRawShape>): Anthropic.Tool.InputSchema {
+  const properties: Record<string, unknown> = {}
+  const required: string[] = []
+  for (const [k, v] of Object.entries(o.shape)) {
+    const opcional = v instanceof z.ZodOptional
+    const base: z.ZodTypeAny = opcional ? (v as z.ZodOptional<z.ZodTypeAny>).unwrap() : (v as z.ZodTypeAny)
+    if (!opcional) required.push(k)
+    properties[k] = base instanceof z.ZodEnum ? { type: 'string', enum: base.options } : { type: base instanceof z.ZodNumber ? 'number' : 'string' }
+  }
+  return { type: 'object', properties, required, additionalProperties: false }
+}
+
+export const FORA_DO_ASSUNTO = 'fora_do_assunto'
+export const FERRAMENTAS_IA: Anthropic.Tool[] = [
+  ...Object.entries(FERRAMENTAS).map(([name, f]) => ({ name, description: f.descricao, input_schema: esquema(f.entrada) })),
+  {
+    name: FORA_DO_ASSUNTO,
+    description: 'Use quando o pedido não tem nenhuma relação com trabalho (piada, jogo, fofoca, horóscopo, futebol, receita, conversa pessoal, tarefa de escola). Encerra a pergunta. Cumprimento, dúvida de produto, e-mail, conta ou texto de trabalho NÃO são fora do assunto.',
+    input_schema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+]
+
+const LIMITE_TEXTO = 12_000
+export async function rodarFerramenta(ctx: CtxMarcos, nome: string, entrada: unknown): Promise<{ texto: string; erro: boolean }> {
+  const f = Object.hasOwn(FERRAMENTAS, nome) ? FERRAMENTAS[nome] : undefined
+  if (!f) return { texto: 'Consulta desconhecida.', erro: true }
+  const lido = f.entrada.safeParse(entrada)
+  if (!lido.success) return { texto: `Parâmetros inválidos: ${lido.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ')}`, erro: true }
+  try {
+    const txt = JSON.stringify(await f.rodar(ctx, lido.data), (_k, v) => (v === null || v === '' ? undefined : v)) ?? '{}'
+    return { texto: txt.length > LIMITE_TEXTO ? `${txt.slice(0, LIMITE_TEXTO)}… [lista cortada: há mais itens que não aparecem aqui]` : txt, erro: false }
+  } catch (e) {
+    const codigo = (e as { code?: string }).code
+    const msg = (e as Error).message ?? ''
+    if (codigo === 'FORBIDDEN' || /acesso negado|não liberad|acesso restrito/i.test(msg)) return { texto: 'Sem permissão: essa pessoa não pode ver isso no CRM.', erro: true }
+    if (e instanceof ErroFerramenta) return { texto: msg, erro: true }
+    if (codigo === 'NOT_FOUND' || /não encontrad/i.test(msg)) return { texto: 'Não encontrado.', erro: true }
+    console.error('[marcos-ia] consulta', nome, e)
+    return { texto: 'A consulta falhou agora. Diga que não conseguiu consultar; não invente números.', erro: true }
+  }
+}

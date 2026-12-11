@@ -1,0 +1,31 @@
+import { z } from 'zod'
+import { TRPCError } from '@trpc/server'
+import { router, protectedProcedure, superAdminProcedure } from './_base.js'
+import { conversaMarcos, ErroMarcos, MAX_LETRAS, perguntarAoMarcos, podeUsarMarcos, salvarConfigMarcos, situacaoMarcos, usoMarcos } from '../lib/marcosIa.js'
+
+const marcosProcedure = protectedProcedure.use(async ({ ctx, next }) => {
+  if (!(await podeUsarMarcos(ctx.user))) throw new TRPCError({ code: 'FORBIDDEN', message: 'O Marcos é só para o comercial.' })
+  return next({ ctx })
+})
+
+export const marcosIaRouter = router({
+  situacao: protectedProcedure.query(async ({ ctx }) => {
+    if (!(await podeUsarMarcos(ctx.user))) return { pode: false as const, bloqueio: null, restantes: 0 }
+    return { pode: true as const, ...(await situacaoMarcos(ctx.user)) }
+  }),
+  conversa: marcosProcedure.input(z.object({ conversaId: z.string().uuid() })).query(({ ctx, input }) => conversaMarcos({ user: ctx.user, empresaId: ctx.empresaId }, input.conversaId)),
+  perguntar: marcosProcedure
+    .input(z.object({ conversaId: z.string().uuid(), pergunta: z.string().trim().min(1).max(MAX_LETRAS) }))
+    .mutation(async ({ ctx, input }) => {
+      try {
+        return await perguntarAoMarcos({ user: ctx.user, empresaId: ctx.empresaId }, input.conversaId, input.pergunta)
+      } catch (e) {
+        if (e instanceof ErroMarcos) throw new TRPCError({ code: 'BAD_REQUEST', message: e.message })
+        throw e
+      }
+    }),
+  uso: superAdminProcedure.query(() => usoMarcos()),
+  salvarConfig: superAdminProcedure
+    .input(z.object({ ligado: z.boolean(), orcamento: z.number().min(0).max(5000), dias: z.number().int().min(1).max(365), porPessoa: z.number().int().min(1).max(500), reiniciar: z.boolean().default(false) }))
+    .mutation(({ input }) => salvarConfigMarcos(input)),
+})
