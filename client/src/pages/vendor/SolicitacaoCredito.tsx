@@ -148,7 +148,10 @@ function FormularioNovaSolicitacao() {
   const [cnpj, setCnpj] = useState('')
   const [nomeEmpresa, setNomeEmpresa] = useState('')
   const soCnpj = podeSoCnpj && semCadastro
-  const [tipo, setTipo] = useState<'consulta' | 'limite' | 'pagamento'>('consulta')
+  const [tipoEscolhido, setTipo] = useState<'consulta' | 'limite' | 'pagamento'>('consulta')
+  // "Confirmar pagamento" só na Compretec Loja Física (João, 2026-12-11).
+  const podePagamento = slugAtivo === 'compretec-loja-fisica'
+  const tipo = tipoEscolhido === 'pagamento' && !podePagamento ? 'consulta' : tipoEscolhido
   const [tipoConsulta, setTipoConsulta] = useState<'geral' | 'limpo'>('geral')
   const [cliente, setCliente] = useState<{ id: number; razaoSocial: string } | null>(null)
   const [valorPedido, setValorPedido] = useState('')
@@ -269,9 +272,11 @@ function FormularioNovaSolicitacao() {
           <Button variant={tipo === 'limite' ? 'primary' : 'secondary'} size="sm" onClick={() => setTipo('limite')}>
             Limite de crédito
           </Button>
-          <Button variant={tipo === 'pagamento' ? 'primary' : 'secondary'} size="sm" onClick={() => { setTipo('pagamento'); setPedidoPropostaId(null) }}>
-            Confirmar pagamento
-          </Button>
+          {podePagamento && (
+            <Button variant={tipo === 'pagamento' ? 'primary' : 'secondary'} size="sm" onClick={() => { setTipo('pagamento'); setPedidoPropostaId(null) }}>
+              Confirmar pagamento
+            </Button>
+          )}
         </div>
       </div>
 
@@ -650,7 +655,7 @@ export default function SolicitacaoCredito() {
             <b>Pesquise antes:</b> na caixa "Antes de pedir", digite o código, o CNPJ/CPF ou o nome do cliente. Se ele foi consultado há pouco tempo ou já tem pedido esperando, não precisa mandar de novo.
           </>,
           <>
-            Em <b>Nova solicitação</b>, escolha <b>Consulta</b> (o financeiro diz se o cliente está limpo no Serasa e qual o limite) ou <b>Limite de crédito</b> (quando precisa de limite para um pedido; informe o valor do pedido). Para o financeiro conferir um pagamento antes do pedido, use <b>Confirmar pagamento</b>.
+            Em <b>Nova solicitação</b>, escolha <b>Consulta</b> (o financeiro diz se o cliente está limpo no Serasa e qual o limite) ou <b>Limite de crédito</b> (quando precisa de limite para um pedido; informe o valor do pedido). Na Compretec Loja Física, para o financeiro conferir um pagamento antes do pedido, use <b>Confirmar pagamento</b>.
           </>,
           <>
             Escolha o <b>cliente da sua carteira</b>. Se quiser, preencha informações fiscais e observações e anexe prints ou documentos.

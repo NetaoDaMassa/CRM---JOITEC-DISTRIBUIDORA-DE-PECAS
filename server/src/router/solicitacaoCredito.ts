@@ -22,6 +22,8 @@ const anexoInput = z.object({
 // cliente_id vazio, nome/código vêm do que o vendedor digitou.
 // Compretec Loja Física (João, 2026-12-11): CNPJ ou CPF (balcão).
 const EMPRESAS_CNPJ_AVULSO = new Set(['odin-compressores', 'compretec-loja-fisica'])
+// "Confirmar pagamento" só na Compretec Loja Física (João, 2026-12-11).
+const EMPRESAS_CONFIRMAR_PAGAMENTO = new Set(['compretec-loja-fisica'])
 const EMPRESAS_CPF_AVULSO = new Set(['compretec-loja-fisica'])
 const clienteNomeSql = sql<string>`coalesce(${clientes.razaoSocial}, ${solicitacoesCredito.nomeAvulso}, ${solicitacoesCredito.cnpjAvulso}, '—')`
 const clienteCodigoSql = sql<string>`coalesce(${clientes.codigo}, 'sem cadastro')`
@@ -335,6 +337,10 @@ export const solicitacaoCreditoRouter = router({
       // "Só verificar se está limpo" saiu (financeiro, 2026-11-13): toda
       // consulta já responde primeiro se está limpo.
       if (input.tipo === 'consulta') input.tipoConsulta = 'geral'
+      if (input.tipo === 'pagamento') {
+        const emp = await db.query.empresas.findFirst({ where: eq(empresas.id, ctx.empresaId), columns: { slug: true } })
+        if (!emp || !EMPRESAS_CONFIRMAR_PAGAMENTO.has(emp.slug)) throw new Error('Confirmar pagamento é só da Compretec Loja Física')
+      }
       if (input.tipo === 'pagamento' && !input.valorSolicitado) throw new Error('Informe o valor do pagamento')
       // Pagamento: o mesmo cliente pode ter dois pagamentos diferentes
       // esperando; só barra o mesmo valor repetido (clique duplo).
