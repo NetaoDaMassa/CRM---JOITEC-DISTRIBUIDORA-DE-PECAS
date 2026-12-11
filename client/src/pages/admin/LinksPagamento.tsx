@@ -54,6 +54,17 @@ A Belluno precisará confirmar algumas informações diretamente com o cliente e
 Orientem o cliente a ficar atento às ligações da Belluno, pois essa confirmação é necessária para a aprovação do pagamento.`,
   },
   {
+    chave: 'naopago',
+    rotulo: '❌ Não foi pago',
+    texto: `ATENÇÃO!
+
+Até o momento, o pagamento NÃO consta como realizado na Belluno.
+
+Verifique com o cliente se o pagamento foi concluído pelo link enviado ao e-mail dele. Caso tenha ocorrido algum problema (cartão recusado, limite ou dados incorretos), o cliente pode tentar novamente ou podemos gerar um novo link.
+
+Enquanto o pagamento não for confirmado, não será dada continuidade ao processo.`,
+  },
+  {
     chave: 'repassado',
     rotulo: '💰 Valor repassado',
     texto: `ATENÇÃO!
