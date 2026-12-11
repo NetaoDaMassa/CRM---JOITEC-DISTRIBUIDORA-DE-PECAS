@@ -269,7 +269,15 @@ async function buscarFunilComFiltro(filtroFunil: SQL, ctxUserId: number, ctxIsAd
     // Só funde quando os dois cards são do MESMO vendedor — no Kanban do
     // admin em "Todos os vendedores" o board mistura donos diferentes, e
     // fundir ali esconderia o card de um deles.
-    if (funilA && funilB && funilA.vendedorId === funilB.vendedorId) {
+    //
+    // Card em Negociação nunca fica escondido (caso Vera Lucia Renner,
+    // 2026-12-11: contava em "Orçamentos em aberto" e o vendedor não achava
+    // no Kanban). Se só um dos dois está em Negociação, é ele quem aparece;
+    // se os dois estão, ou o outro já tem venda, ficam os 2 cards.
+    const negA = funilA?.etapa === 'negociacao'
+    const negB = funilB?.etapa === 'negociacao'
+    const mostrarOsDois = !!funilA && !!funilB && ((negA && negB) || (negA && funilB.vendas.length > 0) || (negB && funilA.vendas.length > 0))
+    if (funilA && funilB && funilA.vendedorId === funilB.vendedorId && !mostrarOsDois) {
       // Os dois têm card aqui — funde no card de quem vinculou primeiro
       // (`clienteId` é sempre o cliente de onde o vendedor clicou "vincular",
       // `clienteVinculadoId` é o que ele buscou e escolheu) — não no mais
@@ -278,7 +286,7 @@ async function buscarFunilComFiltro(filtroFunil: SQL, ctxUserId: number, ctxIsAd
       // Exceção: se só o card vinculado tem venda, ele é quem aparece — senão a
       // venda some do Kanban (caso Evandro/Claudia 2026-11-25: cadastro novo
       // feito pra efetivar a venda, vinculado ao antigo).
-      const [primario, secundario] = funilB.vendas.length > 0 && funilA.vendas.length === 0 ? [funilB, funilA] : [funilA, funilB]
+      const [primario, secundario] = negB || (!negA && funilB.vendas.length > 0 && funilA.vendas.length === 0) ? [funilB, funilA] : [funilA, funilB]
       if (idsFundidos.has(primario.id)) continue // já é secundário de outro par — evita encadear fusões
       idsFundidos.add(secundario.id)
       const lista =

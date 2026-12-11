@@ -677,6 +677,8 @@ export default function FunilBoard({
         (c) =>
           c.razaoSocial.toLowerCase().includes(termo) ||
           c.codigo?.toLowerCase().includes(termo) ||
+          // Cadastro vinculado que está dentro deste card: acha pelo nome/código dele também.
+          c.cnpjsDisponiveis.some((v) => v.razaoSocial.toLowerCase().includes(termo) || v.codigo?.toLowerCase().includes(termo)) ||
           (c.email && c.email.toLowerCase().includes(termo)) ||
           c.emailsExtras.some((e) => e.email.toLowerCase().includes(termo)) ||
           (c.inscricaoEstadual && c.inscricaoEstadual.toLowerCase().includes(termo)) ||
