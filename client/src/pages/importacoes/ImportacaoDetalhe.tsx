@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import {
+  Info,
   ArrowLeft,
   ShieldCheck,
   Pencil,
@@ -875,6 +876,12 @@ function Custos({ d }: { d: Detalhe }) {
             <AlertTriangle size={13} className="shrink-0 mt-0.5" /> {a}
           </p>
         ))}
+        {calc.pronto &&
+          calc.infoDuimp.map((a) => (
+            <p key={a} className="text-xs text-cyan-200 flex gap-1.5">
+              <Info size={13} className="shrink-0 mt-0.5" /> {a}
+            </p>
+          ))}
         {!calc.pronto ? (
           <p className="text-sm text-dark-500">Lance pelo menos o câmbio da DI para calcular. Mercadoria: {usd(calc.mercadoriaUsd)}.</p>
         ) : (
@@ -886,7 +893,7 @@ function Custos({ d }: { d: Detalhe }) {
                     ['Mercadoria', usd(calc.mercadoriaUsd)],
                     ['Mercadoria em reais (× câmbio da DI)', brl(calc.mercadoriaBrl)],
                     ...(calc.freteInvoiceUsd ? ([['Frete/seguro que veio na invoice', usd(calc.freteInvoiceUsd)]] as [string, string][]) : []),
-                    [<Rotulo key="va" texto="Valor aduaneiro" dica={TERMOS.valorAduaneiro} />, brl(calc.valorAduaneiro)],
+                    [<Rotulo key="va" texto={calc.infoDuimp.length || calc.pelaDuimp ? 'Valor aduaneiro (da DUIMP)' : 'Valor aduaneiro'} dica={TERMOS.valorAduaneiro} />, brl(calc.valorAduaneiro)],
                     ['Impostos pagos (todos)', brl(calc.impostosTodos)],
                     ['− Impostos que viram crédito', brl(calc.creditados)],
                     ['Despesas no Brasil', brl(calc.despesas)],
@@ -917,7 +924,11 @@ function Custos({ d }: { d: Detalhe }) {
             </div>
           </div>
         )}
-        <p className="text-[11px] text-dark-500">Rateio pelo valor de cada item (igual à planilha): custo da peça = preço US$ × câmbio da DI × fator. O custo de cada item aparece na aba Itens.</p>
+        <p className="text-[11px] text-dark-500">
+          {calc.pronto && calc.pelaDuimp
+            ? 'Custo de cada peça pela DUIMP (igual à nota da trading): valor aduaneiro do item + II do NCM dele + despesas rateadas pelo valor aduaneiro. O custo de cada item aparece na aba Itens.'
+            : 'Rateio pelo valor de cada item (igual à planilha): custo da peça = preço US$ × câmbio da DI × fator. Lançando a DUIMP em PDF, o custo de cada peça passa a ser pela DUIMP (igual à nota). O custo de cada item aparece na aba Itens.'}
+        </p>
       </Bloco>
     </div>
   )

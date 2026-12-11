@@ -799,11 +799,30 @@ export const importacoesRouter = router({
           .max(3000)
           .optional(),
         arquivos: z.array(z.string().max(200)).max(20).optional(),
+        duimp: z
+          .object({
+            numero: z.string().max(40).optional(),
+            valorAduaneiro: z.number().finite().positive(),
+            vmleUsd: z.number().finite().nullable(),
+            freteUsd: z.number().finite().nullable(),
+            seguroUsd: z.number().finite().nullable(),
+            adicoes: z.array(z.object({ ncm: z.string().max(20), valorAduaneiro: z.number().finite(), ii: z.number().finite(), ipi: z.number().finite(), pis: z.number().finite(), cofins: z.number().finite() })).max(500),
+            itens: z.array(z.object({ codigo: z.string().max(80).nullable(), descricao: z.string().max(500), ncm: z.string().max(20).nullable(), quantidade: z.number().finite(), totalUsd: z.number().finite() })).max(3000),
+          })
+          .optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
       const p = await carregar(input.processoId)
       const feito: string[] = []
+      if (input.duimp) {
+        const duimpJson = JSON.stringify(input.duimp)
+        await db
+          .insert(impCustos)
+          .values({ processoId: p.id, duimpJson, updatedAt: agoraSqlite() })
+          .onConflictDoUpdate({ target: impCustos.processoId, set: { duimpJson, updatedAt: agoraSqlite() } })
+        feito.push('valor aduaneiro e itens da DUIMP (custo por item)')
+      }
       const chaves = Object.keys(input.custos) as (keyof typeof input.custos)[]
       if (chaves.length) {
         const vals = Object.fromEntries(chaves.map((k) => [k, input.custos[k]]))

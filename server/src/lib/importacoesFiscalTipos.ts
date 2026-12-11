@@ -5,6 +5,12 @@ export const CAMPOS_FISCAIS = ['cambioDi', 'freteUsd', 'seguroUsd', 'ii', 'ipi',
 export type CampoFiscal = (typeof CAMPOS_FISCAIS)[number]
 export type CamposCusto = Partial<Record<CampoFiscal, number>>
 export type ItemDuimp = { codigo: string | null; descricao: string; ncm: string | null; quantidade: number; precoUnitUsd: number; totalUsd: number | null }
+// Grupo de tributação da DUIMP (uma "adição" por NCM) e o resumo que vai pro
+// custo: valor aduaneiro oficial + impostos de cada NCM + valor de cada item.
+// Com isso o custo por peça fecha com a nota da trading (ODIN 014.26, NF 686).
+export type AdicaoDuimp = { ncm: string; valorAduaneiro: number; ii: number; ipi: number; pis: number; cofins: number }
+export type ItemResumoDuimp = { codigo: string | null; descricao: string; ncm: string | null; quantidade: number; totalUsd: number }
+export type ResumoDuimp = { numero?: string; valorAduaneiro: number; vmleUsd: number | null; freteUsd: number | null; seguroUsd: number | null; adicoes: AdicaoDuimp[]; itens: ItemResumoDuimp[] }
 export type DadosFiscais = { numeroDi?: string; dataDi?: string; canal?: 'verde' | 'amarelo' | 'vermelho' | 'cinza'; bl?: string; despachante?: string; etaReal?: string; importador?: string }
 export type DocumentoFiscal = {
   tipo: 'duimp' | 'nfe'
@@ -18,6 +24,7 @@ export type DocumentoFiscal = {
   origem: Partial<Record<CampoFiscal, string>>
   dados: DadosFiscais
   itens: ItemDuimp[]
+  duimp?: ResumoDuimp
   // Só informativo (não tem campo): CBS/IBS da reforma, conferências
   info: string[]
   avisos: string[]
@@ -50,5 +57,6 @@ export function juntarFiscais(docs: DocumentoFiscal[]) {
   const nums = new Set(docs.map((d) => d.dados.numeroDi).filter(Boolean))
   if (nums.size > 1) avisos.push(`Os arquivos são de DUIMPs diferentes (${[...nums].join(', ')}). Confira se são do mesmo processo.`)
   const itens = docs.find((d) => d.tipo === 'duimp' && d.itens.length)?.itens ?? []
-  return { custos, origem, dados, itens, avisos }
+  const duimp = docs.find((d) => d.tipo === 'duimp' && d.duimp)?.duimp ?? null
+  return { custos, origem, dados, itens, avisos, duimp }
 }

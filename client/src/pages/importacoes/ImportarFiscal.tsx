@@ -104,6 +104,7 @@ export default function ImportarFiscal({ open, onClose, processoId, arquivosInic
       dados: junto.dados,
       itens: lancarItens && !temItens && junto.itens.length ? junto.itens.map(({ totalUsd: _t, ...i }) => i) : undefined,
       arquivos: lidos.map((d) => d.nomeArquivo),
+      duimp: junto.duimp ?? undefined,
     })
   }
   const p = det?.processo as (Record<string, unknown> & { codigo: string }) | undefined
@@ -210,6 +211,11 @@ export default function ImportarFiscal({ open, onClose, processoId, arquivosInic
                             return `${ROT_DADO[k]}: ${txt}${hoje && k !== 'canal' && hoje !== v ? ' (já preenchido — mantém)' : ''}`
                           })
                           .join(' · ')}
+                      </p>
+                    )}
+                    {junto.duimp && (
+                      <p className="text-xs text-cyan-200 flex gap-1.5">
+                        <Info size={13} className="shrink-0 mt-0.5" /> O valor aduaneiro da DUIMP ({junto.duimp.valorAduaneiro.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}) e os impostos de cada NCM também são gravados: o custo total e o custo de cada peça passam a bater com a nota.
                       </p>
                     )}
                     {junto.itens.length > 0 && (

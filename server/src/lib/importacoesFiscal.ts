@@ -16,7 +16,7 @@
 //    Essa despesa já inclui o Siscomex (o total da nota fecha assim), então
 //    Outras = nacionalização − Siscomex − AFRMM, pra não contar duas vezes.
 
-import type { CamposCusto, DocumentoFiscal, ItemDuimp } from './importacoesFiscalTipos.js'
+import type { AdicaoDuimp, CamposCusto, DocumentoFiscal, ItemDuimp } from './importacoesFiscalTipos.js'
 export type { DocumentoFiscal } from './importacoesFiscalTipos.js'
 
 export async function linhasPdf(buf: Buffer | Uint8Array): Promise<string[]> {
@@ -195,8 +195,34 @@ export function lerDuimp(linhas: string[]): DocumentoFiscal {
       totalUsd: t,
     })
   }
-  const somaItens = itens.reduce((s, i) => s + i.quantidade * i.precoUnitUsd, 0)
-  if (vmleUsd != null && itens.length && Math.abs(somaItens - vmleUsd) > 1) avisos.push(`A soma dos itens da DUIMP (US$ ${somaItens.toFixed(2)}) não bate com o VMLE (US$ ${vmleUsd.toFixed(2)}).`)
+  // O valor do item na DUIMP é na condição de venda (CFR/CIF: já tem o frete
+  // rateado), então a soma bate com VMLE + frete + seguro, não só com o VMLE.
+  const somaItens = itens.reduce((s, i) => s + (i.totalUsd ?? i.quantidade * i.precoUnitUsd), 0)
+  const cifUsd = (vmleUsd ?? 0) + (custos.freteUsd ?? 0) + (custos.seguroUsd ?? 0)
+  if (vmleUsd != null && itens.length && Math.abs(somaItens - vmleUsd) > 1 && Math.abs(somaItens - cifUsd) > 1)
+    avisos.push(`A soma dos itens da DUIMP (US$ ${somaItens.toFixed(2)}) não bate com o VMLE (US$ ${vmleUsd.toFixed(2)}) nem com VMLE + frete + seguro (US$ ${cifUsd.toFixed(2)}).`)
+
+  // Adições: "ADIÇÃO ...: 001  NCM: 84148019" seguida de VALOR ADUANEIRO, II, IPI, PIS, COFINS (valor depois do "R$")
+  const adicoes: AdicaoDuimp[] = []
+  const valorRs = (l: string) => numBr(l.match(new RegExp(`R\\$\\s*(${NUM})\\s*$`))?.[1])
+  linhas.forEach((l, i) => {
+    const m = l.match(/^ADI[ÇC][ÃA]O\b.*?NCM:\s*([\d.]+)/i)
+    if (!m) return
+    const a: AdicaoDuimp = { ncm: m[1].replace(/\./g, ''), valorAduaneiro: 0, ii: 0, ipi: 0, pis: 0, cofins: 0 }
+    for (const x of linhas.slice(i + 1, i + 40)) {
+      if (/^ADI[ÇC][ÃA]O\b/i.test(x) || /^VALORES TOTAIS/i.test(x)) break
+      const v = valorRs(x)
+      if (v == null) continue
+      if (/^VALOR ADUANEIRO\b/i.test(x)) a.valorAduaneiro = v
+      else if (/^II\b/.test(x)) a.ii = v
+      else if (/^IPI\b/.test(x)) a.ipi = v
+      else if (/^PIS\b/.test(x)) a.pis = v
+      else if (/^COFINS\b/.test(x)) a.cofins = v
+    }
+    if (a.valorAduaneiro > 0) adicoes.push(a)
+  })
+  const somaAdicoes = adicoes.reduce((s, a) => s + a.valorAduaneiro, 0)
+  if (adicoes.length && va != null && Math.abs(somaAdicoes - va) > 1) avisos.push(`A soma das adições (${brl(somaAdicoes)}) não bate com o valor aduaneiro (${brl(va)}).`)
   if (va != null && cambio && vmleUsd != null) {
     const calc = (vmleUsd + (custos.freteUsd ?? 0) + (custos.seguroUsd ?? 0)) * cambio
     if (Math.abs(calc - va) > 2) avisos.push(`(Mercadoria + frete + seguro) × câmbio = ${brl(calc)}, mas o valor aduaneiro da DUIMP é ${brl(va)}. Confira frete/seguro.`)
@@ -228,6 +254,18 @@ export function lerDuimp(linhas: string[]): DocumentoFiscal {
       importador: importador?.slice(0, 120),
     },
     itens,
+    duimp:
+      va != null && va > 0
+        ? {
+            numero,
+            valorAduaneiro: va,
+            vmleUsd,
+            freteUsd: custos.freteUsd ?? null,
+            seguroUsd: custos.seguroUsd ?? null,
+            adicoes,
+            itens: itens.map((i) => ({ codigo: i.codigo, descricao: i.descricao, ncm: i.ncm, quantidade: i.quantidade, totalUsd: i.totalUsd ?? i.quantidade * i.precoUnitUsd })),
+          }
+        : undefined,
     info,
     avisos,
   }

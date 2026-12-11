@@ -6691,6 +6691,9 @@ export const impCustos = sqliteTable('imp_custos', {
   despachante: real('despachante'),
   freteInterno: real('frete_interno'),
   outras: real('outras'),
+  // Resumo da DUIMP lida do PDF (valor aduaneiro oficial, adições por NCM,
+  // itens) — o custo usa isso pra bater com a nota. Ver importacoesRegras.ts.
+  duimpJson: text('duimp_json'),
   updatedAt: text('updated_at').notNull().default(sql`(datetime('now'))`),
 })
 

@@ -445,8 +445,51 @@ export type Custos = {
   despachante: number | null
   freteInterno: number | null
   outras: number | null
+  // Resumo da DUIMP lida do PDF (valor aduaneiro, adições por NCM, itens) — JSON
+  duimpJson?: string | null
 }
-export type ItemCusto = { id: number; quantidade: number; precoUnitUsd: number; custoEstimadoUnit: number | null; eFrete?: boolean }
+export type ItemCusto = { id: number; quantidade: number; precoUnitUsd: number; custoEstimadoUnit: number | null; eFrete?: boolean; descricao?: string | null; ncm?: string | null }
+
+type AdicaoD = { ncm: string; valorAduaneiro: number; ii: number; ipi: number; pis: number; cofins: number }
+type ItemD = { codigo: string | null; descricao: string; ncm: string | null; quantidade: number; totalUsd: number }
+type ResumoD = { valorAduaneiro: number; vmleUsd: number | null; freteUsd: number | null; seguroUsd: number | null; adicoes: AdicaoD[]; itens: ItemD[] }
+
+function lerResumoDuimp(json: string | null | undefined): ResumoD | null {
+  if (!json) return null
+  try {
+    const r = JSON.parse(json) as ResumoD
+    return r && typeof r.valorAduaneiro === 'number' && r.valorAduaneiro > 0 ? { ...r, adicoes: r.adicoes ?? [], itens: r.itens ?? [] } : null
+  } catch {
+    return null
+  }
+}
+
+// Liga cada item do processo (invoice) a um item da DUIMP: pela ordem quando
+// as quantidades batem uma a uma; senão pela quantidade (e NCM/descrição pra
+// desempatar). Se algum item ficar sem par, não usa a DUIMP por item.
+function ligarItensDuimp(itens: ItemCusto[], dItens: ItemD[]): (number | null)[] {
+  if (!dItens.length) return itens.map(() => null)
+  if (itens.length === dItens.length && itens.every((it, i) => Math.abs(v(it.quantidade) - dItens[i].quantidade) < 0.001)) return itens.map((_, i) => i)
+  const usados = new Set<number>()
+  const palavras = (t: string | null | undefined) => new Set((t ?? '').toUpperCase().match(/[A-Z0-9][A-Z0-9-]{2,}/g) ?? [])
+  return itens.map((it) => {
+    let cands = dItens.map((d, j) => ({ d, j })).filter(({ d, j }) => !usados.has(j) && Math.abs(d.quantidade - v(it.quantidade)) < 0.001)
+    const ncm = it.ncm?.replace(/\D/g, '')
+    if (cands.length > 1 && ncm) {
+      const mesmoNcm = cands.filter(({ d }) => d.ncm === ncm)
+      if (mesmoNcm.length) cands = mesmoNcm
+    }
+    if (cands.length > 1) {
+      const pw = palavras(it.descricao)
+      const comuns = cands.map((c) => ({ ...c, n: [...palavras(c.d.descricao)].filter((w) => pw.has(w)).length }))
+      const max = Math.max(...comuns.map((c) => c.n))
+      cands = max > 0 ? comuns.filter((c) => c.n === max) : cands
+    }
+    if (cands.length !== 1) return null
+    usados.add(cands[0].j)
+    return cands[0].j
+  })
+}
 
 const v = (x: number | null | undefined) => (typeof x === 'number' && Number.isFinite(x) ? x : 0)
 
@@ -462,15 +505,29 @@ export function calcularCustos(input: { incoterm: string | null; valorFobUsd: nu
   if (input.valorFobUsd && itens.length && Math.abs(somaItens - input.valorFobUsd) > 1 && Math.abs(somaItens + freteInvoiceUsd - input.valorFobUsd) > 1)
     avisos.push(`A soma dos itens (US$ ${somaItens.toFixed(2)}) é diferente do Valor FOB do processo (US$ ${input.valorFobUsd.toFixed(2)}). O custo usa a soma dos itens.`)
   if (!c || !c.cambioDi) return { pronto: false as const, mercadoriaUsd, freteInvoiceUsd, avisos }
-  if (freteInvoiceUsd > 0 && v(c.freteUsd) + v(c.seguroUsd) > 0)
+  const duimp = lerResumoDuimp(c.duimpJson)
+  if (duimp) {
+    // A DUIMP é o valor oficial: os avisos de frete em dobro não se aplicam.
+  } else if (freteInvoiceUsd > 0 && v(c.freteUsd) + v(c.seguroUsd) > 0)
     avisos.push(`A invoice já traz frete/seguro (US$ ${freteInvoiceUsd.toFixed(2)}) e também tem frete/seguro lançado nos Custos — confira se não está contado duas vezes.`)
   else if (!freteInvoiceUsd && (input.incoterm === 'CFR' || input.incoterm === 'CIF') && v(c.freteUsd) > 0)
     avisos.push(`Incoterm ${input.incoterm}: o valor da PI já inclui o frete. Se ele também está nos Custos, o frete está contado duas vezes.`)
-  if (!freteInvoiceUsd && input.incoterm === 'CIF' && v(c.seguroUsd) > 0) avisos.push('Incoterm CIF: o seguro já vem na PI. Confira se não está contado duas vezes.')
+  if (!duimp && !freteInvoiceUsd && input.incoterm === 'CIF' && v(c.seguroUsd) > 0) avisos.push('Incoterm CIF: o seguro já vem na PI. Confira se não está contado duas vezes.')
   if (input.incoterm === 'EXW' && !v(c.outras) && !v(c.freteUsd)) avisos.push('Incoterm EXW: lembre de lançar os custos na China (transporte ao porto, despacho de exportação) em "Outras despesas".')
 
   const cambio = c.cambioDi
-  const valorAduaneiro = (mercadoriaUsd + freteInvoiceUsd + v(c.freteUsd) + v(c.seguroUsd)) * cambio
+  const vaCalculado = (mercadoriaUsd + freteInvoiceUsd + v(c.freteUsd) + v(c.seguroUsd)) * cambio
+  // Com DUIMP lançada, vale o valor aduaneiro dela (é a base dos impostos e da nota).
+  const valorAduaneiro = duimp ? duimp.valorAduaneiro : vaCalculado
+  const infoDuimp: string[] = []
+  if (duimp && Math.abs(vaCalculado - duimp.valorAduaneiro) > 2) {
+    const freteD = v(duimp.freteUsd) + v(duimp.seguroUsd)
+    infoDuimp.push(
+      `Valor aduaneiro da DUIMP: R$ ${duimp.valorAduaneiro.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}. ` +
+        `A DUIMP declarou mercadoria US$ ${v(duimp.vmleUsd).toLocaleString('pt-BR', { minimumFractionDigits: 2 })} + frete/seguro US$ ${freteD.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}` +
+        `; a invoice tem mercadoria US$ ${mercadoriaUsd.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}${freteInvoiceUsd ? ` + frete/seguro US$ ${freteInvoiceUsd.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}` : ''}. O custo usa o da DUIMP.`
+    )
+  }
   const impostosTodos = v(c.ii) + v(c.ipi) + v(c.pis) + v(c.cofins) + v(c.icms)
   const creditados = (creditos.ipi ? v(c.ipi) : 0) + (creditos.pis ? v(c.pis) : 0) + (creditos.cofins ? v(c.cofins) : 0) + (creditos.icms ? v(c.icms) : 0)
   const impostosNoCusto = impostosTodos - creditados
@@ -478,8 +535,31 @@ export function calcularCustos(input: { incoterm: string | null; valorFobUsd: nu
   const custoTotal = valorAduaneiro + impostosNoCusto + despesas
   const mercadoriaBrl = mercadoriaUsd * cambio
   const fator = mercadoriaBrl > 0 ? custoTotal / mercadoriaBrl : null
-  const porItem = itens.map((i) => {
-    const unit = fator != null ? v(i.precoUnitUsd) * cambio * fator : null
+  // Custo por item. Com DUIMP e todos os itens ligados: igual à nota da
+  // trading — valor aduaneiro do item (parte da adição do NCM pelo valor do
+  // item na DUIMP, que já tem o frete rateado) + II da adição + impostos sem
+  // crédito + despesas rateadas pelo valor aduaneiro. Senão: pelo fator.
+  const ligacao = duimp ? ligarItensDuimp(itens, duimp.itens) : itens.map(() => null)
+  const pelaDuimp = !!duimp && itens.length > 0 && ligacao.every((j) => j != null)
+  if (duimp && itens.length && !pelaDuimp)
+    avisos.push('Não consegui ligar todos os itens do processo aos itens da DUIMP (quantidades diferentes). O custo por item está pelo fator, não pela DUIMP.')
+  const custoItemDuimp = (j: number) => {
+    const d = duimp!.itens[j]
+    const doNcm = duimp!.itens.filter((x) => x.ncm === d.ncm)
+    const ad = duimp!.adicoes.find((a) => a.ncm === d.ncm)
+    const somaNcm = doNcm.reduce((s, x) => s + x.totalUsd, 0)
+    const somaTudo = duimp!.itens.reduce((s, x) => s + x.totalUsd, 0)
+    const parte = ad && somaNcm > 0 ? d.totalUsd / somaNcm : 0
+    const vaItem = ad ? ad.valorAduaneiro * parte : somaTudo > 0 ? (duimp!.valorAduaneiro * d.totalUsd) / somaTudo : 0
+    const peso = valorAduaneiro > 0 ? vaItem / valorAduaneiro : 0
+    // sem adição (DUIMP antiga): impostos totais rateados pelo valor aduaneiro
+    const imp = (k: 'ii' | 'ipi' | 'pis' | 'cofins') => (ad ? ad[k] * parte : v(c[k]) * peso)
+    const semCredito = (creditos.ipi ? 0 : imp('ipi')) + (creditos.pis ? 0 : imp('pis')) + (creditos.cofins ? 0 : imp('cofins')) + (creditos.icms ? 0 : v(c.icms) * peso)
+    return vaItem + imp('ii') + semCredito + despesas * peso
+  }
+  const porItem = itens.map((i, n) => {
+    const j = ligacao[n]
+    const unit = pelaDuimp && j != null ? (v(i.quantidade) > 0 ? custoItemDuimp(j) / v(i.quantidade) : null) : fator != null ? v(i.precoUnitUsd) * cambio * fator : null
     return {
       id: i.id,
       precoBrl: v(i.precoUnitUsd) * cambio,
@@ -501,6 +581,8 @@ export function calcularCustos(input: { incoterm: string | null; valorFobUsd: nu
     custoTotal,
     fator,
     porItem,
+    pelaDuimp,
+    infoDuimp,
     avisos,
   }
 }
