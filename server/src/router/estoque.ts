@@ -4,12 +4,13 @@
 // exceto o catálogo de modelos (leitura aberta pra qualquer autenticado —
 // usado pra sugerir o campo "modelo" em outras telas).
 import { z } from 'zod'
-import { and, eq } from 'drizzle-orm'
+import { and, desc, eq } from 'drizzle-orm'
 import { TRPCError } from '@trpc/server'
 import { router, adminProcedure } from './_base.js'
 import { db } from '../db/client.js'
-import { empresas, estoquePortaPallets, estoqueVagas, estoqueMaquinas, estoqueCatalogoModelos } from '../db/schema.js'
+import { empresas, estoquePortaPallets, estoqueVagas, estoqueMaquinas, estoqueMovimentos, estoqueCatalogoModelos, users } from '../db/schema.js'
 import { agoraSqlite } from '../lib/dataBr.js'
+import { anotarVinculoPedido, definirVaga } from '../lib/estoqueVagas.js'
 
 const SLUG_ESTOQUE = 'odin-compressores'
 
@@ -24,7 +25,7 @@ export const estoqueRouter = router({
     await assertEmpresaEstoque(ctx.empresaId)
     return db.query.estoquePortaPallets.findMany({
       where: eq(estoquePortaPallets.empresaId, ctx.empresaId),
-      with: { vagas: { with: { maquinas: { columns: { id: true, numeroSerie: true, modelo: true, porte: true } } } } },
+      with: { vagas: { with: { maquinas: { columns: { id: true, numeroSerie: true, modelo: true, voltagem: true, pressaoBar: true, container: true, porte: true }, with: { ordem: { columns: { id: true, stage: true, status: true }, with: { cliente: { columns: { razaoSocial: true } } } } } } } } },
       orderBy: (r, { asc }) => [asc(r.codigo)],
     })
   }),
@@ -44,6 +45,13 @@ export const estoqueRouter = router({
 
   excluirRack: adminProcedure.input(z.object({ id: z.number() })).mutation(async ({ ctx, input }) => {
     await assertEmpresaEstoque(ctx.empresaId)
+    // Tira as máquinas das vagas antes, pra saída ficar no histórico.
+    const rack = await db.query.estoquePortaPallets.findFirst({
+      where: and(eq(estoquePortaPallets.id, input.id), eq(estoquePortaPallets.empresaId, ctx.empresaId)),
+      with: { vagas: { with: { maquinas: { columns: { id: true } } } } },
+    })
+    if (!rack) throw new TRPCError({ code: 'NOT_FOUND', message: 'Porta-pallet não encontrado' })
+    for (const m of rack.vagas.flatMap((v) => v.maquinas)) await definirVaga({ maquinaId: m.id, vagaId: null, empresaId: ctx.empresaId, userId: ctx.user.id, motivo: `Porta-pallet ${rack.codigo} excluído` })
     await db.delete(estoqueVagas).where(eq(estoqueVagas.portaPalletId, input.id))
     await db.delete(estoquePortaPallets).where(and(eq(estoquePortaPallets.id, input.id), eq(estoquePortaPallets.empresaId, ctx.empresaId)))
     return { ok: true }
@@ -73,14 +81,14 @@ export const estoqueRouter = router({
     await assertEmpresaEstoque(ctx.empresaId)
     const todas = await db.query.estoqueMaquinas.findMany({
       where: eq(estoqueMaquinas.empresaId, ctx.empresaId),
-      with: { vaga: { with: { portaPallet: true } }, ordem: { columns: { id: true } } },
+      with: { vaga: { with: { portaPallet: true } }, ordem: { columns: { id: true, stage: true, status: true } } },
       orderBy: (m, { desc }) => [desc(m.createdAt)],
     })
     return todas.filter((m) => {
       if (input.status && m.status !== input.status) return false
       if (input.q) {
         const q = input.q.toLowerCase()
-        if (!m.numeroSerie.toLowerCase().includes(q) && !m.modelo?.toLowerCase().includes(q)) return false
+        if (!m.numeroSerie.toLowerCase().includes(q) && !m.modelo?.toLowerCase().includes(q) && !m.container?.toLowerCase().includes(q)) return false
       }
       return true
     })
@@ -95,8 +103,8 @@ export const estoqueRouter = router({
         pressaoBar: z.string().optional(),
         porte: z.enum(['pequeno', 'grande']).optional(),
         dataEntrada: z.string().optional(),
+        container: z.string().optional(),
         observacoes: z.string().optional(),
-        vagaId: z.number().optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -115,6 +123,8 @@ export const estoqueRouter = router({
         pressaoBar: z.string().optional(),
         porte: z.enum(['pequeno', 'grande']).optional(),
         status: z.enum(['estoque', 'reservada', 'alocada', 'vendida']).optional(),
+        dataEntrada: z.string().optional(),
+        container: z.string().optional(),
         observacoes: z.string().optional(),
       })
     )
@@ -125,14 +135,26 @@ export const estoqueRouter = router({
       return { ok: true }
     }),
 
-  alocarVaga: adminProcedure.input(z.object({ id: z.number(), vagaId: z.number().nullable() })).mutation(async ({ ctx, input }) => {
+  alocarVaga: adminProcedure.input(z.object({ id: z.number(), vagaId: z.number().nullable(), porte: z.enum(['pequeno', 'grande']).optional() })).mutation(async ({ ctx, input }) => {
     await assertEmpresaEstoque(ctx.empresaId)
-    await db.update(estoqueMaquinas).set({ vagaId: input.vagaId, updatedAt: agoraSqlite() }).where(and(eq(estoqueMaquinas.id, input.id), eq(estoqueMaquinas.empresaId, ctx.empresaId)))
+    await definirVaga({ maquinaId: input.id, vagaId: input.vagaId, porte: input.porte, empresaId: ctx.empresaId, userId: ctx.user.id })
     return { ok: true }
+  }),
+
+  // Por onde a máquina passou nos porta-pallets.
+  historicoMaquina: adminProcedure.input(z.object({ id: z.number() })).query(async ({ ctx, input }) => {
+    await assertEmpresaEstoque(ctx.empresaId)
+    return db
+      .select({ id: estoqueMovimentos.id, tipo: estoqueMovimentos.tipo, local: estoqueMovimentos.local, motivo: estoqueMovimentos.motivo, createdAt: estoqueMovimentos.createdAt, quem: users.name })
+      .from(estoqueMovimentos)
+      .leftJoin(users, eq(users.id, estoqueMovimentos.userId))
+      .where(and(eq(estoqueMovimentos.maquinaId, input.id), eq(estoqueMovimentos.empresaId, ctx.empresaId)))
+      .orderBy(desc(estoqueMovimentos.id))
   }),
 
   alocarOrdem: adminProcedure.input(z.object({ id: z.number(), ordemId: z.number().nullable() })).mutation(async ({ ctx, input }) => {
     await assertEmpresaEstoque(ctx.empresaId)
+    await anotarVinculoPedido(input.id, ctx.empresaId, input.ordemId, ctx.user.id)
     await db
       .update(estoqueMaquinas)
       .set({ ordemId: input.ordemId, status: input.ordemId ? 'alocada' : 'estoque', updatedAt: agoraSqlite() })

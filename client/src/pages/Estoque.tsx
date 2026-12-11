@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Plus, Search, Pencil, Trash2, Link2, Package, Layers, MapPin } from 'lucide-react'
+import { Plus, Search, Pencil, Trash2, Link2, Package, Layers, MapPin, History } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { trpc } from '../lib/trpc'
 import { usePersistedState } from '../lib/usePersistedState'
@@ -8,6 +8,7 @@ import Modal from '../components/ui/Modal'
 import Select from '../components/ui/Select'
 import { Input } from '../components/ui/Input'
 import { Badge } from '../components/ui/Badge'
+import { formatDateTime } from '../lib/utils'
 
 type TabKey = 'maquinas' | 'catalogo' | 'racks'
 const TAB_LABELS: Record<TabKey, string> = { maquinas: 'Máquinas em Estoque', catalogo: 'Catálogo de Modelos', racks: 'Porta-Pallets' }
@@ -44,8 +45,35 @@ export default function Estoque() {
   )
 }
 
-type MaquinaForm = { numeroSerie: string; modelo: string; voltagem: string; pressaoBar: string; porte: 'pequeno' | 'grande'; dataEntrada: string; observacoes: string }
-const MAQUINA_VAZIA: MaquinaForm = { numeroSerie: '', modelo: '', voltagem: '', pressaoBar: '', porte: 'pequeno', dataEntrada: '', observacoes: '' }
+// Cadastro antigo tem "380" e "380V" misturados — não repete a unidade.
+const comVolt = (v: string) => (/v/i.test(v) ? v : `${v}V`)
+const comBar = (p: string) => (/bar/i.test(p) ? p : `${p} bar`)
+const fichaMaquina = (m: { modelo?: string | null; voltagem?: string | null; pressaoBar?: string | null; container?: string | null }) =>
+  [m.modelo, m.voltagem && comVolt(m.voltagem), m.pressaoBar && comBar(m.pressaoBar), m.container && `Container ${m.container}`].filter(Boolean).join(' · ')
+
+const MOV_LABELS: Record<string, string> = { entrada: 'Entrou em', saida: 'Saiu de', reservada: 'Reservada em', desvinculada: 'Liberada em' }
+
+function HistoricoMaquina({ maquina, onClose }: { maquina: { id: number; numeroSerie: string }; onClose: () => void }) {
+  const { data, isLoading } = trpc.estoque.historicoMaquina.useQuery({ id: maquina.id })
+  return (
+    <Modal open onClose={onClose} title={`Por onde passou — ${maquina.numeroSerie}`} size="md">
+      <div className="p-5 space-y-2 overflow-y-auto">
+        {isLoading && <p className="text-sm text-dark-400">Carregando...</p>}
+        {data?.map((h) => (
+          <div key={h.id} className="rounded-lg border border-dark-600 px-3 py-2 text-sm">
+            <p className="text-dark-100">{MOV_LABELS[h.tipo]} <b>{h.local}</b></p>
+            {h.motivo && <p className="text-xs text-dark-400">{h.motivo}</p>}
+            <p className="text-xs text-dark-500">{formatDateTime(h.createdAt)}{h.quem ? ` · ${h.quem}` : ''}</p>
+          </div>
+        ))}
+        {data?.length === 0 && <p className="text-sm text-dark-500">Nenhuma movimentação registrada ainda (o histórico começa em 11/12/2026).</p>}
+      </div>
+    </Modal>
+  )
+}
+
+type MaquinaForm = { numeroSerie: string; modelo: string; voltagem: string; pressaoBar: string; porte: 'pequeno' | 'grande'; dataEntrada: string; container: string; observacoes: string }
+const MAQUINA_VAZIA: MaquinaForm = { numeroSerie: '', modelo: '', voltagem: '', pressaoBar: '', porte: 'pequeno', dataEntrada: '', container: '', observacoes: '' }
 
 function AbaMaquinas() {
   const [busca, setBusca] = usePersistedState('estoque:maquinas:busca', '')
@@ -54,6 +82,7 @@ function AbaMaquinas() {
   const [editando, setEditando] = useState<number | null>(null)
   const [form, setForm] = useState<MaquinaForm>(MAQUINA_VAZIA)
   const [excluindo, setExcluindo] = useState<{ id: number; numeroSerie: string } | null>(null)
+  const [vendoHistorico, setVendoHistorico] = useState<{ id: number; numeroSerie: string } | null>(null)
 
   const utils = trpc.useUtils()
   const { data: maquinas, isLoading } = trpc.estoque.listarMaquinas.useQuery({ q: busca || undefined, status: statusFiltro || undefined })
@@ -65,7 +94,7 @@ function AbaMaquinas() {
   function fechar() { setModalAberto(false); setEditando(null); setForm(MAQUINA_VAZIA) }
   function abrirEdicao(m: NonNullable<typeof maquinas>[number]) {
     setEditando(m.id)
-    setForm({ numeroSerie: m.numeroSerie, modelo: m.modelo ?? '', voltagem: m.voltagem ?? '', pressaoBar: m.pressaoBar ?? '', porte: m.porte as 'pequeno' | 'grande', dataEntrada: m.dataEntrada ?? '', observacoes: m.observacoes ?? '' })
+    setForm({ numeroSerie: m.numeroSerie, modelo: m.modelo ?? '', voltagem: m.voltagem ?? '', pressaoBar: m.pressaoBar ?? '', porte: m.porte as 'pequeno' | 'grande', dataEntrada: m.dataEntrada ?? '', container: m.container ?? '', observacoes: m.observacoes ?? '' })
     setModalAberto(true)
   }
   function salvar() {
@@ -78,7 +107,7 @@ function AbaMaquinas() {
     <div>
       <div className="flex items-center justify-between flex-wrap gap-3 mb-4">
         <div className="flex gap-2">
-          <Input icon={<Search size={14} />} placeholder="Buscar por série ou modelo..." value={busca} onChange={(e) => setBusca(e.target.value)} className="w-64" />
+          <Input icon={<Search size={14} />} placeholder="Buscar por série, modelo ou container..." value={busca} onChange={(e) => setBusca(e.target.value)} className="w-64" />
           <Select value={statusFiltro} onChange={(e) => setStatusFiltro(e.target.value)} placeholder="Todos os status" options={Object.entries(STATUS_LABELS).map(([value, label]) => ({ value, label }))} className="w-44" />
         </div>
         <Button size="sm" onClick={() => setModalAberto(true)}><Plus size={14} className="mr-1" /> Nova Máquina</Button>
@@ -93,7 +122,9 @@ function AbaMaquinas() {
               <div>
                 <span className="text-dark-100 font-medium">{m.numeroSerie}</span>
                 <span className="text-dark-500 ml-2">{m.modelo}</span>
-                {m.voltagem && <span className="text-dark-500 ml-2">· {m.voltagem}V</span>}
+                {m.voltagem && <span className="text-dark-500 ml-2">· {comVolt(m.voltagem)}</span>}
+                {m.pressaoBar && <span className="text-dark-500 ml-2">· {comBar(m.pressaoBar)}</span>}
+                {m.container && <span className="text-dark-500 ml-2">· Container {m.container}</span>}
                 {m.ordem && <span className="text-dark-500 ml-2">· Pedido #{m.ordem.id}</span>}
                 {m.vaga && (
                   <span className="flex items-center gap-1 text-dark-500 text-xs mt-0.5">
@@ -103,6 +134,7 @@ function AbaMaquinas() {
               </div>
               <div className="flex items-center gap-2">
                 <Badge className={STATUS_COLORS[m.status]}>{STATUS_LABELS[m.status]}</Badge>
+                <button onClick={() => setVendoHistorico({ id: m.id, numeroSerie: m.numeroSerie })} title="Histórico de localização" className="text-dark-400 hover:text-gold-400"><History size={14} /></button>
                 <button onClick={() => abrirEdicao(m)} className="text-dark-400 hover:text-gold-400"><Pencil size={14} /></button>
                 <button onClick={() => setExcluindo({ id: m.id, numeroSerie: m.numeroSerie })} className="text-dark-400 hover:text-red-400"><Trash2 size={14} /></button>
               </div>
@@ -120,12 +152,15 @@ function AbaMaquinas() {
             <Input label="Voltagem" value={form.voltagem} onChange={(e) => setForm({ ...form, voltagem: e.target.value })} />
             <Input label="Pressão (bar)" value={form.pressaoBar} onChange={(e) => setForm({ ...form, pressaoBar: e.target.value })} />
             <Select label="Porte" value={form.porte} onChange={(e) => setForm({ ...form, porte: e.target.value as 'pequeno' | 'grande' })} options={[{ value: 'pequeno', label: 'Pequeno' }, { value: 'grande', label: 'Grande' }]} />
+            <Input label="Container de origem" value={form.container} onChange={(e) => setForm({ ...form, container: e.target.value })} />
             <Input label="Data de entrada" type="date" value={form.dataEntrada} onChange={(e) => setForm({ ...form, dataEntrada: e.target.value })} />
           </div>
           <Input label="Observações" value={form.observacoes} onChange={(e) => setForm({ ...form, observacoes: e.target.value })} />
           <Button className="w-full" disabled={!form.numeroSerie.trim()} loading={criarMut.isPending || atualizarMut.isPending} onClick={salvar}>{editando ? 'Salvar' : 'Cadastrar'}</Button>
         </div>
       </Modal>
+
+      {vendoHistorico && <HistoricoMaquina maquina={vendoHistorico} onClose={() => setVendoHistorico(null)} />}
 
       <Modal open={!!excluindo} onClose={() => setExcluindo(null)} title="Remover máquina" size="sm">
         <div className="p-5 space-y-4">
@@ -222,11 +257,116 @@ function AbaCatalogo() {
   )
 }
 
-type Vaga = { id: number; andar: number; posicao: number; capacidade: number; maquinas: { id: number; numeroSerie: string; modelo: string | null; porte: string }[] }
+type MaquinaNaVaga = {
+  id: number; numeroSerie: string; modelo: string | null; voltagem: string | null; pressaoBar: string | null; container: string | null; porte: string
+  ordem: { id: number; stage: string; status: string; cliente: { razaoSocial: string } | null } | null
+}
+type Vaga = { id: number; andar: number; posicao: number; capacidade: number; maquinas: MaquinaNaVaga[] }
 type Rack = { id: number; codigo: string; andaresCount: number; observacoes: string | null; vagas: Vaga[] }
 
 function ocupacaoVaga(v: Vaga) {
   return v.maquinas.reduce((s, m) => s + (m.porte === 'grande' ? v.capacidade : 1), 0)
+}
+
+// Vinculada a pedido de venda (não cancelado), mas ainda na vaga.
+const reservada = (m: MaquinaNaVaga) => !!m.ordem && m.ordem.status !== 'cancelado'
+
+type SituacaoVaga = 'disponivel' | 'ocupada' | 'reservada'
+const SITUACAO_VAGA: Record<SituacaoVaga, { label: string; caixa: string; texto: string }> = {
+  disponivel: { label: 'Disponível', caixa: 'border-green-700/60 bg-green-900/20', texto: 'text-green-400' },
+  ocupada: { label: 'Ocupada', caixa: 'border-red-700/60 bg-red-900/20', texto: 'text-red-400' },
+  reservada: { label: 'Reservada', caixa: 'border-amber-700/60 bg-amber-900/20', texto: 'text-amber-400' },
+}
+function situacaoVaga(v: Vaga): SituacaoVaga {
+  if (v.maquinas.length === 0) return 'disponivel'
+  return v.maquinas.every(reservada) ? 'reservada' : 'ocupada'
+}
+
+// Vaga aberta: o que tem nela + busca nas Máquinas em Estoque pra pôr outra
+// (nada de digitar série/modelo de novo — João, 2026-12-11).
+function ModalVaga({ vaga, rackCodigo, onClose }: { vaga: Vaga; rackCodigo: string; onClose: () => void }) {
+  const [busca, setBusca] = useState('')
+  const [escolhida, setEscolhida] = useState<number | null>(null)
+  const [porte, setPorte] = useState<'pequeno' | 'grande'>('pequeno')
+  const utils = trpc.useUtils()
+  const livre = vaga.capacidade - ocupacaoVaga(vaga)
+  const { data: maquinas, isLoading } = trpc.estoque.listarMaquinas.useQuery({}, { enabled: livre > 0 })
+
+  const termo = busca.trim().toLowerCase()
+  const opcoes = (maquinas ?? [])
+    .filter((m) => m.status !== 'vendida' && m.vagaId !== vaga.id)
+    // Já embarcada não volta pra prateleira.
+    .filter((m) => !m.ordem || m.ordem.status === 'cancelado' || !['rastreio', 'qualidade', 'pos_venda', 'concluido'].includes(m.ordem.stage))
+    .filter((m) => !termo || [m.numeroSerie, m.modelo, m.container].some((t) => t?.toLowerCase().includes(termo)))
+    .sort((a, b) => Number(a.vagaId != null) - Number(b.vagaId != null))
+  const maquina = (maquinas ?? []).find((m) => m.id === escolhida) ?? null
+
+  const alocarMut = trpc.estoque.alocarVaga.useMutation({
+    onSuccess: (_r, v) => {
+      toast.success(v.vagaId ? 'Máquina guardada na vaga' : 'Máquina tirada da vaga')
+      setEscolhida(null); setBusca('')
+      utils.estoque.invalidate()
+      if (v.vagaId) onClose()
+    },
+    onError: (e) => toast.error(e.message),
+  })
+
+  return (
+    <Modal open onClose={onClose} title={`${rackCodigo} · Andar ${vaga.andar} · Vaga ${vaga.posicao}`} size="md">
+      <div className="p-5 space-y-4 overflow-y-auto">
+        {vaga.maquinas.map((m) => (
+          <div key={m.id} className="flex items-start justify-between gap-3 rounded-lg border border-dark-600 p-3 text-sm">
+            <div>
+              <p className="font-medium text-dark-100">{m.numeroSerie}</p>
+              <p className="text-xs text-dark-400">{fichaMaquina(m)}</p>
+              {reservada(m) && <p className="text-xs text-amber-400 mt-0.5">Reservada — Pedido #{m.ordem!.id}{m.ordem!.cliente ? ` · ${m.ordem!.cliente.razaoSocial}` : ''}</p>}
+            </div>
+            <Button size="sm" variant="secondary" loading={alocarMut.isPending} onClick={() => alocarMut.mutate({ id: m.id, vagaId: null })}>Tirar da vaga</Button>
+          </div>
+        ))}
+
+        {livre <= 0 ? (
+          <p className="text-xs text-dark-500">Vaga cheia.</p>
+        ) : maquina ? (
+          <div className="space-y-4">
+            <div className="rounded-lg border border-gold-700/50 p-3">
+              <div className="flex items-center justify-between mb-2">
+                <p className="font-semibold text-dark-100">{maquina.numeroSerie}</p>
+                <button onClick={() => setEscolhida(null)} className="text-xs text-gold-400 hover:text-gold-300">Trocar</button>
+              </div>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-sm">
+                {([['Modelo', maquina.modelo], ['Voltagem', maquina.voltagem], ['Pressão (bar)', maquina.pressaoBar], ['Container de origem', maquina.container]] as const).map(([rotulo, valor]) => (
+                  <div key={rotulo}>
+                    <p className="text-[11px] text-dark-500">{rotulo}</p>
+                    <p className="text-dark-200">{valor || '—'}</p>
+                  </div>
+                ))}
+              </div>
+              {maquina.vaga && <p className="text-xs text-amber-400 mt-2">Hoje está em {maquina.vaga.portaPallet.codigo} · Andar {maquina.vaga.andar} · Vaga {maquina.vaga.posicao} — vai mudar para cá.</p>}
+            </div>
+            <Select label="Porte" value={porte} onChange={(e) => setPorte(e.target.value as 'pequeno' | 'grande')} options={[{ value: 'pequeno', label: 'Pequeno (ocupa 1 unidade)' }, { value: 'grande', label: 'Grande (ocupa a vaga inteira)' }]} />
+            <Button className="w-full" loading={alocarMut.isPending} onClick={() => alocarMut.mutate({ id: maquina.id, vagaId: vaga.id, porte })}>Guardar nesta vaga</Button>
+          </div>
+        ) : (
+          <div>
+            <Input icon={<Search size={14} />} autoFocus label="Adicionar máquina" placeholder="Buscar por série, modelo ou container..." value={busca} onChange={(e) => setBusca(e.target.value)} />
+            <div className="mt-2 max-h-72 overflow-y-auto rounded-lg border border-dark-600 divide-y divide-dark-700">
+              {isLoading && <p className="px-3 py-2 text-xs text-dark-500">Carregando...</p>}
+              {opcoes.slice(0, 50).map((m) => (
+                <button key={m.id} onClick={() => { setEscolhida(m.id); setPorte(m.porte) }} className="w-full text-left px-3 py-2 text-sm hover:bg-dark-700">
+                  <span className="font-medium text-dark-100">{m.numeroSerie}</span>
+                  <span className="block text-xs text-dark-400">{fichaMaquina(m)}</span>
+                  {m.vaga && <span className="block text-xs text-amber-400">Já está em {m.vaga.portaPallet.codigo} · Andar {m.vaga.andar} · Vaga {m.vaga.posicao}</span>}
+                </button>
+              ))}
+              {!isLoading && opcoes.length === 0 && <p className="px-3 py-2 text-xs text-dark-500">Nenhuma máquina encontrada. Cadastre primeiro na aba Máquinas em Estoque.</p>}
+            </div>
+            {opcoes.length > 50 && <p className="text-xs text-dark-500 mt-1">Mostrando 50 de {opcoes.length} — digite a série pra achar mais rápido.</p>}
+          </div>
+        )}
+      </div>
+    </Modal>
+  )
 }
 
 function AbaRacks() {
@@ -239,16 +379,15 @@ function AbaRacks() {
   const [selecionadoId, setSelecionadoId] = useState<number | null>(null)
   const [qtdVaga, setQtdVaga] = useState<Record<number, string>>({})
   const [excluindoVaga, setExcluindoVaga] = useState<Vaga | null>(null)
-  const [modalMaquinaVaga, setModalMaquinaVaga] = useState<Vaga | null>(null)
-  const [numeroSerie, setNumeroSerie] = useState('')
-  const [modeloMaquina, setModeloMaquina] = useState('')
-  const [porteMaquina, setPorteMaquina] = useState<'pequeno' | 'grande'>('pequeno')
+  const [vagaAbertaId, setVagaAbertaId] = useState<number | null>(null)
 
   const utils = trpc.useUtils()
   const { data: racks, isLoading } = trpc.estoque.listarRacks.useQuery()
   const selecionado = (racks ?? []).find((r) => r.id === selecionadoId) ?? null
 
-  function invalidar() { utils.estoque.listarRacks.invalidate() }
+  const vagaAberta = selecionado?.vagas.find((v) => v.id === vagaAbertaId) ?? null
+
+  function invalidar() { utils.estoque.listarRacks.invalidate(); utils.estoque.listarMaquinas.invalidate() }
 
   const criarMut = trpc.estoque.criarRack.useMutation({
     onSuccess: () => { toast.success('Porta-pallet criado'); fecharModalRack(); invalidar() },
@@ -270,11 +409,6 @@ function AbaRacks() {
     onSuccess: () => { toast.success('Vaga excluída'); setExcluindoVaga(null); invalidar() },
     onError: (e) => toast.error(e.message),
   })
-  const criarMaquinaMut = trpc.estoque.criarMaquina.useMutation({
-    onSuccess: () => { toast.success('Máquina cadastrada na vaga'); fecharModalMaquina(); invalidar(); utils.estoque.listarMaquinas.invalidate() },
-    onError: (e) => toast.error(e.message),
-  })
-
   function fecharModalRack() { setModalAberto(false); setEditandoRack(null); setCodigo(''); setAndares('1'); setObservacoesRack('') }
   function abrirEdicaoRack(r: Rack) { setEditandoRack(r); setCodigo(r.codigo); setAndares(String(r.andaresCount)); setObservacoesRack(r.observacoes ?? ''); setModalAberto(true) }
   function salvarRack() {
@@ -282,7 +416,6 @@ function AbaRacks() {
     if (editandoRack) atualizarMut.mutate({ id: editandoRack.id, codigo, andaresCount: Number(andares) || 1, observacoes: observacoesRack || undefined })
     else criarMut.mutate({ codigo, andaresCount: Number(andares) || 1, observacoes: observacoesRack || undefined })
   }
-  function fecharModalMaquina() { setModalMaquinaVaga(null); setNumeroSerie(''); setModeloMaquina(''); setPorteMaquina('pequeno') }
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
@@ -341,17 +474,16 @@ function AbaRacks() {
                       const ocup = ocupacaoVaga(v)
                       const cheia = ocup >= v.capacidade
                       const vazia = ocup === 0
+                      const situacao = SITUACAO_VAGA[situacaoVaga(v)]
                       return (
                         <div
                           key={v.id}
-                          onClick={() => !cheia && setModalMaquinaVaga(v)}
-                          title={cheia ? undefined : 'Clique para adicionar uma máquina nesta vaga'}
-                          className={`group relative rounded-lg border-2 px-2.5 py-1.5 text-xs ${!cheia ? 'cursor-pointer hover:border-gold-500/60' : ''} ${
-                            cheia ? 'border-red-700/60 bg-red-900/20' : vazia ? 'border-dashed border-dark-600' : 'border-amber-700/60 bg-amber-900/20'
-                          }`}
+                          onClick={() => setVagaAbertaId(v.id)}
+                          title={cheia ? 'Clique para ver as máquinas desta vaga' : 'Clique para ver ou adicionar máquina nesta vaga'}
+                          className={`group relative cursor-pointer rounded-lg border-2 px-2.5 py-1.5 text-xs hover:border-gold-500/60 ${situacao.caixa}`}
                         >
                           <div className="flex items-center gap-1.5 font-semibold text-dark-300">
-                            <Package size={12} className={vazia ? 'text-dark-500' : cheia ? 'text-red-400' : 'text-amber-400'} />
+                            <Package size={12} className={situacao.texto} />
                             Vaga {v.posicao} · {ocup}/{v.capacidade}
                             {vazia && (
                               <button onClick={(e) => { e.stopPropagation(); setExcluindoVaga(v) }} className="ml-auto opacity-0 group-hover:opacity-100 text-dark-500 hover:text-red-400 transition-opacity" title="Excluir vaga vazia">
@@ -360,10 +492,11 @@ function AbaRacks() {
                             )}
                             {!vazia && !cheia && <Plus size={11} className="ml-auto opacity-0 group-hover:opacity-100 text-gold-400 transition-opacity shrink-0" />}
                           </div>
+                          <p className={`text-[11px] font-semibold ${situacao.texto}`}>{situacao.label}</p>
                           {v.maquinas.length > 0 && (
                             <div className="mt-1 space-y-0.5">
                               {v.maquinas.map((m) => (
-                                <p key={m.id} className="truncate text-[11px] font-normal text-dark-400" title={`${m.numeroSerie}${m.modelo ? ` — ${m.modelo}` : ''}`}>
+                                <p key={m.id} className={`truncate text-[11px] font-normal ${reservada(m) ? 'text-amber-400' : 'text-dark-400'}`} title={`${m.numeroSerie} — ${fichaMaquina(m)}${reservada(m) ? ` · Pedido #${m.ordem!.id}` : ''}`}>
                                   {m.numeroSerie}{m.modelo ? ` · ${m.modelo}` : ''}
                                 </p>
                               ))}
@@ -428,21 +561,7 @@ function AbaRacks() {
         </div>
       </Modal>
 
-      <Modal open={!!modalMaquinaVaga} onClose={fecharModalMaquina} title={`Adicionar máquina na vaga ${modalMaquinaVaga?.posicao ?? ''}`} size="sm">
-        <div className="p-5 space-y-4">
-          <Input label="Número de série" value={numeroSerie} onChange={(e) => setNumeroSerie(e.target.value)} />
-          <Input label="Modelo" value={modeloMaquina} onChange={(e) => setModeloMaquina(e.target.value)} />
-          <Select label="Porte" value={porteMaquina} onChange={(e) => setPorteMaquina(e.target.value as 'pequeno' | 'grande')} options={[{ value: 'pequeno', label: 'Pequeno (ocupa 1 unidade)' }, { value: 'grande', label: 'Grande (ocupa a vaga inteira)' }]} />
-          <Button
-            className="w-full"
-            disabled={!numeroSerie.trim()}
-            loading={criarMaquinaMut.isPending}
-            onClick={() => modalMaquinaVaga && criarMaquinaMut.mutate({ numeroSerie, modelo: modeloMaquina || undefined, porte: porteMaquina, vagaId: modalMaquinaVaga.id })}
-          >
-            Cadastrar
-          </Button>
-        </div>
-      </Modal>
+      {vagaAberta && selecionado && <ModalVaga vaga={vagaAberta} rackCodigo={selecionado.codigo} onClose={() => setVagaAbertaId(null)} />}
     </div>
   )
 }

@@ -1471,6 +1471,13 @@
       "when": 1796995692706,
       "tag": "0209_marcos_ia",
       "breakpoints": true
+    },
+    {
+      "idx": 210,
+      "version": "6",
+      "when": 1797000000000,
+      "tag": "0210_estoque_maquinas_vagas",
+      "breakpoints": true
     }
   ]
 }

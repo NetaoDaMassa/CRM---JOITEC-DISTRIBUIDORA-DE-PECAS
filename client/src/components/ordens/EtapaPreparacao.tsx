@@ -58,7 +58,7 @@ export default function EtapaPreparacao({ ordemId, isAdmin, readonly, orderType,
     utils.ordens.preparacao.listarMaquinas.invalidate({ ordemId })
     utils.ordens.anexos.listar.invalidate({ ordemId, stage: 'preparacao' })
     utils.ordens.core.obterPorId.invalidate({ id: ordemId })
-    utils.estoque.listarMaquinas.invalidate()
+    utils.estoque.invalidate()
   }
   const criarMaquinaMut = trpc.ordens.preparacao.criarMaquina.useMutation()
   const excluirMaquinaMut = trpc.ordens.preparacao.excluirMaquina.useMutation()

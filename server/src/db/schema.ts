@@ -3794,6 +3794,8 @@ export const estoqueMaquinas = sqliteTable(
     modelo: text('modelo'),
     voltagem: text('voltagem'),
     pressaoBar: text('pressao_bar'),
+    // Container em que veio da China (2026-12-11).
+    container: text('container'),
     porte: text('porte', { enum: ['pequeno', 'grande'] }).notNull().default('pequeno'),
     status: text('status', { enum: ['estoque', 'reservada', 'alocada', 'vendida'] }).notNull().default('estoque'),
     vagaId: integer('vaga_id').references(() => estoqueVagas.id, { onDelete: 'set null' }),
@@ -3807,6 +3809,22 @@ export const estoqueMaquinas = sqliteTable(
   },
   (t) => ({ empresaSerieUnique: unique().on(t.empresaId, t.numeroSerie) })
 )
+
+// Por onde cada máquina passou nos porta-pallets (lib/estoqueVagas.ts).
+// `local` e `numeroSerie` em texto: continuam legíveis mesmo com a vaga ou
+// a máquina excluída.
+export const estoqueMovimentos = sqliteTable('estoque_movimentos', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  empresaId: integer('empresa_id').notNull().references(() => empresas.id),
+  maquinaId: integer('maquina_id').references(() => estoqueMaquinas.id, { onDelete: 'set null' }),
+  numeroSerie: text('numero_serie').notNull(),
+  tipo: text('tipo', { enum: ['entrada', 'saida', 'reservada', 'desvinculada'] }).notNull(),
+  local: text('local').notNull(),
+  motivo: text('motivo'),
+  ordemId: integer('ordem_id'),
+  userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
+})
 
 // Catálogo de referência de modelos — sugere/preenche o campo "modelo" ao
 // cadastrar uma máquina em estoque.

@@ -9,6 +9,7 @@ import { db } from '../../db/client.js'
 import { ordemColeta, ordemRastreio, ordemQualidade, ordemPosVenda } from '../../db/schema.js'
 import { agoraSqlite } from '../../lib/dataBr.js'
 import { registrarHistoricoOrdem } from '../../lib/ordensGates.js'
+import { liberarVagasDoPedido } from '../../lib/estoqueVagas.js'
 import { assertEmpresaOrdens, assertOrdemAlcancavel } from './core.js'
 
 export const ordensPosRouter = router({
@@ -47,6 +48,7 @@ export const ordensPosRouter = router({
     if (existente) await db.update(ordemColeta).set(values).where(eq(ordemColeta.ordemId, input.ordemId))
     else await db.insert(ordemColeta).values({ ordemId: input.ordemId, ...values })
     await registrarHistoricoOrdem({ ordemId: input.ordemId, userId: ctx.user.id, action: 'confirmation', description: 'Coleta confirmada', stage: ordem.stage })
+    await liberarVagasDoPedido(input.ordemId, ctx.empresaId, ctx.user.id)
     return { ok: true }
   }),
 

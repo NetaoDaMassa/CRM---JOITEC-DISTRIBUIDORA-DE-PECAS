@@ -22,6 +22,7 @@ import {
   posVendaPesquisas,
 } from '../db/schema.js'
 import { criarAgendamentoDaOrdem } from './posVendaOdin.js'
+import { etapaJaSaiu, liberarVagasDoPedido } from './estoqueVagas.js'
 import { registrarAuditoria } from './auditoria.js'
 import { agoraSqlite } from './dataBr.js'
 import { getStageSequence, getNextStage, rotuloEtapa, CONFIRMATION_RESET_ORDER, type Stage, type OrderType } from './ordensStages.js'
@@ -150,6 +151,7 @@ export async function avancarEtapaPedido(params: { ordemId: number; empresaId: n
     alteradoPor: userId,
   })
 
+  if (etapaJaSaiu(proximo)) await liberarVagasDoPedido(ordemId, empresaId, userId)
   if (proximo === 'concluido' && ordem.orderType === 'maquina' && !params.semAgendamento) await criarAgendamentoDaOrdem(ordemId)
 
   return { ...ordem, stage: proximo, versao: ordem.versao + 1 }
@@ -217,6 +219,7 @@ export async function moverEtapaPedido(params: { ordemId: number; empresaId: num
     alteradoPor: userId,
   })
 
+  if (etapaJaSaiu(novaEtapa)) await liberarVagasDoPedido(ordemId, empresaId, userId)
   if (novaEtapa === 'concluido' && ordem.orderType === 'maquina') await criarAgendamentoDaOrdem(ordemId)
 
   return { ...ordem, stage: novaEtapa, versao: ordem.versao + 1 }
