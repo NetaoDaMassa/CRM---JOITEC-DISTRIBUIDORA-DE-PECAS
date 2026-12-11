@@ -19,6 +19,95 @@ type Aba = 'solicitado' | 'criado' | 'finalizado'
 
 type Linha = RouterOutputs['linksPagamento']['listar'][number]
 
+// Modelos de mensagem do financeiro pro vendedor que pediu o link, um por
+// etapa do pagamento na Belluno (João, 2026-12-11). Texto exatamente como ele mandou.
+const MODELOS_BELLUNO = [
+  {
+    chave: 'enviado',
+    rotulo: '📧 Link enviado',
+    texto: `O link foi enviado para o e-mail que você me informou.
+
+O e-mail será recebido com o nome Belluno, que é o nosso banco responsável pelo cartão de crédito.
+
+Lembrando que, após o pagamento ser realizado pelo cliente, a Belluno precisa fazer a aprovação da transação. Assim que o pagamento constar como aprovado e confirmado pelo banco, o prazo para o repasse do valor é de até 48 horas, desde que não haja nenhuma divergência.
+
+Obrigada!`,
+  },
+  {
+    chave: 'pago',
+    rotulo: '✅ Pago (aguardando repasse)',
+    texto: `ATENÇÃO!
+
+O pagamento já consta como PAGO. Porém, a Belluno tem um prazo de até 48 horas para realizar o repasse do valor.
+
+Após a confirmação do repasse, poderá ser dada continuidade ao processo.`,
+  },
+  {
+    chave: 'analise',
+    rotulo: '🔎 Em análise manual',
+    texto: `ATENÇÃO!
+
+Esse pagamento foi direcionado para análise manual da Belluno. Mesmo após o cliente realizar o pagamento pelo link, a transação ficará com o status “Em análise” até a conclusão da verificação.
+
+A Belluno precisará confirmar algumas informações diretamente com o cliente e, normalmente, realiza esse contato por telefone.
+
+Orientem o cliente a ficar atento às ligações da Belluno, pois essa confirmação é necessária para a aprovação do pagamento.`,
+  },
+  {
+    chave: 'repassado',
+    rotulo: '💰 Valor repassado',
+    texto: `ATENÇÃO!
+
+O pagamento já consta como VALOR REPASSADO pela Belluno.
+
+Com a confirmação do repasse, já poderá ser dada continuidade ao processo.`,
+  },
+] as const
+
+function waVendedor(numero: string, texto: string) {
+  const d = numero.replace(/\D/g, '')
+  return `https://wa.me/${d.length <= 11 ? `55${d}` : d}?text=${encodeURIComponent(texto)}`
+}
+
+// Cabeçalho com cliente/valor pra o vendedor saber de qual link é.
+function MensagensVendedor({ l }: { l: Linha }) {
+  const cabecalho = `Link de pagamento — ${l.clienteNome} · ${formatarMoeda(l.valor)}${l.numeroPedido ? ` · pedido ${l.numeroPedido}` : ''}\n\n`
+  const copiar = (t: string) => navigator.clipboard.writeText(t).then(() => toast.success('Mensagem copiada'))
+  return (
+    <div className="rounded-lg bg-dark-900/50 p-2 space-y-1.5">
+      <p className="text-[11px] text-dark-400">
+        Mensagem para <b className="text-dark-200">{l.vendedorNome}</b> no WhatsApp
+        {!l.vendedorWhatsapp && <span className="text-amber-300"> — vendedor sem WhatsApp no cadastro (dá pra copiar o texto)</span>}
+      </p>
+      <div className="flex flex-wrap gap-1.5">
+        {MODELOS_BELLUNO.map((m) =>
+          l.vendedorWhatsapp ? (
+            <a
+              key={m.chave}
+              href={waVendedor(l.vendedorWhatsapp, cabecalho + m.texto)}
+              target="_blank"
+              rel="noreferrer"
+              className="text-xs rounded-lg border border-green-700/60 bg-green-900/20 text-green-200 px-2 py-1 hover:bg-green-900/40"
+              title={m.texto}
+            >
+              {m.rotulo}
+            </a>
+          ) : (
+            <button
+              key={m.chave}
+              onClick={() => copiar(cabecalho + m.texto)}
+              className="text-xs rounded-lg border border-dark-600 text-dark-200 px-2 py-1 hover:bg-dark-700 inline-flex items-center gap-1"
+              title={m.texto}
+            >
+              <Copy size={12} /> {m.rotulo}
+            </button>
+          )
+        )}
+      </div>
+    </div>
+  )
+}
+
 // Um campo com botão de copiar — o financeiro cola um por um no beluíno
 // (João, 2026-11-16).
 function Campo({ rotulo, valor, largo = false }: { rotulo: string; valor: string | number | null | undefined; largo?: boolean }) {
@@ -150,6 +239,7 @@ function Pedido({ l }: { l: Linha }) {
       {l.status === 'criado' && l.link && (
         <>
           <BotoesLink link={l.link} telefone={l.telefoneCliente} cliente={l.clienteNome} />
+          <MensagensVendedor l={l} />
           <p className="text-[11px] text-dark-500">
             criado {l.criadoEm ? formatDateTime(l.criadoEm) : ''} {l.criadoPorNome ? `por ${l.criadoPorNome}` : ''}
           </p>
@@ -172,6 +262,8 @@ function Pedido({ l }: { l: Linha }) {
           </Button>
         </div>
       )}
+
+      {l.status === 'pago' && <MensagensVendedor l={l} />}
 
       {(l.status === 'pago' || l.status === 'cancelado') && (
         <div className="flex flex-wrap items-center gap-3 text-xs text-dark-400">

@@ -32,6 +32,7 @@ const campos = {
   documento: linksPagamento.documento,
   vendedorNome: vendedor.name,
   vendedorId: linksPagamento.vendedorId,
+  vendedorWhatsapp: vendedor.whatsapp,
   valor: linksPagamento.valor,
   parcelas: linksPagamento.parcelas,
   numeroPedido: linksPagamento.numeroPedido,
