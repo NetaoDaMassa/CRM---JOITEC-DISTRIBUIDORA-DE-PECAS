@@ -219,7 +219,10 @@ export const FERRAMENTAS: Record<string, Ferramenta> = {
     entrada: z.object({ status: z.enum(STATUS_VALUES).optional(), busca: z.string().max(80).optional(), de: dia.optional(), ate: dia.optional() }),
     async rodar(ctx, e) {
       if (!ctx.user.superAdmin && !(await temFeature(ctx.user.id, 'leads'))) throw new ErroFerramenta('Essa pessoa não tem a tela de Leads liberada.')
-      const l = await (await chamar(ctx)).leads.list({ status: e.status, search: e.busca, dateFrom: e.de, dateTo: e.ate, page: 1, pageSize: 3000 })
+      const bruto = await (await chamar(ctx)).leads.list({ status: e.status, search: e.busca, dateFrom: e.de, dateTo: e.ate, page: 1, pageSize: 3000 })
+      // No Marcos, vendedor só vê os próprios leads, mesmo com a permissão de ver todos (João, 2026-12-11).
+      const meus = ctx.user.role === 'vendor' ? bruto.data.filter((x) => x.vendorId === ctx.user.id) : bruto.data
+      const l = { total: ctx.user.role === 'vendor' ? meus.length : bruto.total, data: meus }
       const porEtapa: Record<string, number> = {}
       for (const x of l.data) porEtapa[x.status] = (porEtapa[x.status] ?? 0) + 1
       return { total: l.total, porEtapa, lista: l.data.slice(0, 20).map((x: any) => ({ nome: x.name, empresa: x.company, cidade: x.city, etapa: x.status, vendedor: x.vendor?.name, origem: x.source, proximoContato: x.nextContactAt, criadoEm: x.createdAt })) }
