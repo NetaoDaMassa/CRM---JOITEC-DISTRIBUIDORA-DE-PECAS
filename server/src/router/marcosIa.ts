@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { TRPCError } from '@trpc/server'
 import { router, protectedProcedure, superAdminProcedure } from './_base.js'
-import { conversaMarcos, ErroMarcos, listarConversas, verConversa, MAX_LETRAS, perguntarAoMarcos, podeUsarMarcos, salvarConfigMarcos, situacaoMarcos, usoMarcos } from '../lib/marcosIa.js'
+import { conversaMarcos, ErroMarcos, listarConversas, verConversa, marcosTemChave, MAX_LETRAS, perguntarAoMarcos, podeUsarMarcos, salvarConfigMarcos, situacaoMarcos, usoMarcos } from '../lib/marcosIa.js'
 
 const marcosProcedure = protectedProcedure.use(async ({ ctx, next }) => {
   if (!(await podeUsarMarcos(ctx.user))) throw new TRPCError({ code: 'FORBIDDEN', message: 'O Marcos é só para o comercial.' })
@@ -10,7 +10,8 @@ const marcosProcedure = protectedProcedure.use(async ({ ctx, next }) => {
 
 export const marcosIaRouter = router({
   situacao: protectedProcedure.query(async ({ ctx }) => {
-    if (!(await podeUsarMarcos(ctx.user))) return { pode: false as const, bloqueio: null, restantes: 0, arquivosRestantes: 0 }
+    // Sem a chave no servidor o botão só aparece pra direção.
+    if (!(await podeUsarMarcos(ctx.user)) || (!marcosTemChave() && !ctx.user.superAdmin)) return { pode: false as const, bloqueio: null, restantes: 0, arquivosRestantes: 0 }
     return { pode: true as const, ...(await situacaoMarcos(ctx.user)) }
   }),
   conversa: marcosProcedure.input(z.object({ conversaId: z.string().uuid() })).query(({ ctx, input }) => conversaMarcos({ user: ctx.user, empresaId: ctx.empresaId }, input.conversaId)),

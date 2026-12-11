@@ -17,7 +17,7 @@ services:
       # Opcional — extração de itens do PDF do pedido via IA. Se vazio, o recurso
       # de extração automática fica desabilitado (o resto do CRM funciona normal).
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      # Marcos IA: chave própria (opcional). Vazia = usa a de cima.
+      # Marcos IA: chave própria. Vazia = botão escondido da equipe.
       MARCOS_ANTHROPIC_API_KEY: ${MARCOS_ANTHROPIC_API_KEY:-}
       # Opcional — se preenchida, o "Lead por print" usa o OpenRouter em vez da Anthropic.
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}

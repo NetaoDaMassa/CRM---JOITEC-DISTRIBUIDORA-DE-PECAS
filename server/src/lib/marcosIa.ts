@@ -79,7 +79,7 @@ async function podeSigiloso(user: AuthUser): Promise<boolean> {
 }
 
 export function marcosTemChave() {
-  return !!(process.env.MARCOS_ANTHROPIC_API_KEY || process.env.ANTHROPIC_API_KEY)
+  return !!process.env.MARCOS_ANTHROPIC_API_KEY
 }
 
 export async function situacaoMarcos(user: AuthUser) {
@@ -106,8 +106,8 @@ export async function situacaoMarcos(user: AuthUser) {
 
 let cliente: Anthropic | null = null
 function obterCliente() {
-  // Chave separada é opcional: deixa ver e travar o gasto do Marcos sozinho na conta.
-  cliente ??= new Anthropic({ apiKey: process.env.MARCOS_ANTHROPIC_API_KEY || process.env.ANTHROPIC_API_KEY, maxRetries: 1 })
+  // Chave própria: o gasto do Marcos não se mistura com o resto do CRM.
+  cliente ??= new Anthropic({ apiKey: process.env.MARCOS_ANTHROPIC_API_KEY, maxRetries: 1 })
   return cliente
 }
 
