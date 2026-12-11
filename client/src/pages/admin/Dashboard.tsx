@@ -255,7 +255,7 @@ export default function AdminDashboard() {
           </div>
           <div className="space-y-2">
             {data?.negociosAbertos.slice(0, 5).map((n) => (
-              <div key={n.clienteId} className="flex items-center justify-between text-sm py-1">
+              <div key={n.chave} className="flex items-center justify-between text-sm py-1">
                 <span className="text-dark-200 truncate">{n.razaoSocial}</span>
                 <span className="text-xs text-dark-400 shrink-0 ml-2">
                   {n.valorOrcado != null ? formatarMoeda(n.valorOrcado) : '—'} · {n.vendedorNome}

@@ -1030,7 +1030,7 @@ export default function AdminReports() {
         <div className="space-y-6">
           <section className="bg-dark-800 border border-dark-600 rounded-2xl p-4">
             <div className="flex items-center justify-between mb-3">
-              <h2 className="text-sm font-semibold text-dark-100">Orçamentos em aberto (negociação, mês corrente)</h2>
+              <h2 className="text-sm font-semibold text-dark-100">Orçamentos em aberto</h2>
               <BotaoExportar
                 onClick={() =>
                   baixarCsv(
@@ -1050,10 +1050,11 @@ export default function AdminReports() {
             </div>
             <p className="text-xs text-dark-500 mb-2">
               {orcamentosAbertos?.quantidade ?? 0} proposta(s) em aberto · {formatarMoeda(orcamentosAbertos?.valorTotal)} no total
+              {!!orcamentosAbertos?.semPortal.length && ` · fora do total: ${orcamentosAbertos.semPortal.length} card(s) em Negociação sem cotação no Portal (${formatarMoeda(orcamentosAbertos.valorSemPortal)})`}
             </p>
             <div className="divide-y divide-dark-700 max-h-72 overflow-y-auto pr-1">
               {orcamentosAbertos?.linhas.map((l) => (
-                <div key={l.clienteId} className="flex items-center justify-between py-2 text-sm">
+                <div key={l.chave} className="flex items-center justify-between py-2 text-sm">
                   <span className="text-dark-200">{l.razaoSocial}</span>
                   <span className="text-dark-400">
                     {l.valorOrcado != null ? formatarMoeda(l.valorOrcado) : '—'} · {l.vendedorNome} ·{' '}

@@ -2,6 +2,7 @@ import { and, between, count, desc, eq, inArray, isNull, sql, sum } from 'drizzl
 import { router, protectedProcedure } from './_base.js'
 import { db } from '../db/client.js'
 import { users, funilMensal, clientes, vendas } from '../db/schema.js'
+import { orcamentosEmAberto } from '../lib/orcamentosAbertos.js'
 import { getConfigNumero } from '../lib/configuracoes.js'
 import { camposLigacoes, efetivasPorDia, ligacoesDosVendedores } from '../lib/ligacoesVendedor.js'
 import { metaVigente, metasVigentesPorVendedor } from '../lib/metasVigentes.js'
@@ -220,46 +221,9 @@ export const painelRouter = router({
     // (useAutoScroll no client) até o fim do slide antes de trocar, então
     // cortar em 15 escondia negociação de quem tem mais que isso aberto (o
     // selo do topo já mostrava o total certo, só a tabela ficava incompleta).
-    const negociosAbertos = await db
-      .select({
-        clienteId: funilMensal.clienteId,
-        razaoSocial: clientes.razaoSocial,
-        vendedorNome: users.name,
-        dataEntradaEtapa: funilMensal.dataEntradaEtapa,
-        etapa: funilMensal.etapa,
-        valorOrcado: funilMensal.valorOrcado,
-      })
-      .from(funilMensal)
-      .innerJoin(clientes, eq(clientes.id, funilMensal.clienteId))
-      .innerJoin(users, eq(users.id, funilMensal.vendedorId))
-      .where(
-        and(
-          eq(funilMensal.etapa, 'negociacao'),
-          eq(funilMensal.mesReferencia, mesAtual),
-          isNull(funilMensal.deletedAt),
-          eq(users.empresaId, ctx.empresaId)
-        )
-      )
-      // Maior valor orçado primeiro — pedido do João, quem tem mais dinheiro
-      // parado em negociação chama mais atenção no telão do que quem entrou
-      // na etapa mais recentemente. Sem valor lançado fica por último (NULL
-      // ordena como "menor que qualquer valor" no SQLite, já cai no fim sozinho).
-      .orderBy(desc(funilMensal.valorOrcado))
-
-    // Total de orçamentos/propostas em aberto (todos os negócios em
-    // "negociação" esse mês — mesma lista de `negociosAbertos` acima, contada
-    // e somada) — pro tile de resumo no Dashboard e no Painel de TV.
-    const [{ orcamentosAbertosValor, orcamentosAbertosQtd }] = await db
-      .select({ orcamentosAbertosValor: sum(funilMensal.valorOrcado).mapWith(Number), orcamentosAbertosQtd: count() })
-      .from(funilMensal)
-      .where(
-        and(
-          eq(funilMensal.etapa, 'negociacao'),
-          eq(funilMensal.mesReferencia, mesAtual),
-          isNull(funilMensal.deletedAt),
-          filtroFunilEmpresa
-        )
-      )
+    // Pelo Portal nas empresas do SAP (lib/orcamentosAbertos.ts), igual ao relatório.
+    const orcamentos = await orcamentosEmAberto(ctx.empresaId)
+    const negociosAbertos = orcamentos.linhas
 
     // Série dos últimos 14 dias pros gráficos de linha (tendência de vendas e
     // de clientes chamados/dia) — agrupa por substr da coluna datetime porque
@@ -334,7 +298,7 @@ export const painelRouter = router({
       },
       historico,
       negociosAbertos,
-      orcamentosAbertos: { valor: orcamentosAbertosValor ?? 0, quantidade: orcamentosAbertosQtd },
+      orcamentosAbertos: { valor: orcamentos.valorTotal, quantidade: orcamentos.quantidade },
       metaEmpresa,
       percentualIdealHoje,
     }

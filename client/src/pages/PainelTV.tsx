@@ -412,13 +412,13 @@ const SlideNegociacoes = memo(function SlideNegociacoes({ data }: { data: Painel
           <span className="flex-1">Cliente</span>
           <span className="w-[24vh]">Vendedor</span>
           <span className="w-[20vh] text-right">Orçamento</span>
-          <span className="w-[18vh] text-right">Na etapa há</span>
+          <span className="w-[18vh] text-right">Aberto há</span>
         </div>
-        {!data.negociosAbertos.length && <p className="text-[2.2vh] text-dark-500 mt-[1.4vh]">Nenhuma negociação em andamento.</p>}
+        {!data.negociosAbertos.length && <p className="text-[2.2vh] text-dark-500 mt-[1.4vh]">Nenhum orçamento em aberto.</p>}
         <Linhas
           itens={visiveis}
           minLinhas={MAX_LINHAS_ORCAMENTOS}
-          chave={(n) => n.clienteId}
+          chave={(n) => n.chave}
           render={(n) => (
             <>
               <span className="flex-1 min-w-0 truncate text-dark-100">{n.razaoSocial}</span>

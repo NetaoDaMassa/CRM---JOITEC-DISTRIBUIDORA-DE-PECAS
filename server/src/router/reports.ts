@@ -23,6 +23,7 @@ import {
   sapItensDevolucoes,
   sapCotacoesItens,
 } from '../db/schema.js'
+import { orcamentosEmAberto } from '../lib/orcamentosAbertos.js'
 import { diasDesde, mesReferenciaAtual } from '../lib/dataBr.js'
 import { toLocalDateKey, toUtcISO } from '../lib/businessHours.js'
 import { coberturaContatosVendedor } from '../lib/coberturaContatos.js'
@@ -1369,82 +1370,14 @@ export const reportsRouter = router({
     })
   }),
 
-  // Orçamentos/propostas em aberto — negócios em "negociação" no mês
-  // corrente, com o valor orçado que o vendedor lançou no Kanban. Não é um
-  // relatório de período (é uma foto do que está em aberto agora), por isso
-  // o input é só o filtro de vendedor, igual `diasSemContato`.
-  orcamentosAbertos: protectedProcedure.input(filtroAtualInput).query(async ({ ctx, input }) => {
-    const filtros = [
-      eq(funilMensal.etapa, 'negociacao'),
-      eq(funilMensal.mesReferencia, mesReferenciaAtual()),
-      isNull(funilMensal.deletedAt),
-      eq(users.empresaId, ctx.empresaId),
-    ]
-    const filtroVend = filtroVendedor(ctx.user.role, ctx.user.id, input.vendedorId, funilMensal.vendedorId)
-    if (filtroVend) filtros.push(filtroVend)
-    const filtroReg = filtroRegiao(input.regiao, clientes.regiao)
-    if (filtroReg) filtros.push(filtroReg)
-
-    const linhas = await db
-      .select({
-        clienteId: funilMensal.clienteId,
-        razaoSocial: clientes.razaoSocial,
-        vendedorNome: users.name,
-        valorOrcado: funilMensal.valorOrcado,
-        dataEntradaEtapa: funilMensal.dataEntradaEtapa,
-        carregado: funilMensal.carregadoMesAnterior,
-      })
-      .from(funilMensal)
-      .innerJoin(clientes, eq(clientes.id, funilMensal.clienteId))
-      .innerJoin(users, eq(users.id, funilMensal.vendedorId))
-      .where(and(...filtros))
-      .orderBy(desc(funilMensal.valorOrcado))
-
-    // Card que passou de um mês pro outro ainda em Negociação (resetMensal)
-    // nasce com dataEntradaEtapa = dia 1º — o orçamento parecia "novo" todo
-    // mês (achado do João, 2026-10-20). Volta mês a mês enquanto o cliente
-    // tinha card em Negociação e usa a data de entrada do primeiro.
-    const idsCarregados = [...new Set(linhas.filter((l) => l.carregado).map((l) => l.clienteId))]
-    const entradaReal = new Map<number, string>()
-    if (idsCarregados.length) {
-      const mesAnterior = (mes: string) => {
-        const [a, m] = mes.split('-').map(Number)
-        return m === 1 ? `${a - 1}-12-01` : `${a}-${String(m - 1).padStart(2, '0')}-01`
-      }
-      const historico = new Map<number, Map<string, { data: string; carregado: boolean }>>()
-      for (let i = 0; i < idsCarregados.length; i += 900) {
-        const cards = await db
-          .select({ clienteId: funilMensal.clienteId, mes: funilMensal.mesReferencia, data: funilMensal.dataEntradaEtapa, carregado: funilMensal.carregadoMesAnterior })
-          .from(funilMensal)
-          .where(and(inArray(funilMensal.clienteId, idsCarregados.slice(i, i + 900)), eq(funilMensal.etapa, 'negociacao'), isNull(funilMensal.deletedAt)))
-        for (const c of cards) {
-          const porMes = historico.get(c.clienteId) ?? new Map()
-          const atual = porMes.get(c.mes)
-          if (!atual || c.data < atual.data) porMes.set(c.mes, { data: c.data, carregado: !!c.carregado })
-          historico.set(c.clienteId, porMes)
-        }
-      }
-      for (const clienteId of idsCarregados) {
-        const porMes = historico.get(clienteId)
-        let mes = mesReferenciaAtual()
-        let card = porMes?.get(mes)
-        while (card?.carregado && porMes?.get(mesAnterior(mes))) {
-          mes = mesAnterior(mes)
-          card = porMes.get(mes)
-        }
-        if (card) entradaReal.set(clienteId, card.data)
-      }
-    }
-
-    // Dias parado em negociação desde que entrou na etapa — pedido do João
-    // pra enxergar quais orçamentos estão esfriando, não só o valor.
-    const linhasComDias = linhas.map(({ carregado, ...l }) => {
-      const desde = (carregado && entradaReal.get(l.clienteId)) || l.dataEntradaEtapa
-      return { ...l, dataEntradaEtapa: desde, diasEmAberto: diasDesde(desde) }
-    })
-
-    const valorTotal = linhas.reduce((acc, l) => acc + (l.valorOrcado ?? 0), 0)
-    return { linhas: linhasComDias, quantidade: linhas.length, valorTotal }
+  // Orçamentos em aberto agora (foto, não depende de período): cotações
+  // abertas no Portal/SAP, e à parte os cards em Negociação sem cotação lá.
+  // Regra inteira em lib/orcamentosAbertos.ts.
+  orcamentosAbertos: protectedProcedure.input(filtroAtualInput.extend({ comAntigas: z.boolean().optional() })).query(async ({ ctx, input }) => {
+    const vendedorId = ctx.user.role === 'admin' ? input.vendedorId : ctx.user.id
+    const r = await orcamentosEmAberto(ctx.empresaId, { vendedorId, regiao: input.regiao })
+    // A lista das antigas é grande: só vai pra quem abre a tela dela.
+    return input.comAntigas ? r : { ...r, antigas: [] }
   }),
 
   motivosPerdas: protectedProcedure.input(periodoInput).query(async ({ ctx, input }) => {

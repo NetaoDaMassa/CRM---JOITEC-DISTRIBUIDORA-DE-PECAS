@@ -198,14 +198,17 @@ export function Vendas({ f, simples, mostrarResumo, clientesBase }: PropsDetalhe
 // ── Orçamentos ──────────────────────────────────────────────────────────
 export function Orcamentos({ f, simples, mostrarResumo, clientesBase }: PropsDetalhe) {
   const [granularidade, setGranularidade] = useState<'dia' | 'semana' | 'mes'>('dia')
-  const { data: abertos, isLoading } = trpc.reports.orcamentosAbertos.useQuery(f.filtroAtual)
+  const { data: abertos, isLoading } = trpc.reports.orcamentosAbertos.useQuery({ ...f.filtroAtual, comAntigas: true })
   const { data: feitos } = trpc.reports.orcamentosPorVendedor.useQuery({ ...f.periodo, granularidade })
   const { data: feitosAnt } = trpc.reports.orcamentosPorVendedor.useQuery({ ...f.anterior, granularidade: 'mes' })
   const { data: noPeriodo, isLoading: carregandoPeriodo } = trpc.reports.orcamentosNoPeriodo.useQuery(f.periodo)
   const { data: itensOrcados, isLoading: carregandoItens } = trpc.reports.itensMaisOrcados.useQuery(f.periodo)
-  const [aba, setAba] = useState<'periodo' | 'abertos' | 'feitos' | 'itens'>('periodo')
+  const [aba, setAba] = useState<'periodo' | 'abertos' | 'semPortal' | 'antigas' | 'feitos' | 'itens'>('periodo')
 
   const linhas = abertos?.linhas ?? []
+  const semPortal = abertos?.semPortal ?? []
+  // Joitec, Odin Tubos e Odin Automação: cotação aberta no Portal (SAP).
+  const peloPortal = abertos?.fonte === 'portal'
   const parados = linhas.filter((l) => (l.diasEmAberto ?? 0) > 15)
   const totalFeitos = (feitos ?? []).reduce((s, l) => s + l.quantidade, 0)
   const totalFeitosAnt = (feitosAnt ?? []).reduce((s, l) => s + l.quantidade, 0)
@@ -238,7 +241,8 @@ export function Orcamentos({ f, simples, mostrarResumo, clientesBase }: PropsDet
     { id: 'cliente', rotulo: 'Cliente', valor: (l) => l.razaoSocial, render: (l) => <span className="font-medium text-dark-50">{l.razaoSocial}</span> },
     ...(simples ? [] : [{ id: 'vendedor', rotulo: 'Vendedor', valor: (l: A) => l.vendedorNome }]),
     { id: 'valor', rotulo: 'Valor orçado', valor: (l) => l.valorOrcado, formato: 'moeda', somar: true },
-    { id: 'desde', rotulo: 'Em negociação desde', valor: (l) => l.dataEntradaEtapa?.slice(0, 10) ?? null, formato: 'data' },
+    ...(peloPortal ? [{ id: 'cotacao', rotulo: 'Nº cotação', valor: (l: A) => l.numeroCotacao }] : []),
+    { id: 'desde', rotulo: peloPortal ? 'Data da cotação' : 'Em negociação desde', valor: (l) => l.dataEntradaEtapa?.slice(0, 10) ?? null, formato: 'data' },
     {
       id: 'dias',
       rotulo: 'Dias em aberto',
@@ -250,6 +254,10 @@ export function Orcamentos({ f, simples, mostrarResumo, clientesBase }: PropsDet
       },
     },
   ]
+  // Aba "Sem cotação no Portal": são cards do Kanban, sem nº de cotação.
+  const colSemPortal: Coluna<A>[] = colAbertos
+    .filter((c) => c.id !== 'cotacao')
+    .map((c) => (c.id === 'desde' ? { ...c, rotulo: 'Em negociação desde' } : c))
   type P = NonNullable<typeof noPeriodo>[number]
   const SITUACAO: Record<P['situacao'], { rotulo: string; cor: string }> = {
     aberto: { rotulo: 'Em aberto', cor: '#3a86d6' },
@@ -317,8 +325,8 @@ export function Orcamentos({ f, simples, mostrarResumo, clientesBase }: PropsDet
       {mostrarResumo && (
         <>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <KpiCard titulo="Em negociação agora" icone={FileText} cor="#8b5cf6" valor={numero(abertos?.quantidade)} detalhe="cards em Negociação no mês" />
-            <KpiCard titulo="Valor em aberto" icone={BadgeDollarSign} valor={moeda(abertos?.valorTotal)} detalhe="soma dos valores orçados" />
+            <KpiCard titulo={peloPortal ? 'Abertas no Portal (30 dias)' : 'Em negociação agora'} icone={FileText} cor="#8b5cf6" valor={numero(abertos?.quantidade)} detalhe={peloPortal ? `+ ${numero(semPortal.length)} no Kanban sem cotação no Portal` : 'cards em Negociação no mês'} />
+            <KpiCard titulo="Valor em aberto" icone={BadgeDollarSign} valor={moeda(abertos?.valorTotal)} detalhe={peloPortal ? 'soma das cotações abertas' : 'soma dos valores orçados'} />
             <KpiCard titulo="Parados há +15 dias" icone={Clock} cor="#e5534b" valor={numero(parados.length)} destaque={parados.length ? 'ruim' : 'bom'} detalhe={moeda(parados.reduce((s, l) => s + (l.valorOrcado ?? 0), 0))} />
             <KpiCard titulo="Orçamentos feitos" icone={FileText} cor="#0ea5a4" valor={numero(totalFeitos)} atual={totalFeitos} anterior={totalFeitosAnt} ajuda="Vezes que um card entrou em Negociação no período" />
           </div>
@@ -355,12 +363,13 @@ export function Orcamentos({ f, simples, mostrarResumo, clientesBase }: PropsDet
           </Secao>
         </>
       )}
-      <Abas<'periodo' | 'abertos' | 'feitos' | 'itens'>
+      <Abas<'periodo' | 'abertos' | 'semPortal' | 'antigas' | 'feitos' | 'itens'>
         valor={aba}
         onChange={setAba}
         opcoes={[
           { valor: 'periodo', rotulo: 'Feitos no período', contagem: noPeriodo?.length ?? 0 },
           { valor: 'abertos', rotulo: 'Em aberto hoje', contagem: linhas.length },
+          ...(peloPortal ? [{ valor: 'semPortal' as const, rotulo: 'Sem cotação no Portal', contagem: semPortal.length }, { valor: 'antigas' as const, rotulo: 'Antigas (+30 dias)', contagem: abertos?.quantidadeAntigas ?? 0 }] : []),
           ...(simples ? [] : [{ valor: 'feitos' as const, rotulo: 'Por vendedor', contagem: porVendedor.length }]),
           { valor: 'itens', rotulo: 'Itens mais orçados', contagem: itensOrcados?.length ?? 0 },
         ]}
@@ -404,19 +413,58 @@ export function Orcamentos({ f, simples, mostrarResumo, clientesBase }: PropsDet
         </>
       ) : aba === 'abertos' ? (
         <>
-          <p className="text-xs text-dark-400 -mt-2">Foto de hoje: cards parados em Negociação neste mês. Não muda com as datas do filtro.</p>
+          <p className="text-xs text-dark-400 -mt-2">{peloPortal ? 'Foto de hoje: cotações dos últimos 30 dias abertas no Portal. Cancelou ou virou pedido lá, sai daqui em poucos minutos. Não muda com as datas do filtro.' : 'Foto de hoje: cards parados em Negociação neste mês. Não muda com as datas do filtro.'}</p>
           <TabelaDados
             id="orcamentos-abertos"
             linhas={linhas}
             colunas={colAbertos}
-            chave={(l) => l.clienteId}
-            buscaEm={(l) => `${l.razaoSocial} ${l.vendedorNome}`}
-            placeholderBusca="Buscar cliente ou vendedor..."
+            chave={(l) => l.chave}
+            buscaEm={(l) => `${l.razaoSocial} ${l.vendedorNome} ${l.numeroCotacao ?? ''}`}
+            placeholderBusca="Buscar cliente, vendedor ou nº da cotação..."
             nomeArquivo="orcamentos-em-aberto.csv"
             link={(l) => `${clientesBase}/${l.clienteId}`}
             ordemInicial={{ coluna: 'dias', direcao: 'desc' }}
             simples={simples}
             carregando={isLoading}
+          />
+        </>
+      ) : aba === 'antigas' ? (
+        <>
+          <p className="text-xs text-dark-400 -mt-2">
+            Cotações com mais de 30 dias que ainda estão abertas no Portal ({moeda(abertos?.valorAntigas)}). Não entram no total. Se não vão mais fechar, cancele no Portal que elas somem daqui.
+          </p>
+          <TabelaDados
+            id="orcamentos-antigos"
+            linhas={abertos?.antigas ?? []}
+            colunas={colAbertos}
+            chave={(l) => l.chave}
+            buscaEm={(l) => `${l.razaoSocial} ${l.vendedorNome} ${l.numeroCotacao ?? ''}`}
+            placeholderBusca="Buscar cliente, vendedor ou nº da cotação..."
+            nomeArquivo="cotacoes-antigas-abertas.csv"
+            link={(l) => `${clientesBase}/${l.clienteId}`}
+            ordemInicial={{ coluna: 'dias', direcao: 'desc' }}
+            simples={simples}
+            carregando={isLoading}
+          />
+        </>
+      ) : aba === 'semPortal' ? (
+        <>
+          <p className="text-xs text-dark-400 -mt-2">
+            Cards em Negociação no Kanban deste mês, de clientes sem nenhuma cotação aberta no Portal. Não entram no total. Lance a cotação no Portal ou tire o card de Negociação.
+          </p>
+          <TabelaDados
+            id="orcamentos-sem-portal"
+            linhas={semPortal}
+            colunas={colSemPortal}
+            chave={(l) => l.chave}
+            buscaEm={(l) => `${l.razaoSocial} ${l.vendedorNome}`}
+            placeholderBusca="Buscar cliente ou vendedor..."
+            nomeArquivo="orcamentos-sem-cotacao-no-portal.csv"
+            link={(l) => `${clientesBase}/${l.clienteId}`}
+            ordemInicial={{ coluna: 'dias', direcao: 'desc' }}
+            simples={simples}
+            carregando={isLoading}
+            vazio="Nenhum card em Negociação sem cotação no Portal."
           />
         </>
       ) : (

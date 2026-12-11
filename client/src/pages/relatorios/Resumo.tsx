@@ -235,7 +235,7 @@ export function ResumoConteudo({ f, naExportacao }: { f: Filtros; naExportacao?:
           <Secao className="lg:col-span-1" titulo="Meus orçamentos em aberto" subtitulo={`${numero(orcAbertos?.quantidade)} · ${moeda(orcAbertos?.valorTotal)}`} href={linkDe('orcamentos')}>
             <ul className="divide-y divide-dark-700">
               {(orcAbertos?.linhas ?? []).slice(0, 6).map((o) => (
-                <li key={o.clienteId}>
+                <li key={o.chave}>
                   <Link to={`/vendedor/clientes/${o.clienteId}`} className="flex justify-between gap-2 py-2 text-sm hover:text-gold-400">
                     <span className="truncate text-dark-200">{o.razaoSocial}</span>
                     <span className={`shrink-0 text-xs ${(o.diasEmAberto ?? 0) > 15 ? 'text-red-500' : 'text-dark-400'}`}>
@@ -244,7 +244,7 @@ export function ResumoConteudo({ f, naExportacao }: { f: Filtros; naExportacao?:
                   </Link>
                 </li>
               ))}
-              {!orcAbertos?.linhas.length && <p className="text-sm text-dark-500 py-2">Nenhum orçamento em negociação.</p>}
+              {!orcAbertos?.linhas.length && <p className="text-sm text-dark-500 py-2">Nenhum orçamento em aberto.</p>}
             </ul>
           </Secao>
         )}

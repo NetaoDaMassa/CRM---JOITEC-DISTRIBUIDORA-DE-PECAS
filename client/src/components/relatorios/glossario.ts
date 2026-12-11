@@ -154,12 +154,14 @@ export const GLOSSARIO: Record<string, Explicacao[]> = {
     VARIACAO,
   ],
   orcamentos: [
-    { termo: 'Em negociação agora', texto: 'Cards que estão AGORA na etapa Negociação do Kanban deste mês. É uma foto do momento, não muda com o filtro de data.' },
-    { termo: 'Valor em aberto', texto: 'Soma dos valores orçados desses cards em negociação.' },
+    { termo: 'Cotações abertas no Portal / Em negociação agora', texto: 'Joitec, Odin Tubos e Odin Automação: cotações dos últimos 30 dias que estão ABERTAS no Portal (SAP). Cancelou ou virou pedido lá, sai daqui em poucos minutos. Cada cotação conta uma vez, pro vendedor atual do cliente. Nas outras empresas: cards que estão AGORA na etapa Negociação do Kanban deste mês. É uma foto do momento, não muda com o filtro de data.' },
+    { termo: 'Valor em aberto', texto: 'Soma do valor dessas cotações abertas (nas empresas sem Portal, dos valores orçados dos cards em Negociação).' },
+    { termo: 'Antigas (+30 dias)', texto: 'Cotações com mais de 30 dias ainda abertas no Portal. NÃO entram no total nem no Painel de TV. Cancelando no Portal, somem daqui.' },
+    { termo: 'Sem cotação no Portal', texto: 'Cards em Negociação no Kanban deste mês cujo cliente não tem nenhuma cotação aberta no Portal. Ficam separados e NÃO entram no total: falta lançar a cotação ou tirar o card de Negociação.' },
     { termo: 'Parados há +15 dias', texto: 'Orçamentos em negociação há mais de 15 dias sem avançar. São os que estão esfriando. Embaixo, o valor somado deles.' },
-    { termo: 'Dias em aberto', texto: 'Há quantos dias o orçamento está em Negociação, contando desde a PRIMEIRA vez que entrou na etapa (mesmo que o card tenha passado de um mês pro outro). Verde até 15 dias, amarelo de 16 a 30, vermelho acima de 30.' },
+    { termo: 'Dias em aberto', texto: 'Pelo Portal, conta desde a data da cotação. Pelo Kanban, há quantos dias o orçamento está em Negociação, contando desde a PRIMEIRA vez que entrou na etapa (mesmo que o card tenha passado de um mês pro outro). Verde até 15 dias, amarelo de 16 a 30, vermelho acima de 30.' },
     { termo: 'Orçamentos feitos', texto: 'Quantas vezes um card ENTROU na etapa Negociação dentro do período (cada orçamento enviado conta uma vez), mais as cotações do SAP do período (abr–jul/2026, Joitec e Odin Tubos), que contam pro vendedor ATUAL do cliente.' },
-    { termo: 'Abas "Feitos no período" / "Em aberto hoje"', texto: '"Feitos no período" lista cada orçamento feito nas datas do filtro (cards que entraram em Negociação + cotações do SAP), com a situação de hoje e a origem. "Em aberto hoje" é a foto do momento: o que está em Negociação agora, sem depender do filtro de data.' },
+    { termo: 'Abas "Feitos no período" / "Em aberto hoje"', texto: '"Feitos no período" lista cada orçamento feito nas datas do filtro (cards que entraram em Negociação + cotações do SAP), com a situação de hoje e a origem. "Em aberto hoje" é a foto do momento: as cotações abertas no Portal (ou o que está em Negociação, nas empresas sem Portal), sem depender do filtro de data.' },
   ],
   produtos: [
     { termo: 'De onde vêm os itens', texto: 'Dos itens das notas de venda do SAP (Joitec e Odin Tubos, desde abril/2026) e, fora do período que o SAP cobre, dos itens lançados nos pedidos do CRM. Na mesma venda nunca soma os dois. Os valores aqui são só dos itens: não mexem no faturamento dos outros relatórios.' },
