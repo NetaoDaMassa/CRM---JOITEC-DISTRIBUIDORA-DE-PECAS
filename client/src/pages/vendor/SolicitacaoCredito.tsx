@@ -139,7 +139,11 @@ function FormularioNovaSolicitacao() {
   // cadastrado (João, 2026-11-27).
   const { empresaAtivaId } = useAuth()
   const { data: empresas } = trpc.empresas.list.useQuery()
-  const podeSoCnpj = empresas?.find((e) => e.id === empresaAtivaId)?.slug === 'odin-compressores'
+  // Compretec Loja Física (João, 2026-12-11): igual, e aceita CPF também.
+  const slugAtivo = empresas?.find((e) => e.id === empresaAtivaId)?.slug
+  const ehOdin = slugAtivo === 'odin-compressores'
+  const aceitaCpf = slugAtivo === 'compretec-loja-fisica'
+  const podeSoCnpj = ehOdin || aceitaCpf
   const [semCadastro, setSemCadastro] = useState(false)
   const [cnpj, setCnpj] = useState('')
   const [nomeEmpresa, setNomeEmpresa] = useState('')
@@ -157,7 +161,7 @@ function FormularioNovaSolicitacao() {
   // Odin Compressores (2026-12-04): pedidos de crédito feitos pelas propostas
   // — a Agatha (chave credito_propostas_odin) faz a solicitação daqui.
   const [pedidoPropostaId, setPedidoPropostaId] = useState<number | null>(null)
-  const { data: filaPropostas } = trpc.pedidosCreditoProposta.fila.useQuery(undefined, { enabled: podeSoCnpj, refetchInterval: 60_000 })
+  const { data: filaPropostas } = trpc.pedidosCreditoProposta.fila.useQuery(undefined, { enabled: ehOdin, refetchInterval: 60_000 })
   function usarPedido(p: NonNullable<typeof filaPropostas>[number]) {
     const doc = (p.cnpj ?? '').replace(/\D/g, '')
     setPedidoPropostaId(p.id)
@@ -207,8 +211,9 @@ function FormularioNovaSolicitacao() {
 
   function enviar() {
     if (soCnpj) {
-      if (cnpj.replace(/\D/g, '').length !== 14) return toast.error('Digite o CNPJ completo (14 números)')
-      if (nomeEmpresa.trim().length < 2) return toast.error('Digite o nome da empresa')
+      const tam = cnpj.replace(/\D/g, '').length
+      if (tam !== 14 && !(aceitaCpf && tam === 11)) return toast.error(aceitaCpf ? 'Digite o CNPJ (14 números) ou o CPF (11 números) completo' : 'Digite o CNPJ completo (14 números)')
+      if (nomeEmpresa.trim().length < 2) return toast.error(aceitaCpf ? 'Digite o nome do cliente' : 'Digite o nome da empresa')
     } else if (!cliente) return toast.error('Escolha o cliente')
     const pedidoNumero = tipo === 'limite' && valorPedido ? parseValorBr(valorPedido) : undefined
     if (tipo === 'limite' && valorPedido && !pedidoNumero) return toast.error('Valor do pedido inválido')
@@ -296,17 +301,17 @@ function FormularioNovaSolicitacao() {
             Cliente cadastrado
           </Button>
           <Button variant={semCadastro ? 'primary' : 'secondary'} size="sm" onClick={() => setSemCadastro(true)}>
-            Só o CNPJ (sem cadastro)
+            {aceitaCpf ? 'Só o CNPJ ou CPF (sem cadastro)' : 'Só o CNPJ (sem cadastro)'}
           </Button>
         </div>
       )}
       {soCnpj ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <Input label="CNPJ *" value={cnpj} onChange={(e) => setCnpj(e.target.value)} placeholder="00.000.000/0000-00" inputMode="numeric" />
-          <Input label="Nome da empresa *" value={nomeEmpresa} onChange={(e) => setNomeEmpresa(e.target.value)} placeholder="Razão social ou nome fantasia" />
+          <Input label={aceitaCpf ? 'CNPJ ou CPF *' : 'CNPJ *'} value={cnpj} onChange={(e) => setCnpj(e.target.value)} placeholder={aceitaCpf ? 'Só os números do CNPJ ou CPF' : '00.000.000/0000-00'} inputMode="numeric" />
+          <Input label={aceitaCpf ? 'Nome do cliente *' : 'Nome da empresa *'} value={nomeEmpresa} onChange={(e) => setNomeEmpresa(e.target.value)} placeholder={aceitaCpf ? 'Nome completo ou razão social' : 'Razão social ou nome fantasia'} />
         </div>
       ) : (
-        podeSoCnpj ? (
+        ehOdin ? (
           <ClienteOuLeadPicker
             cliente={cliente}
             onCliente={setCliente}

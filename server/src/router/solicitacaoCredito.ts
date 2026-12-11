@@ -9,6 +9,7 @@ import { marcarPedidoPropostaFeito } from './pedidosCreditoProposta.js'
 import { buildHistoricoCliente } from './clientes.js'
 import { QUEM_LIBERA } from './liberacaoCredito.js'
 import { businessHoursElapsedMs, toLocalDateKey, toUtcISO } from '../lib/businessHours.js'
+import { cpfValido } from '../lib/cpf.js'
 import { buscarSerasaSap, serasaSapDoCliente } from '../lib/sapSerasa.js'
 
 const anexoInput = z.object({
@@ -19,11 +20,14 @@ const anexoInput = z.object({
 
 // Pedido só com CNPJ, sem cadastro (só Odin Compressores, João 2026-11-27):
 // cliente_id vazio, nome/código vêm do que o vendedor digitou.
-const EMPRESAS_CNPJ_AVULSO = new Set(['odin-compressores'])
+// Compretec Loja Física (João, 2026-12-11): CNPJ ou CPF (balcão).
+const EMPRESAS_CNPJ_AVULSO = new Set(['odin-compressores', 'compretec-loja-fisica'])
+const EMPRESAS_CPF_AVULSO = new Set(['compretec-loja-fisica'])
 const clienteNomeSql = sql<string>`coalesce(${clientes.razaoSocial}, ${solicitacoesCredito.nomeAvulso}, ${solicitacoesCredito.cnpjAvulso}, '—')`
 const clienteCodigoSql = sql<string>`coalesce(${clientes.codigo}, 'sem cadastro')`
 const soDigitos = (v: string | null | undefined) => (v ?? '').replace(/\D/g, '')
 function formatarCnpj(d: string) {
+  if (d.length === 11) return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}`
   return d.length === 14 ? `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}` : d
 }
 
@@ -342,12 +346,17 @@ export const solicitacaoCreditoRouter = router({
         const empresa = await db.query.empresas.findFirst({ where: eq(empresas.id, ctx.empresaId), columns: { slug: true } })
         if (!empresa || !EMPRESAS_CNPJ_AVULSO.has(empresa.slug)) throw new Error('Escolha o cliente')
         cnpjAvulso = soDigitos(input.cnpjAvulso)
-        if (cnpjAvulso.length !== 14) throw new Error('Digite o CNPJ completo (14 números)')
-        if (!input.nomeAvulso || input.nomeAvulso.length < 2) throw new Error('Digite o nome da empresa')
+        const aceitaCpf = EMPRESAS_CPF_AVULSO.has(empresa.slug)
+        if (aceitaCpf && cnpjAvulso.length === 11) {
+          if (!cpfValido(cnpjAvulso)) throw new Error('CPF inválido — confira os números')
+        } else if (cnpjAvulso.length !== 14) {
+          throw new Error(aceitaCpf ? 'Digite o CNPJ (14 números) ou o CPF (11 números) completo' : 'Digite o CNPJ completo (14 números)')
+        }
+        if (!input.nomeAvulso || input.nomeAvulso.length < 2) throw new Error(aceitaCpf ? 'Digite o nome do cliente' : 'Digite o nome da empresa')
         const pendenteAvulso = await db.query.solicitacoesCredito.findFirst({
           where: and(eq(solicitacoesCredito.cnpjAvulso, cnpjAvulso), eq(solicitacoesCredito.status, 'pendente'), eq(solicitacoesCredito.tipo, input.tipo), mesmoValor),
         })
-        if (pendenteAvulso) throw new Error('Já existe uma solicitação desse tipo pendente pra este CNPJ.')
+        if (pendenteAvulso) throw new Error('Já existe uma solicitação desse tipo pendente pra este CNPJ/CPF.')
       } else {
         cliente = await db.query.clientes.findFirst({
           where: and(eq(clientes.id, input.clienteId), eq(clientes.empresaId, ctx.empresaId), isNull(clientes.deletedAt)),

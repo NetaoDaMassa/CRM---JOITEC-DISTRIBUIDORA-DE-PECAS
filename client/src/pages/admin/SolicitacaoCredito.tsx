@@ -143,7 +143,7 @@ function DetalheSolicitacaoModal({ id, onClose }: { id: number; onClose: () => v
               <p className="text-dark-100 font-medium">
                 {data.clienteNome}
                 {data.semCadastro && (
-                  <span className="ml-2 text-[11px] font-semibold rounded bg-sky-900/40 text-sky-200 border border-sky-700/50 px-1.5 py-0.5" title="Odin Compressores: o vendedor mandou só o CNPJ, a empresa não está cadastrada no CRM.">Sem cadastro — só CNPJ</span>
+                  <span className="ml-2 text-[11px] font-semibold rounded bg-sky-900/40 text-sky-200 border border-sky-700/50 px-1.5 py-0.5" title="O vendedor mandou só o CNPJ/CPF, o cliente não está cadastrado no CRM.">Sem cadastro — só CNPJ/CPF</span>
                 )}
                 {data.cotacaoId && (
                   <span className="ml-2 text-[11px] font-semibold rounded bg-amber-900/40 text-amber-200 border border-amber-700/50 px-1.5 py-0.5">Pedido da cotação nº {data.cotacaoId}</span>
