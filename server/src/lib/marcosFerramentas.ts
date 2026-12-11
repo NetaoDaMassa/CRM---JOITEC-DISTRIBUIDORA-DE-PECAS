@@ -79,7 +79,16 @@ export const FERRAMENTAS: Record<string, Ferramenta> = {
       await exige(ctx, 'kanban')
       const vendedorId = await idDoVendedor(ctx, e.vendedor)
       const p = await (await chamar(ctx)).funil.painelDoDia({ vendedorId, todos: ctx.user.role === 'admin' && !vendedorId })
-      return { ...p, urgencias: { ...p.urgencias, clientesCompromissosAtrasados: undefined, pararamDeComprar: p.urgencias.pararamDeComprar.length } }
+      return {
+        ...p,
+        comoLer: {
+          cobertura: 'clientes da carteira CONTATADOS no mês',
+          positivacao: 'clientes que COMPRARAM no mês; o total da carteira aqui é maior que o da cobertura porque a cobertura deixa de fora quem está em etapa encerrada',
+          pararamDeComprar: 'já compraram, e a última compra foi entre 60 dias e 1 ano atrás; NÃO é "sem compra no mês"',
+          ligacoes: p.hojeInfo.metaEfetivasPabx ? 'ligações em que a pessoa atendeu, hoje' : 'ligações de hoje',
+        },
+        urgencias: { ...p.urgencias, clientesCompromissosAtrasados: undefined, pararamDeComprar: p.urgencias.pararamDeComprar.length },
+      }
     },
   },
   vendas: {
@@ -154,24 +163,35 @@ export const FERRAMENTAS: Record<string, Ferramenta> = {
   },
   clientes_parados: {
     rotulo: 'clientes parados',
-    descricao: 'Clientes da carteira sem comprar ou sem contato há pelo menos N dias. tipo: sem_compra ou sem_contato.',
-    entrada: z.object({ tipo: z.enum(['sem_compra', 'sem_contato']), dias: z.number().int().min(1).max(1500), vendedor: z.string().max(80).optional() }),
+    descricao:
+      'Clientes da carteira parados. tipo: pararam_de_comprar (já compraram e pararam), nunca_comprou (nunca houve venda) ou sem_contato (os mais esquecidos primeiro). Não preencha dias, a menos que a pessoa diga um número: sem ele vale a regra do CRM.',
+    entrada: z.object({ tipo: z.enum(['pararam_de_comprar', 'nunca_comprou', 'sem_contato']), dias: z.number().int().min(1).max(1500).optional(), vendedor: z.string().max(80).optional() }),
     async rodar(ctx, e) {
       await exige(ctx, 'relatorio_alertas')
       const vendedorId = await idDoVendedor(ctx, e.vendedor)
       const c = await chamar(ctx)
-      const entrada = { minimoDias: e.dias, vendedorId }
-      const bruto: any = e.tipo === 'sem_compra' ? await c.reports.clientesSemVendaDias(entrada) : await c.reports.diasSemContato(entrada)
-      const linhas: any[] = Array.isArray(bruto) ? bruto : bruto.itens
-      // Quem nunca comprou vem primeiro e esconderia quem parou de comprar.
-      const dias = (l: any) => (e.tipo === 'sem_compra' ? l.diasSemVenda : l.dias) ?? null
-      const com = linhas.filter((l) => dias(l) != null).sort((a, b) => dias(a) - dias(b))
-      return { total: linhas.length, nunca: linhas.length - com.length, amostra_dos_mais_recentes: com.slice(0, 30) }
+      const equipe = ctx.user.role === 'admin' && !vendedorId
+      const resposta = (criterio: string, l: any[], campos: (x: any) => object) => {
+        const lista = l.slice(0, 40).map((x) => ({ cliente: x.razaoSocial, codigo: x.codigo, ...(equipe ? { vendedor: x.vendedorNome } : {}), ...campos(x) }))
+        return { criterio, total: l.length, mostrando: lista.length, listaCompleta: lista.length === l.length, lista }
+      }
+      if (e.tipo === 'sem_contato') {
+        const minimo = e.dias ?? 30
+        const l: any[] = (await c.reports.diasSemContato({ minimoDias: minimo, vendedorId })).itens
+        // A rota já traz do mais esquecido pro mais recente.
+        return resposta(`Sem contato há ${minimo} dias ou mais, do mais esquecido para o mais recente. Cliente sem contato nenhum conta desde que entrou no Kanban.`, l, (x) => ({ diasSemContato: x.dias ?? 'nunca' }))
+      }
+      const itens: any[] = (await c.reports.clientesSemVendaDias({ minimoDias: e.dias ?? 60, vendedorId })).itens
+      if (e.tipo === 'nunca_comprou') return resposta('Clientes da carteira sem nenhuma venda registrada.', itens.filter((x) => x.diasSemVenda == null), () => ({}))
+      // Sem dias: mesma conta do "pararam de comprar" do Painel do dia (60 dias a 1 ano).
+      const l = itens.filter((x) => x.diasSemVenda != null && (e.dias || x.diasSemVenda <= 365)).sort((a, b) => a.diasSemVenda - b.diasSemVenda)
+      const regra = e.dias ? `Já compraram, e a última compra foi há ${e.dias} dias ou mais` : 'Já compraram, e a última compra foi entre 60 dias e 1 ano atrás (regra do CRM)'
+      return resposta(`${regra}. Do que parou há menos tempo para o que parou há mais tempo.`, l, (x) => ({ ultimaCompra: x.ultimaCompraEm?.slice(0, 10), diasSemComprar: x.diasSemVenda }))
     },
   },
   orcamentos_abertos: {
     rotulo: 'orçamentos em aberto',
-    descricao: 'Orçamentos em negociação: valor total, maiores e há quantos dias estão parados.',
+    descricao: 'Orçamentos em negociação no Kanban: valor total, maiores e há quantos dias estão parados. Na Odin Compressores os orçamentos são propostas: use propostas_odin.',
     entrada: z.object({ vendedor: z.string().max(80).optional() }),
     async rodar(ctx, e) {
       await exige(ctx, 'relatorio_orcamentos')

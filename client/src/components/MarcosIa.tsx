@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
-import { ArrowLeft, FileText, MessagesSquare, Paperclip, Plus, SendHorizontal, Settings2, Sparkles, X } from 'lucide-react'
+import { ArrowLeft, ChevronLeft, ChevronRight, FileText, MessagesSquare, Paperclip, Plus, SendHorizontal, Settings2, Sparkles, X } from 'lucide-react'
 import { trpc } from '../lib/trpc'
 import fotoMarcos from '../assets/marcos.jpg'
 import { useAuth } from '../contexts/AuthContext'
@@ -92,22 +92,26 @@ export default function MarcosIa() {
   const { user, empresaAtivaId } = useAuth()
   const location = useLocation()
   const [aberto, setAberto] = useState(false)
+  // Só a foto, pra quem acha que o botão atrapalha (Andreia, 2026-12-11).
+  const [mini, setMini] = useState(() => localStorage.getItem('marcos:mini') === '1')
   const { data } = trpc.marcosIa.situacao.useQuery(undefined, { enabled: !!user, staleTime: 60_000 })
   // Na tela do chat o botão taparia o campo de escrever.
   if (!data?.pode || /\/chat$/.test(location.pathname)) return null
   return (
     <>
       {!aberto && (
-        <button
-          onClick={() => setAberto(true)}
-          className="marcos-botao fixed z-40 bottom-[104px] md:bottom-7 right-[92px] h-11 pl-1.5 pr-4 rounded-full flex items-center gap-2.5 shadow-xl shadow-black/30 transition-transform hover:scale-[1.03]"
-          style={{ background: CIANO, color: MARINHO, boxShadow: `0 0 0 7px ${CIANO}2e, 0 10px 24px rgb(0 0 0 / .3)` }}
-        >
-          <Rosto tamanho={32} />
-          <span className="text-sm font-bold leading-none text-left whitespace-nowrap">
-            Falar com MARCOS<span className="hidden sm:inline"> · IA ODIN</span>
-          </span>
-        </button>
+        <div className="marcos-botao fixed z-40 bottom-[104px] md:bottom-7 right-[84px] h-9 rounded-full flex items-center shadow-lg shadow-black/30" style={{ background: CIANO, color: MARINHO }}>
+          <button onClick={() => {
+              localStorage.setItem('marcos:mini', mini ? '0' : '1')
+              setMini(!mini)
+            }} title={mini ? 'Aumentar o botão' : 'Diminuir o botão'} aria-label={mini ? 'Aumentar o botão do Marcos' : 'Diminuir o botão do Marcos'} className="h-9 w-6 flex items-center justify-center rounded-l-full opacity-60 hover:opacity-100">
+            {mini ? <ChevronLeft size={14} /> : <ChevronRight size={14} />}
+          </button>
+          <button onClick={() => setAberto(true)} title="Falar com o Marcos" aria-label="Falar com o Marcos" className={`h-9 flex items-center gap-2 rounded-r-full ${mini ? 'pr-1' : 'pr-3.5'}`}>
+            <Rosto tamanho={26} />
+            {!mini && <span className="text-xs font-bold leading-none whitespace-nowrap">Marcos</span>}
+          </button>
+        </div>
       )}
       {aberto && <Painel key={empresaAtivaId ?? 0} fechar={() => setAberto(false)} chave={`marcos:${user!.id}:${empresaAtivaId ?? 0}`} />}
     </>
