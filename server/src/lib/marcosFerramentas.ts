@@ -273,6 +273,9 @@ export const FERRAMENTAS_IA: Anthropic.Tool[] = [
   },
 ]
 
+// Vendedor e gestor não veem custo nem margem (João, 2026-12-11). Nenhuma
+// consulta devolve isso hoje; a trava vale pra rota que mudar depois.
+const CAMPO_DE_CUSTO = /custo|margem|lucro|markup/i
 const LIMITE_TEXTO = 12_000
 export async function rodarFerramenta(ctx: CtxMarcos, nome: string, entrada: unknown): Promise<{ texto: string; erro: boolean }> {
   const f = Object.hasOwn(FERRAMENTAS, nome) ? FERRAMENTAS[nome] : undefined
@@ -280,7 +283,7 @@ export async function rodarFerramenta(ctx: CtxMarcos, nome: string, entrada: unk
   const lido = f.entrada.safeParse(entrada)
   if (!lido.success) return { texto: `Parâmetros inválidos: ${lido.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ')}`, erro: true }
   try {
-    const txt = JSON.stringify(await f.rodar(ctx, lido.data), (_k, v) => (v === null || v === '' ? undefined : v)) ?? '{}'
+    const txt = JSON.stringify(await f.rodar(ctx, lido.data), (k, v) => (v === null || v === '' || (ctx.user.role !== 'admin' && CAMPO_DE_CUSTO.test(k)) ? undefined : v)) ?? '{}'
     return { texto: txt.length > LIMITE_TEXTO ? `${txt.slice(0, LIMITE_TEXTO)}… [lista cortada: há mais itens que não aparecem aqui]` : txt, erro: false }
   } catch (e) {
     const codigo = (e as { code?: string }).code

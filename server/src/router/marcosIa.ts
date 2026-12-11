@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { TRPCError } from '@trpc/server'
 import { router, protectedProcedure, superAdminProcedure } from './_base.js'
-import { conversaMarcos, ErroMarcos, MAX_LETRAS, perguntarAoMarcos, podeUsarMarcos, salvarConfigMarcos, situacaoMarcos, usoMarcos } from '../lib/marcosIa.js'
+import { conversaMarcos, ErroMarcos, listarConversas, verConversa, MAX_LETRAS, perguntarAoMarcos, podeUsarMarcos, salvarConfigMarcos, situacaoMarcos, usoMarcos } from '../lib/marcosIa.js'
 
 const marcosProcedure = protectedProcedure.use(async ({ ctx, next }) => {
   if (!(await podeUsarMarcos(ctx.user))) throw new TRPCError({ code: 'FORBIDDEN', message: 'O Marcos é só para o comercial.' })
@@ -10,7 +10,7 @@ const marcosProcedure = protectedProcedure.use(async ({ ctx, next }) => {
 
 export const marcosIaRouter = router({
   situacao: protectedProcedure.query(async ({ ctx }) => {
-    if (!(await podeUsarMarcos(ctx.user))) return { pode: false as const, bloqueio: null, restantes: 0 }
+    if (!(await podeUsarMarcos(ctx.user))) return { pode: false as const, bloqueio: null, restantes: 0, arquivosRestantes: 0 }
     return { pode: true as const, ...(await situacaoMarcos(ctx.user)) }
   }),
   conversa: marcosProcedure.input(z.object({ conversaId: z.string().uuid() })).query(({ ctx, input }) => conversaMarcos({ user: ctx.user, empresaId: ctx.empresaId }, input.conversaId)),
@@ -24,6 +24,10 @@ export const marcosIaRouter = router({
         throw e
       }
     }),
+  conversas: superAdminProcedure
+    .input(z.object({ userId: z.number().int().optional(), busca: z.string().trim().max(80).optional(), de: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), ate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), soFora: z.boolean().optional(), pagina: z.number().int().min(1).default(1) }))
+    .query(({ input }) => listarConversas(input)),
+  verConversa: superAdminProcedure.input(z.object({ conversaId: z.string().uuid(), userId: z.number().int().nullable() })).query(({ input }) => verConversa(input.conversaId, input.userId)),
   uso: superAdminProcedure.query(() => usoMarcos()),
   salvarConfig: superAdminProcedure
     .input(z.object({ ligado: z.boolean(), orcamento: z.number().min(0).max(5000), dias: z.number().int().min(1).max(365), porPessoa: z.number().int().min(1).max(500), reiniciar: z.boolean().default(false) }))

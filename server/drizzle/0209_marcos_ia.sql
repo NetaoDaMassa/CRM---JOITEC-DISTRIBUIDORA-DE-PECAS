@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS `marcos_perguntas` (
 	`pergunta` text NOT NULL,
 	`resposta` text,
 	`situacao` text DEFAULT 'respondendo' NOT NULL,
+	`anexos` text DEFAULT '[]' NOT NULL,
 	`consultas` text DEFAULT '[]' NOT NULL,
 	`tokens_entrada` integer DEFAULT 0 NOT NULL,
 	`tokens_saida` integer DEFAULT 0 NOT NULL,

@@ -6716,6 +6716,8 @@ export const marcosPerguntas = sqliteTable(
     pergunta: text('pergunta').notNull(),
     resposta: text('resposta'),
     situacao: text('situacao', { enum: ['respondendo', 'respondida', 'fora_do_assunto', 'erro'] }).notNull().default('respondendo'),
+    // Só os nomes dos arquivos: o conteúdo vai pra IA e não fica salvo.
+    anexos: text('anexos').notNull().default('[]'),
     consultas: text('consultas').notNull().default('[]'),
     tokensEntrada: integer('tokens_entrada').notNull().default(0),
     tokensSaida: integer('tokens_saida').notNull().default(0),

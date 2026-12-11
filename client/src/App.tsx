@@ -17,6 +17,7 @@ import ClientesSap from './pages/ClientesSap'
 import Prospeccao from './pages/Prospeccao'
 import ProspeccaoOdin from './pages/ProspeccaoOdin'
 import Demonstracoes from './pages/Demonstracoes'
+import MarcosConversas from './pages/admin/MarcosConversas'
 import AdminAprovacoes from './pages/admin/Aprovacoes'
 
 import AdminDashboard from './pages/admin/Dashboard'
@@ -381,6 +382,7 @@ export default function App() {
           <Route path="admin/metas" element={<AdminGuard><FeatureGuard feature="metas"><AdminMetas /></FeatureGuard></AdminGuard>} />
           <Route path="admin/pos-venda" element={<AdminGuard><FeatureGuard feature="pos_venda"><FilaPosVenda /></FeatureGuard></AdminGuard>} />
           <Route path="admin/chat" element={<AdminGuard><FeatureGuard feature="chat"><Chat /></FeatureGuard></AdminGuard>} />
+          <Route path="admin/marcos" element={<AdminGuard><SuperAdminGuard><MarcosConversas /></SuperAdminGuard></AdminGuard>} />
           <Route path="admin/acessos" element={<AdminGuard><SuperAdminGuard><AdminAcessos /></SuperAdminGuard></AdminGuard>} />
           <Route path="admin/piloto-financeiro" element={<AdminGuard><SuperAdminGuard><PilotoFinanceiro /></SuperAdminGuard></AdminGuard>} />
           <Route path="admin/permissoes" element={<AdminGuard><SuperAdminGuard><AdminPermissoes /></SuperAdminGuard></AdminGuard>} />

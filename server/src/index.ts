@@ -46,6 +46,8 @@ import { cifrar as cifrarDrive, trocarCodigo as trocarCodigoDrive, validarState 
 import { iniciarChatSocket } from './lib/chatSocket.js'
 import { lerTokenDownload, escreverZip, nomesUnicos } from './lib/marketingDownload.js'
 import { buscarGastosCartao, gerarPdfCartao } from './lib/cartaoRelatorio.js'
+import { ErroMarcos, MAX_LETRAS as MARCOS_MAX_LETRAS, perguntarAoMarcos, podeUsarMarcos } from './lib/marcosIa.js'
+import { ErroAnexo, lerAnexo, MAX_ARQUIVOS as MARCOS_MAX_ARQUIVOS, MAX_BYTES as MARCOS_MAX_BYTES } from './lib/marcosAnexos.js'
 import { importarMlabs, chaveMlabsValida } from './lib/marketingMlabs.js'
 
 config()
@@ -431,6 +433,36 @@ app.post('/upload/revenda-financeiro-anexo', uploadRevendaFinanceiro.single('fil
   if (!user) return res.status(401).json({ error: 'Não autenticado' })
   if (!req.file) return res.status(400).json({ error: 'Nenhum arquivo enviado ou tipo não permitido (use imagem, PDF ou XML)' })
   res.json({ path: `/uploads/${req.file.filename}`, nome: corrigirNomeArquivo(req.file.originalname), tipo: req.file.mimetype, tamanho: req.file.size })
+})
+
+// Pergunta pro Marcos com foto/PDF (sem arquivo vai pelo tRPC). memoryStorage
+// de propósito: o arquivo não é gravado no servidor.
+const uploadMarcos = multer({ storage: multer.memoryStorage(), limits: { fileSize: MARCOS_MAX_BYTES, files: MARCOS_MAX_ARQUIVOS, fieldSize: 20_000 } }).array('files', MARCOS_MAX_ARQUIVOS)
+app.post('/upload/marcos', async (req, res) => {
+  // Confere o login antes de receber os arquivos.
+  const user = authenticate(req)
+  if (!user) return res.status(401).json({ error: 'Não autenticado' })
+  if (!(await podeUsarMarcos(user))) return res.status(403).json({ error: 'O Marcos é só para o comercial.' })
+  const empresaId = await resolverEmpresaId(user, req.headers['x-empresa-id'])
+  if (!empresaId) return res.status(401).json({ error: 'Empresa não resolvida' })
+  uploadMarcos(req, res, async (erro: unknown) => {
+    if (erro) {
+      const grande = (erro as { code?: string }).code === 'LIMIT_FILE_SIZE'
+      return res.status(400).json({ error: grande ? 'Cada arquivo pode ter até 10 MB.' : `Mande até ${MARCOS_MAX_ARQUIVOS} arquivos por pergunta.` })
+    }
+    try {
+      const conversaId = String(req.body?.conversaId ?? '')
+      const pergunta = String(req.body?.pergunta ?? '').trim() || 'Veja o que mandei.'
+      if (!/^[0-9a-f-]{36}$/i.test(conversaId) || pergunta.length > MARCOS_MAX_LETRAS) return res.status(400).json({ error: 'Pergunta inválida.' })
+      const anexos = []
+      for (const f of (req.files as Express.Multer.File[] | undefined) ?? []) anexos.push(await lerAnexo(corrigirNomeArquivo(f.originalname), f.buffer))
+      res.json(await perguntarAoMarcos({ user, empresaId }, conversaId, pergunta, anexos))
+    } catch (e) {
+      if (e instanceof ErroMarcos || e instanceof ErroAnexo) return res.status(400).json({ error: e.message })
+      console.error('[marcos-ia] upload', e)
+      res.status(500).json({ error: 'Tive um problema agora. Tente de novo.' })
+    }
+  })
 })
 
 // PDF do relatório do Cartão de Crédito com TODOS os comprovantes juntos,
