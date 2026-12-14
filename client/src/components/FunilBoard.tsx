@@ -1089,7 +1089,9 @@ export default function FunilBoard({
                           <p className={`text-[11px] font-medium rounded-lg px-2 py-1 mb-2 border ${todosConferidos ? 'text-green-300 bg-green-900/20 border-green-700/40' : 'text-amber-200 bg-amber-900/30 border-amber-500/60'}`}>
                             {soGarantia
                               ? todosConferidos
-                                ? '🛡 Garantia — sem PIX, liberado'
+                                ? comPix.every((v) => v.pix?.motivo === 'brinde')
+                                  ? '🎁 Brinde — sem PIX, liberado'
+                                  : '🛡 Garantia — sem PIX, liberado'
                                 : '🛡 Garantia, sem comprovante · financeiro conferindo'
                               : todosConferidos
                                 ? '🟢 Comprovante do PIX anexado e conferido'
@@ -1518,14 +1520,16 @@ function ComprovantePix({ venda, onMudou }: { venda: Card['vendas'][number]; onM
       <span>
         {pix.garantia
           ? pix.status === 'conferido'
-            ? '🛡 Garantia — sem PIX, liberado'
+            ? pix.motivo === 'brinde'
+              ? '🎁 Brinde — sem PIX, liberado'
+              : '🛡 Garantia — sem PIX, liberado'
             : '🛡 Garantia, sem comprovante · financeiro conferindo'
           : pix.status === 'conferido'
             ? '🟢 Comprovante do PIX anexado e conferido'
             : '🟡 Comprovante anexado · aguardando conferir'}
       </span>
       {pix.garantia && (
-        <button type="button" className="text-dark-300 hover:text-white underline" title="Não era garantia: volta a pedir o comprovante" onClick={() => remover.mutate({ vendaId: venda.id })}>
+        <button type="button" className="text-dark-300 hover:text-white underline" title="Não era garantia/brinde: volta a pedir o comprovante" onClick={() => remover.mutate({ vendaId: venda.id })}>
           desfazer
         </button>
       )}

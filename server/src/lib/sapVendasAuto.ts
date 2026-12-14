@@ -1,4 +1,4 @@
-import { avisarVendedorPix } from './adiantamentoPix.js'
+import { avisarVendedorPix, liberarPixPelaObservacao } from './adiantamentoPix.js'
 import { and, desc, eq, gte, inArray, isNull, lte, ne, sql } from 'drizzle-orm'
 import { concluirProspeccaoPorVenda } from './prospeccaoNova.js'
 import { db } from '../db/client.js'
@@ -279,6 +279,9 @@ export async function sincronizarVendasSap(
         })
         r.atualizadas++
       } else r.jaExistiam++
+      // Garantia/brinde na observação do pedido: não pede PIX (também acerta
+      // as que já estavam esperando comprovante).
+      await liberarPixPelaObservacao(ja.id, p.Comments, p.DocNum)
       continue
     }
 
@@ -378,6 +381,7 @@ export async function sincronizarVendasSap(
       await acertarValorDoPedidoOdin(manual.convertidoParaOrdemId, p.DocTotal)
       const temItens = await db.select({ id: itensPedido.id }).from(itensPedido).where(and(eq(itensPedido.vendaId, manual.id), isNull(itensPedido.deletedAt))).limit(1)
       if (!temItens.length) await gravarItens(manual.id, manual.clienteId, p)
+      await liberarPixPelaObservacao(manual.id, p.Comments, p.DocNum)
       r.ligadas++
       continue
     }
@@ -450,7 +454,7 @@ export async function sincronizarVendasSap(
       criadaPeloSap: true,
     })
     const vendaId = Number(res.lastInsertRowid)
-    void avisarVendedorPix(vendaId)
+    void liberarPixPelaObservacao(vendaId, p.Comments, p.DocNum).then((liberou) => (liberou ? undefined : avisarVendedorPix(vendaId)))
     await gravarItens(vendaId, cliente.id, p)
     // Odin Compressores: toda venda da carteira da Bruna vira Pedido de peça
     // (lib/vendaParaOrdemPeca.ts), igual ao registro manual. Na carga avulsa

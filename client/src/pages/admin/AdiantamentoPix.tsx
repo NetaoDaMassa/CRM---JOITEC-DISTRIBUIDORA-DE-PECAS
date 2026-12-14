@@ -244,7 +244,7 @@ function Lista({ aba }: { aba: 'conferir' | 'conferido' }) {
                 {l.status === 'anexado' && (l.comprovantes.length > 0 || l.garantia) && (
                   <>
                     {l.garantia ? (
-                      <span className="text-[11px] font-bold rounded-lg px-2 py-1 border text-sky-200 bg-sky-900/30 border-sky-600/60">🛡 GARANTIA — vendedor disse que não tem comprovante</span>
+                      <span className="text-[11px] font-bold rounded-lg px-2 py-1 border text-sky-200 bg-sky-900/30 border-sky-600/60">{l.motivo === 'brinde' ? '🎁 BRINDE' : '🛡 GARANTIA'} — sem comprovante</span>
                     ) : (
                       <LinksComprovantes arquivos={l.comprovantes} onAbrir={() => setAbertos((s) => new Set(s).add(l.vendaId))} />
                     )}
@@ -253,7 +253,7 @@ function Lista({ aba }: { aba: 'conferir' | 'conferido' }) {
                       <div className="rounded-lg border border-gold-600/60 bg-dark-900 p-2 text-right space-y-1.5 max-w-[260px]">
                         <p className="text-xs text-dark-100">
                           {l.garantia
-                            ? `Confirma que esta venda (${formatarMoeda(l.valor)}) é garantia e não precisa de PIX?`
+                            ? `Confirma que esta venda (${formatarMoeda(l.valor)}) é ${l.motivo === 'brinde' ? 'brinde' : 'garantia'} e não precisa de PIX?`
                             : <TextoConfirmar l={l} />}
                         </p>
                         <div className="flex justify-end gap-1.5">
@@ -277,7 +277,12 @@ function Lista({ aba }: { aba: 'conferir' | 'conferido' }) {
                 )}
                 {l.status === 'conferido' && (
                   <>
-                    {l.garantia && <span className="text-[11px] text-sky-300">🛡 Garantia — sem comprovante (liberado automático pelo vendedor)</span>}
+                    {l.garantia && (
+                      <span className="text-[11px] text-sky-300 max-w-[320px] text-right" title={l.observacao ?? undefined}>
+                        {l.motivo === 'brinde' ? '🎁 Brinde' : '🛡 Garantia'} — sem comprovante (
+                        {l.observacao?.startsWith('Automático') ? 'liberado pela observação do pedido no SAP' : 'liberado automático pelo vendedor'})
+                      </span>
+                    )}
                     <LinksComprovantes arquivos={l.comprovantes} />
                     <span className="text-[11px] text-green-400">
                       ✓ conferido {l.conferidoEm ? formatDateTime(l.conferidoEm) : ''} {l.conferidoPor ? `por ${l.conferidoPor}` : ''}

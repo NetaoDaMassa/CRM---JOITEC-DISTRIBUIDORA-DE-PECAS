@@ -6,7 +6,7 @@ import { router, featureProcedure, protectedProcedure } from './_base.js'
 import { db } from '../db/client.js'
 import { adiantamentosPix, clientes, empresas, users, vendas } from '../db/schema.js'
 import { agoraSqlite } from '../lib/dataBr.js'
-import { EMPRESAS_PIX, MAX_COMPROVANTES_PIX, gravarComprovantes, lerComprovantes, lerPixDesde, lerRegraPix, normalizar, pixDasVendas, entradaDoPedidoSap, regraDataPix, salvarPixDesde, salvarRegraPix, tipoPix } from '../lib/adiantamentoPix.js'
+import { EMPRESAS_PIX, ehSemComprovante, MAX_COMPROVANTES_PIX, gravarComprovantes, lerComprovantes, lerPixDesde, lerRegraPix, normalizar, pixDasVendas, entradaDoPedidoSap, regraDataPix, salvarPixDesde, salvarRegraPix, tipoPix } from '../lib/adiantamentoPix.js'
 import { registrarAuditoria } from '../lib/auditoria.js'
 
 // Tela Adiantamento PIX (financeiro, 2026-11-13) — cross-empresa (Joitec,
@@ -94,7 +94,8 @@ export const adiantamentoPixRouter = router({
             ...l,
             comprovantes,
             comprovantePath: comprovantes[0]?.path ?? null,
-            garantia: l.semComprovanteMotivo === 'garantia',
+            garantia: ehSemComprovante(l.semComprovanteMotivo),
+            motivo: ehSemComprovante(l.semComprovanteMotivo) ? l.semComprovanteMotivo : null,
             erroLabel: l.erroTipo ? ERROS_PIX[l.erroTipo as ErroPix] ?? l.erroTipo : null,
             status: l.conferidoEm ? 'conferido' : comprovantes.length || l.semComprovanteMotivo ? 'anexado' : 'aguardando',
           }
@@ -144,7 +145,7 @@ export const adiantamentoPixRouter = router({
         .where(eq(adiantamentosPix.id, l.id))
       // Histórico de quem conferiu/desfez (João, 2026-11-17: financeiro disse
       // que não conferiu o pedido 9524 e estava "conferido por rubia").
-      await registrarAuditoria({ tabela: 'adiantamentos_pix', registroId: l.id, acao: 'editar', campo: 'conferido', valorNovo: `conferido${l.semComprovanteMotivo === 'garantia' ? ' — garantia, sem comprovante' : ''} (venda ${input.vendaId})`, alteradoPor: ctx.user.id })
+      await registrarAuditoria({ tabela: 'adiantamentos_pix', registroId: l.id, acao: 'editar', campo: 'conferido', valorNovo: `conferido${ehSemComprovante(l.semComprovanteMotivo) ? ` — ${l.semComprovanteMotivo}, sem comprovante` : ''} (venda ${input.vendaId})`, alteradoPor: ctx.user.id })
       return { ok: true }
     }),
 
@@ -153,7 +154,7 @@ export const adiantamentoPixRouter = router({
     .mutation(async ({ ctx, input }) => {
       const l = await db.query.adiantamentosPix.findFirst({ where: eq(adiantamentosPix.vendaId, input.vendaId) })
       // Garantia desfeita = não era garantia: volta a esperar o comprovante.
-      const limpaGarantia = l?.semComprovanteMotivo === 'garantia' && !l.comprovantePath ? { semComprovanteMotivo: null, anexadoEm: null, anexadoPor: null } : {}
+      const limpaGarantia = ehSemComprovante(l?.semComprovanteMotivo) && !l.comprovantePath ? { semComprovanteMotivo: null, anexadoEm: null, anexadoPor: null } : {}
       await db.update(adiantamentosPix).set({ conferidoEm: null, conferidoPor: null, ...limpaGarantia }).where(eq(adiantamentosPix.vendaId, input.vendaId))
       if (l?.conferidoEm)
         await registrarAuditoria({ tabela: 'adiantamentos_pix', registroId: l.id, acao: 'editar', campo: 'conferido', valorAnterior: `conferido em ${l.conferidoEm} por usuário ${l.conferidoPor}`, valorNovo: `desfeito (venda ${input.vendaId})`, alteradoPor: ctx.user.id })
@@ -311,7 +312,7 @@ export const adiantamentoPixRouter = router({
     if (ctx.user.role !== 'admin' && v.vendedorId !== ctx.user.id) throw new TRPCError({ code: 'FORBIDDEN', message: 'Só o vendedor da venda mexe no comprovante.' })
     const l = await db.query.adiantamentosPix.findFirst({ where: eq(adiantamentosPix.vendaId, v.id) })
     // Garantia é conferida sozinha: o vendedor pode desfazer ("não era garantia").
-    const desfazGarantia = l?.semComprovanteMotivo === 'garantia' && !input.path
+    const desfazGarantia = ehSemComprovante(l?.semComprovanteMotivo) && !input.path
     if (l?.conferidoEm && !desfazGarantia) throw new TRPCError({ code: 'BAD_REQUEST', message: 'O financeiro já conferiu — peça pra desfazer a conferência antes.' })
     const resto = input.path ? lerComprovantes(l?.comprovantePath, l?.comprovanteNome).filter((a) => a.path !== input.path) : []
     await db
@@ -323,7 +324,7 @@ export const adiantamentoPixRouter = router({
       )
       .where(eq(adiantamentosPix.vendaId, v.id))
     if (desfazGarantia && l)
-      await registrarAuditoria({ tabela: 'adiantamentos_pix', registroId: l.id, acao: 'editar', campo: 'sem_comprovante_motivo', valorAnterior: 'garantia', valorNovo: `desfeito pelo vendedor — volta a pedir comprovante (venda ${v.id})`, alteradoPor: ctx.user.id })
+      await registrarAuditoria({ tabela: 'adiantamentos_pix', registroId: l.id, acao: 'editar', campo: 'sem_comprovante_motivo', valorAnterior: l.semComprovanteMotivo, valorNovo: `desfeito pelo vendedor — volta a pedir comprovante (venda ${v.id})`, alteradoPor: ctx.user.id })
     return { ok: true }
   }),
 })

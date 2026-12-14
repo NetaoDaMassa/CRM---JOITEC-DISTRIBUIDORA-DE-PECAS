@@ -1,6 +1,7 @@
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 import { db } from '../db/client.js'
 import { adiantamentosPix, clientes, empresas, notifications, vendas } from '../db/schema.js'
+import { registrarAuditoria } from './auditoria.js'
 import { getConfigTexto, setConfig } from './configuracoes.js'
 import { agoraSqlite as agoraSqliteLocal, hojeBrString } from './dataBr.js'
 import { filtroPiloto } from './pilotoFinanceiro.js'
@@ -128,10 +129,69 @@ export type PixDaVenda = {
   comprovantes: ArquivoPix[]
   anexadoEm: string | null
   conferidoEm: string | null
-  // Vendedor marcou "não vai ter comprovante — é garantia".
+  // Sem comprovante: vendedor marcou "é garantia" ou a observação do pedido
+  // no SAP diz garantia/brinde. `motivo` diz qual dos dois.
   garantia: boolean
+  motivo: MotivoSemComprovante | null
   // Cliente esperando no balcão — prioridade na conferência (2026-12-03).
   clienteBalcao: boolean
+}
+
+// Garantia ou brinde não têm PIX (João, 2026-12-14: pedido vem "à vista" no
+// SAP, mas a observação diz que é garantia/brinde — estava caindo pro
+// financeiro conferir). Os dois liberam igual: sem comprovante, conferido.
+export type MotivoSemComprovante = 'garantia' | 'brinde'
+export function ehSemComprovante(m: string | null | undefined): m is MotivoSemComprovante {
+  return m === 'garantia' || m === 'brinde'
+}
+
+// Lê a observação (Comments) do pedido do SAP. "Prazo de garantia", "12 meses
+// de garantia" etc. é texto de venda normal — não conta.
+export function motivoPelaObservacao(obs: string | null | undefined): MotivoSemComprovante | null {
+  const c = normalizar(obs ?? '').replace(/\s+/g, ' ')
+  if (!c) return null
+  if (/\b(brinde|brindes|bonificacao|bonificado|bonificada)\b/.test(c)) return 'brinde'
+  const semPrazo = c
+    .replace(/(prazo|termo|certificado|tempo|periodo) d[eao]s? garantia/g, ' ')
+    .replace(/garantia d[eao]s? \d+/g, ' ')
+    .replace(/\d+ ?(dias?|mes|meses|anos?) d[eao]s? garantia/g, ' ')
+  if (/\bgarantia\b/.test(semPrazo)) return 'garantia'
+  return null
+}
+
+const trechoObs = (obs: string) => {
+  const t = obs.replace(/\s+/g, ' ').trim()
+  return t.length > 160 ? `${t.slice(0, 157)}…` : t
+}
+
+// Venda do SAP cuja observação diz garantia/brinde: libera o PIX sozinha
+// (igual ao botão "é garantia" do vendedor). Só se ninguém mexeu ainda no PIX
+// dessa venda — se o vendedor desfez ("não era garantia"), a linha existe e
+// não marca de novo. Devolve true quando liberou. Nunca derruba quem chamou.
+export async function liberarPixPelaObservacao(vendaId: number, comments: string | null | undefined, numeroPedido: number | string): Promise<boolean> {
+  try {
+    const motivo = motivoPelaObservacao(comments)
+    if (!motivo || !comments) return false
+    const ja = await db.query.adiantamentosPix.findFirst({ where: eq(adiantamentosPix.vendaId, vendaId), columns: { id: true } })
+    if (ja) return false
+    const v = await db.query.vendas.findFirst({ where: eq(vendas.id, vendaId) })
+    if (!v) return false
+    const pix = (await pixDasVendas([v])).get(v.id)
+    if (!pix || pix.status !== 'aguardando') return false
+    const agora = agoraSqliteLocal()
+    const observacao = `Automático: a observação do pedido ${numeroPedido} no SAP diz ${motivo} — "${trechoObs(comments)}"`
+    const res = await db
+      .insert(adiantamentosPix)
+      .values({ vendaId, semComprovanteMotivo: motivo, anexadoEm: agora, conferidoEm: agora, observacao })
+      .onConflictDoNothing()
+      .returning({ id: adiantamentosPix.id })
+    if (!res.length) return false
+    await registrarAuditoria({ tabela: 'adiantamentos_pix', registroId: res[0].id, acao: 'editar', campo: 'sem_comprovante_motivo', valorNovo: `${motivo} pela observação do pedido ${numeroPedido} — sem comprovante, conferido automático (venda ${vendaId})`, alteradoPor: null })
+    return true
+  } catch (e) {
+    console.error('[pix] liberar pela observação falhou', e)
+    return false
+  }
 }
 
 type VendaBase = { id: number; condicaoPagamento: string | null; dataFechamento: string; clienteId: number; vendedorId: number }
@@ -171,7 +231,8 @@ export async function pixDasVendas(lista: VendaBase[]): Promise<Map<number, PixD
       comprovantes,
       anexadoEm: l?.anexadoEm ?? null,
       conferidoEm: l?.conferidoEm ?? null,
-      garantia: l?.semComprovanteMotivo === 'garantia',
+      garantia: ehSemComprovante(l?.semComprovanteMotivo),
+      motivo: ehSemComprovante(l?.semComprovanteMotivo) ? (l!.semComprovanteMotivo as MotivoSemComprovante) : null,
       clienteBalcao: !!l?.clienteBalcao,
     })
   }
