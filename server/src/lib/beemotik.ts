@@ -24,7 +24,7 @@ import { mesReferenciaAtual } from './dataBr.js'
 import { getConfigBool, getConfigTexto } from './configuracoes.js'
 import { TERMINAL_STATUSES } from './leadsStatus.js'
 import { chaveTelefone, contasDaPessoa, montarIndiceTelefones, registrarLigacaoEfetivaNoLead, type ClienteIdx, type LeadIdx } from './pabxone360.js'
-import { contarTentativaSePendente } from '../router/contatos.js'
+import { contarTentativaSePendente, moverNovoParaAbordagem } from '../router/contatos.js'
 import { avancarEtapaPorContato, ehProspectNovo } from './prospeccaoNova.js'
 
 export const CONFIG_SEGREDO = 'beemotik_segredo'
@@ -330,6 +330,9 @@ export async function registrarConversa(sessaoId: string): Promise<void> {
     }
     // Mesma contagem do botão Confirmar (tentativas, "Atrasado").
     await contarTentativaSePendente(funil.id, 'whatsapp')
+    // Conversa confirmada tira o card de Novo e põe em Abordagem, igual a
+    // ligação (João, 2026-12-14). Card em outra etapa não mexe.
+    await moverNovoParaAbordagem(funil.id)
     return void (await marcar({ userId: donoId, empresaId: cliente.empresaId, clienteId: cliente.id, registroContatoId: registroId, motivo: null }))
   }
 
