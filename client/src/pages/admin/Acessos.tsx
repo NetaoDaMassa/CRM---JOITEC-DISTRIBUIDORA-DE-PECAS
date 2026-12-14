@@ -433,7 +433,7 @@ function NovaPessoaModal({ onClose, onCriada }: { onClose: () => void; onCriada:
   const utils = trpc.useUtils()
   const { data: funcoes } = trpc.acessos.funcoes.useQuery()
   const { data: empresas } = trpc.acessos.empresas.useQuery()
-  const [f, setF] = useState({ empresaId: '', name: '', username: '', funcaoId: '', whatsapp: '' })
+  const [f, setF] = useState({ empresaId: '', name: '', username: '', funcaoId: '', whatsapp: '', nascimento: '', admissao: '' })
   const criarMut = trpc.acessos.criarPessoa.useMutation({
     onSuccess(r) {
       utils.acessos.pessoas.invalidate()
@@ -449,7 +449,7 @@ function NovaPessoaModal({ onClose, onCriada }: { onClose: () => void; onCriada:
         className="space-y-3"
         onSubmit={(e) => {
           e.preventDefault()
-          criarMut.mutate({ empresaId: Number(f.empresaId), name: f.name, username: f.username, funcaoId: Number(f.funcaoId), whatsapp: f.whatsapp || undefined })
+          criarMut.mutate({ empresaId: Number(f.empresaId), name: f.name, username: f.username, funcaoId: Number(f.funcaoId), whatsapp: f.whatsapp || undefined, nascimento: f.nascimento || undefined, admissao: f.admissao || undefined })
         }}
       >
         <Input label="Nome" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} required />
@@ -464,6 +464,11 @@ function NovaPessoaModal({ onClose, onCriada }: { onClose: () => void; onCriada:
           required
         />
         <Input label="WhatsApp (opcional, pra mandar a senha)" value={f.whatsapp} onChange={(e) => setF({ ...f, whatsapp: e.target.value })} />
+        <div className="grid grid-cols-2 gap-3">
+          <Input label="Nascimento (opcional)" type="date" value={f.nascimento} onChange={(e) => setF({ ...f, nascimento: e.target.value })} />
+          <Input label="Entrou na empresa em (opcional)" type="date" value={f.admissao} onChange={(e) => setF({ ...f, admissao: e.target.value })} />
+        </div>
+        <p className="text-xs text-dark-400">Com essas datas, o aniversário e o tempo de casa já entram no calendário do marketing.</p>
         {funcao && <p className="text-xs text-dark-400">Já nasce com tudo o que a função {funcao.nome} libera{funcao.tipoConta === 'vendor' ? ', como vendedor (com carteira e meta do mês)' : ''}.</p>}
         <div className="flex justify-end gap-2 pt-2">
           <Button type="button" variant="ghost" onClick={onClose}>

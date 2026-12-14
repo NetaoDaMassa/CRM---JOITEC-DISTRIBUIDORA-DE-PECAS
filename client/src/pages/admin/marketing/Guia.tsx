@@ -4,6 +4,7 @@ import { cls } from './comum'
 
 export const DICA_ABA: Record<string, string> = {
   hoje: 'Comece por aqui: o que está esperando você, a semana da marca escolhida e as metas. Clique em qualquer item para ir resolver.',
+  datas: 'Aniversários, tempo de casa e datas do ano. Coloque a foto antes: no dia o recado aparece sozinho para quem abre o CRM. Nos grupos e nas redes, a equipe posta e marca aqui.',
   empresa: 'Conheça a marca antes de planejar: base de conhecimento (documentos que a IA lê), números das redes, para quem falamos (persona) e forças e fraquezas (SWOT). Revise 1 vez por mês.',
   brainstorm: 'Guarde ideias e links que inspiram. Clique no card para completar, adaptar para a empresa com IA (ou copiar o pedido para o Claude) e criar a peça no Calendário.',
   plano: 'O norte do mês: objetivo, mensagem central, pilares (os tipos de conteúdo, cada um com uma cor, na ordem que você escolher com ▲▼), metas e o que funcionou ou travou no mês anterior.',

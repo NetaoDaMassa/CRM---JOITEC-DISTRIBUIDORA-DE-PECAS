@@ -8,7 +8,7 @@ import {
   ChevronDown, ChevronLeft, Folder, Layers, Package, FileText, Store, Warehouse, MapPinned, Settings2, ClipboardList, FileSpreadsheet, Handshake, Zap, X, Fuel, Building2, CreditCard, Instagram, Mail, Unlock, QrCode, Link2, BadgePercent, FolderLock, BellRing, FlaskConical,
   PiggyBank, CircleDollarSign, Gauge, CalendarRange, BookUser, BookOpen, Radar, Columns3, PieChart, ChartColumnDecreasing, TrendingUp, TrendingDown, FileBarChart, BadgeCheck, ClipboardCheck, UserX, HandCoins, BadgeDollarSign, Timer, ShoppingCart, ShoppingBag, PackageOpen, ScrollText, MonitorPlay, NotebookText, KeyRound, Scale, PhoneCall, UserRoundPlus, UserCheck,
   Shuffle, Clapperboard, HardHat,
-  Anchor,
+  Anchor, PartyPopper,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
@@ -177,6 +177,7 @@ export const ADMIN_LINKS = [
   { to: '/admin/vagas', label: 'Vagas', icon: Briefcase, feature: 'vagas' },
   { to: '/admin/candidatos', label: 'Candidatos', icon: Contact, feature: 'candidatos' },
   { to: '/admin/mensagens-rh', label: 'Mensagens (RH)', icon: MessageCircle, feature: 'mensagens_rh' },
+  { to: '/admin/datas-do-ano', label: 'Datas do ano', icon: PartyPopper, feature: 'datas_do_ano' },
   { to: '/admin/marketing-modulo', label: 'Marketing', icon: Clapperboard, feature: 'marketing' },
   { to: '/admin/analytics', label: 'Analytics', icon: Activity, somenteEmpresas: EMPRESAS_ANALYTICS_MARKETING, feature: 'marketing_analytics' },
   // Módulo de Leads (site) — portado do CRM-GRUPO-ODIN, fase 1 do plano em

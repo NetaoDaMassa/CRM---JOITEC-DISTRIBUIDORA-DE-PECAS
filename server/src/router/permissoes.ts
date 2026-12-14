@@ -127,6 +127,8 @@ export const FEATURES_ADMIN = [
   'vagas',
   'candidatos',
   'mensagens_rh',
+  // Datas do ano (calendário do marketing) sem o resto do módulo — pro RH.
+  'datas_do_ano',
   // Leads de venda (site) — módulo novo, portado do sistema CRM-GRUPO-ODIN.
   // Diferente do RH, também existe em FEATURES_VENDEDOR (é tela de uso
   // diário do vendedor, não só do admin).

@@ -4,7 +4,7 @@
 // persona/SWOT, calendário, plano do mês e brainstorm).
 import { useMemo, useState } from 'react'
 import toast from 'react-hot-toast'
-import { CircleDot, Target, ClipboardCheck, Radar, Building2, CalendarDays, Map, Lightbulb, Plug, KanbanSquare, Inbox, BarChart3, Sun } from 'lucide-react'
+import { CircleDot, PartyPopper, Target, ClipboardCheck, Radar, Building2, CalendarDays, Map, Lightbulb, Plug, KanbanSquare, Inbox, BarChart3, Sun } from 'lucide-react'
 import { trpc } from '../../lib/trpc'
 import { useAuth } from '../../contexts/AuthContext'
 import Button from '../../components/ui/Button'
@@ -20,15 +20,17 @@ import AbaQuadro from './marketing/AbaQuadro'
 import AbaPedidos from './marketing/AbaPedidos'
 import AbaRelatorios from './marketing/AbaRelatorios'
 import AbaHoje from './marketing/AbaHoje'
+import AbaDatas from './marketing/AbaDatas'
 import AbaStories from './marketing/AbaStories'
 import GuiaMarketing, { DICA_ABA } from './marketing/Guia'
 import PecaModal, { type Peca } from './marketing/PecaModal'
 import FiltrosPecas, { useFiltrosPecas, aplicarFiltros } from './marketing/FiltrosPecas'
 import { mesAtual, mesLongo, mesSomar, nomeCurtoMarca } from './marketing/comum'
 
-type Aba = 'hoje' | 'metas' | 'stories' | 'quadro' | 'pedidos' | 'revisao' | 'radar' | 'empresa' | 'calendario' | 'plano' | 'brainstorm' | 'conexoes' | 'relatorios'
+type Aba = 'hoje' | 'datas' | 'metas' | 'stories' | 'quadro' | 'pedidos' | 'revisao' | 'radar' | 'empresa' | 'calendario' | 'plano' | 'brainstorm' | 'conexoes' | 'relatorios'
 const ABAS: { id: Aba; rotulo: string; icone: typeof Target; porMarca?: boolean }[] = [
   { id: 'hoje', rotulo: 'Hoje', icone: Sun, porMarca: true },
+  { id: 'datas', rotulo: 'Datas do ano', icone: PartyPopper },
   { id: 'plano', rotulo: 'Plano do mês', icone: Map, porMarca: true },
   { id: 'calendario', rotulo: 'Calendário', icone: CalendarDays, porMarca: true },
   { id: 'brainstorm', rotulo: 'Ideias', icone: Lightbulb, porMarca: true },
@@ -46,6 +48,7 @@ const ABAS: { id: Aba; rotulo: string; icone: typeof Target; porMarca?: boolean 
 const SECOES: { id: string; rotulo: string; sub: string; icone: typeof Target; abas: Aba[]; soSuper?: boolean; canto?: boolean }[] = [
   { id: 'hoje', rotulo: 'Hoje', sub: 'o que fazer agora', icone: Sun, abas: ['hoje'] },
   { id: 'planejar', rotulo: 'Planejar', sub: 'plano, calendário, ideias', icone: Map, abas: ['plano', 'calendario', 'brainstorm'] },
+  { id: 'datas', rotulo: 'Datas do ano', sub: 'aniversários e comemorativas', icone: PartyPopper, abas: ['datas'] },
   { id: 'produzir', rotulo: 'Produzir', sub: 'quadro e pedidos', icone: KanbanSquare, abas: ['quadro', 'pedidos'] },
   { id: 'aprovar', rotulo: 'Aprovar', sub: 'roteiros e peças prontas', icone: ClipboardCheck, abas: ['revisao'] },
   { id: 'resultados', rotulo: 'Resultados', sub: 'metas, redes, radar', icone: BarChart3, abas: ['metas', 'stories', 'relatorios', 'radar'] },
@@ -133,17 +136,17 @@ export default function MarketingModulo() {
         </div>
         <div className="flex items-center gap-2">
           <Button variant="ghost" size="sm" onClick={() => setGuia(!guia)}>📖 Como funciona</Button>
-          <Button variant="secondary" size="sm" onClick={() => setMes(mesSomar(mes, -1))} aria-label="Mês anterior">←</Button>
+          {aba !== 'datas' && <><Button variant="secondary" size="sm" onClick={() => setMes(mesSomar(mes, -1))} aria-label="Mês anterior">←</Button>
           <span className="min-w-[150px] text-center font-semibold text-dark-100 capitalize">{mesLongo(mes)}</span>
           <Button variant="secondary" size="sm" onClick={() => setMes(mesSomar(mes, 1))} aria-label="Próximo mês">→</Button>
-          {mes !== mesAtual() && <Button variant="ghost" size="sm" onClick={() => setMes(mesAtual())}>Mês atual</Button>}
+          {mes !== mesAtual() && <Button variant="ghost" size="sm" onClick={() => setMes(mesAtual())}>Mês atual</Button>}</>}
         </div>
       </div>
 
       {guia && <GuiaMarketing fechar={() => setGuia(false)} />}
 
       <nav className="flex flex-wrap gap-2.5" aria-label="Seções do marketing">
-        <div className="grid gap-2.5 flex-[999_1_640px]" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>{SECOES.filter((x) => !x.canto).map(navBtn)}</div>
+        <div className="grid gap-2.5 flex-[999_1_640px]" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(132px, 1fr))' }}>{SECOES.filter((x) => !x.canto).map(navBtn)}</div>
         <div className="grid gap-2.5 flex-[1_1_300px]" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))' }}>{SECOES.filter((x) => x.canto && (!x.soSuper || superAdmin)).map(navBtn)}</div>
       </nav>
 
@@ -168,6 +171,7 @@ export default function MarketingModulo() {
       {comFiltro && <FiltrosPecas f={filtros} setF={setFiltros} total={aba === 'calendario' ? doPlano.length : doMes.length} mostrando={aba === 'calendario' ? planoF.length : mesF.length} />}
 
       {aba === 'hoje' && <AbaHoje mes={mes} marcas={listaMarcas} pecas={mesF} empresaId={empresaId} irPara={(a: Aba) => setAba(a)} abrirPeca={setAberta} pilaresDe={pilaresDe} />}
+      {aba === 'datas' && <AbaDatas />}
       {aba === 'metas' && <AbaMetas mes={mes} marcas={listaMarcas} pecas={(pecasMes.data || []) as Peca[]} temPlano={(id) => (planos.data || []).some((p) => p.empresaId === id && p.mes === mes)} abrirPeca={setAberta} />}
       {aba === 'stories' && <AbaStories mes={mes} marcas={listaMarcas} />}
       {aba === 'quadro' && <AbaQuadro mes={mes} marcas={listaMarcas} pecas={mesF} abrirPeca={setAberta} />}

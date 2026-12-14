@@ -173,6 +173,8 @@ export const acessosRouter = router({
         funcaoId: z.number(),
         whatsapp: z.string().trim().optional(),
         regiao: z.enum(REGIAO_VALUES).optional(),
+        nascimento: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        admissao: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {

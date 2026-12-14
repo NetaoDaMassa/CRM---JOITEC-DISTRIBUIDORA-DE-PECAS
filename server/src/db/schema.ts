@@ -963,6 +963,8 @@ export const recados = sqliteTable('recados', {
   alvoDescricao: text('alvo_descricao').notNull(),
   retiradoEm: text('retirado_em'),
   retiradoPorNome: text('retirado_por_nome'),
+  // Recado do dia (calendário do marketing): depois dessa data não aparece mais.
+  expiraEm: text('expira_em'),
   createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
 })
 
@@ -6751,3 +6753,55 @@ export const marcosPerguntas = sqliteTable(
   },
   (t) => ({ diaIdx: index('idx_marcos_dia').on(t.dia, t.userId), conversaIdx: index('idx_marcos_conversa').on(t.conversaId, t.id) })
 )
+
+// Calendário de datas do marketing (João, 2026-12-11) — lib/calendarioMkt.ts.
+// Colaborador é separado de usuário porque nem todo mundo tem login no CRM.
+export const mktColaboradores = sqliteTable('mkt_colaboradores', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  nome: text('nome').notNull(),
+  apelido: text('apelido').notNull(),
+  userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+  empresa: text('empresa').notNull().default(''),
+  cargo: text('cargo').notNull().default(''),
+  setor: text('setor').notNull().default(''),
+  nascimento: text('nascimento'),
+  admissao: text('admissao'),
+  ativo: integer('ativo', { mode: 'boolean' }).notNull().default(true),
+  createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
+})
+
+export const mktDatas = sqliteTable('mkt_datas', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  // 'aniv:12:2027' etc. — evita criar a mesma data duas vezes. Null = criada na mão.
+  chave: text('chave').unique('uq_mkt_datas_chave'),
+  tipo: text('tipo', { enum: ['aniversario', 'tempo_casa', 'comemorativa', 'funcao', 'outra'] }).notNull(),
+  titulo: text('titulo').notNull(),
+  data: text('data').notNull(),
+  colaboradorId: integer('colaborador_id').references(() => mktColaboradores.id, { onDelete: 'cascade' }),
+  publico: text('publico').notNull().default(''),
+  obs: text('obs').notNull().default(''),
+  // anotada = só a direção vê; programada = foi pra equipe do marketing
+  situacao: text('situacao', { enum: ['anotada', 'programada', 'descartada'] }).notNull().default('anotada'),
+  responsavelId: integer('responsavel_id').references(() => users.id, { onDelete: 'set null' }),
+  antecedencia: integer('antecedencia').notNull().default(7),
+  noCrm: integer('no_crm', { mode: 'boolean' }).notNull().default(true),
+  nosGrupos: integer('nos_grupos', { mode: 'boolean' }).notNull().default(true),
+  nasRedes: integer('nas_redes', { mode: 'boolean' }).notNull().default(true),
+  alvo: text('alvo').notNull().default('{"tipo":"todas"}'),
+  recadoData: text('recado_data').notNull(),
+  recadoTitulo: text('recado_titulo').notNull().default(''),
+  recadoTexto: text('recado_texto').notNull().default(''),
+  legenda: text('legenda').notNull().default(''),
+  imagens: text('imagens').notNull().default('[]'),
+  arteEm: text('arte_em'),
+  artePor: text('arte_por'),
+  recadoId: integer('recado_id').references(() => recados.id, { onDelete: 'set null' }),
+  recadoEm: text('recado_em'),
+  gruposEm: text('grupos_em'),
+  gruposPor: text('grupos_por'),
+  redesEm: text('redes_em'),
+  redesPor: text('redes_por'),
+  // avisos do sininho já mandados (ex: 'comecar,atrasada')
+  avisos: text('avisos').notNull().default(''),
+  createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
+}, (t) => ({ dataIdx: index('idx_mkt_datas_data').on(t.data) }))

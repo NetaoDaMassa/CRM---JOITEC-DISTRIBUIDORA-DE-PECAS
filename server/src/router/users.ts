@@ -79,6 +79,8 @@ export const usersRouter = router({
         username: z.string().min(3),
         funcaoTemplateId: z.number(),
         regiao: z.enum(REGIAO_VALUES).optional(),
+        nascimento: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        admissao: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {

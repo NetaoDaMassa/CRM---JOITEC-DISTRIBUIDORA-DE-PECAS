@@ -1,10 +1,10 @@
 import { z } from 'zod'
-import { and, asc, count, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gte, inArray, isNull, ne, or, sql } from 'drizzle-orm'
 import { TRPCError } from '@trpc/server'
 import { router, protectedProcedure, temFeature } from './_base.js'
 import { db } from '../db/client.js'
 import { empresas, recadoDestinatarios, recados, users } from '../db/schema.js'
-import { agoraSqlite } from '../lib/dataBr.js'
+import { agoraSqlite, hojeBrString } from '../lib/dataBr.js'
 import { idsDaPessoa } from '../lib/metaLigacoes.js'
 
 // Recados (João, 2026-12-10). Os destinatários são fotografados no envio
@@ -47,6 +47,7 @@ const camposRecado = {
   titulo: recados.titulo,
   mensagem: recados.mensagem,
   imagens: recados.imagens,
+  expiraEm: recados.expiraEm,
   autorNome: recados.autorNome,
   createdAt: recados.createdAt,
 }
@@ -67,7 +68,7 @@ export const recadosRouter = router({
       .select(camposRecado)
       .from(recadoDestinatarios)
       .innerJoin(recados, eq(recados.id, recadoDestinatarios.recadoId))
-      .where(and(eq(recadoDestinatarios.userId, ctx.user.id), isNull(recadoDestinatarios.vistoEm), isNull(recados.retiradoEm)))
+      .where(and(eq(recadoDestinatarios.userId, ctx.user.id), isNull(recadoDestinatarios.vistoEm), isNull(recados.retiradoEm), or(isNull(recados.expiraEm), gte(recados.expiraEm, hojeBrString()))))
       .orderBy(asc(recados.id))
     return linhas.map((l) => ({ ...l, imagens: lerImagens(l.imagens) }))
   }),

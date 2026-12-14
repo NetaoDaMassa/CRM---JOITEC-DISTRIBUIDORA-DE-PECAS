@@ -18,6 +18,7 @@ import { rodarRoteiroAgendado } from './roteiro.js'
 import { enviarVencidasAoCartorio } from './reguaCobranca.js'
 import { rodarClientesSap, rodarCatalogoSap, rodarCotacoesSap, rodarEstoqueSap, rodarExpedicaoSap, rodarNfRapidaSap, rodarNfOrdensOdinSap, rodarSincronizacaoSap, rodarVendasSap, rodarIsentosSap, rodarVendasSemSap } from './sapAgendado.js'
 import { rodarRevisaoTrocados } from './pedidosTrocados.js'
+import { rotinaCalendarioMkt } from './calendarioMkt.js'
 import { sincronizarTodasMarcas } from './marketingMeta.js'
 import { gerarSemanaAgendado } from './marketingFluxo.js'
 import { atualizarFotoLimites } from './sapLimiteCredito.js'
@@ -196,6 +197,11 @@ export function startScheduler() {
   // semana (3 vídeos + 2 posts por marca). Desliga na aba Metas.
   cron.schedule('10 6 * * 1', () => {
     gerarSemanaAgendado().then((r) => r && console.log(`[marketing-semana] ${r}`)).catch((err) => console.error('[marketing-semana] erro:', err))
+  }, { timezone: 'America/Sao_Paulo' })
+  // Calendário de datas do marketing: recado do dia no CRM (a partir das 7h;
+  // de 5 em 5 min pra pegar o que for programado em cima da hora) e avisos.
+  cron.schedule('*/5 7-19 * * *', () => {
+    rotinaCalendarioMkt().catch((err) => console.error('[calendario-mkt] erro:', err))
   }, { timezone: 'America/Sao_Paulo' })
   cron.schedule('33 * * * *', () => {
     sincronizarTodasMarcas().then((r) => r && console.log(`[marketing-meta] ${r}`)).catch((err) => console.error('[marketing-meta] erro:', err))

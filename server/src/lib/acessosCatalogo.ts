@@ -144,6 +144,8 @@ export const CATALOGO: ItemCatalogo[] = [
   { id: 'vagas', area: 'RH', nome: 'Vagas', niveis: { 2: ['vagas'] } },
   { id: 'candidatos', area: 'RH', nome: 'Candidatos', niveis: { 2: ['candidatos'] } },
   { id: 'mensagens_rh', area: 'RH', nome: 'Mensagens (RH)', niveis: { 2: ['mensagens_rh'] } },
+  // Calendário de aniversários/tempo de casa/datas (João, 2026-12-14) — o mesmo do Marketing, sem abrir o resto do módulo.
+  { id: 'datas_do_ano', area: 'RH', nome: 'Datas do ano (aniversários, tempo de casa, comemorativas)', niveis: { 2: ['datas_do_ano'] } },
 
   // Relatórios
   { id: 'relatorios', area: 'Relatórios', nome: 'Relatórios (a página)', niveis: { 1: ['relatorios'] } },

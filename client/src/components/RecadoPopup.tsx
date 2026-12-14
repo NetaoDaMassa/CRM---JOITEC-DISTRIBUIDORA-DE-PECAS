@@ -93,7 +93,7 @@ export default function RecadoPopup() {
             <Megaphone className="w-6 h-6 md:w-8 md:h-8" />
           </span>
           <div className="min-w-0 flex-1">
-            <p className="text-lg md:text-2xl font-extrabold uppercase tracking-widest text-gold-400">Recado</p>
+            <p className="text-lg md:text-2xl font-extrabold uppercase tracking-widest text-gold-400">{atual.expiraEm ? 'Recado do dia' : 'Recado'}</p>
             <p className="text-xs md:text-sm text-dark-300">
               De <b className="text-dark-100">{atual.autorNome}</b> · {formatDateTime(atual.createdAt)}
             </p>

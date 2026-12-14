@@ -360,7 +360,8 @@ app.post(
   async (req, res, next) => {
     const user = authenticate(req)
     if (!user) return res.status(401).json({ error: 'Não autenticado' })
-    if (!(await podeDarRecado(user))) return res.status(403).json({ error: 'Sem permissão para dar recados' })
+    // Marketing e RH (Datas do ano) também sobem por aqui as artes do calendário de datas.
+    if (!(await podeDarRecado(user)) && !(user.role === 'admin' && ((await temFeature(user.id, 'marketing')) || (await temFeature(user.id, 'datas_do_ano'))))) return res.status(403).json({ error: 'Sem permissão para dar recados' })
     next()
   },
   uploadRecado.single('file'),

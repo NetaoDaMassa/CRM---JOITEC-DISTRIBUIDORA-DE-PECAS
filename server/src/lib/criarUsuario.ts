@@ -2,6 +2,7 @@ import bcrypt from 'bcryptjs'
 import { and, eq } from 'drizzle-orm'
 import { db } from '../db/client.js'
 import { funcaoTemplates, funcoes, metasMensais, permissoesAdmin, users } from '../db/schema.js'
+import { colaboradorDoUsuario } from './calendarioMkt.js'
 import { recalcularPessoa } from './acessos.js'
 import { getConfigNumero } from './configuracoes.js'
 import { mesReferenciaAtual } from './dataBr.js'
@@ -24,6 +25,9 @@ export async function criarUsuario(dados: {
   funcaoId?: number
   regiao?: (typeof REGIAO_VALUES)[number]
   whatsapp?: string
+  // Opcionais: já entram no calendário de datas do marketing.
+  nascimento?: string
+  admissao?: string
 }): Promise<{ id: number; senhaTemporaria: string }> {
   // username é único globalmente (o login não sabe de qual empresa é
   // antes de autenticar), então essa checagem não leva empresaId.
@@ -86,6 +90,11 @@ export async function criarUsuario(dados: {
       metaFaturamento,
       metaLigacoesDia,
     })
+  }
+
+  if (dados.nascimento || dados.admissao) {
+    // Data comemorativa nunca pode impedir a criação da conta.
+    await colaboradorDoUsuario(id, dados.name, dados.nascimento, dados.admissao).catch((e) => console.error('[calendario-mkt] colaborador:', e))
   }
 
   return { id, senhaTemporaria }
