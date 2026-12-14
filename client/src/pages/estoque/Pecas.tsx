@@ -17,29 +17,10 @@ import { Input } from '../../components/ui/Input'
 import { formatDateTime } from '../../lib/utils'
 import { EPS, fichaMaquina, resumoPallets, usoPallets, vagaCheia, ocupacaoVaga, tituloVaga, type Vaga } from '../Estoque'
 import { FotoProduto } from '../../components/FotoProduto'
+import { FichaPeca } from './Movimentacao'
 
 const num = (n: number | null | undefined) => (n == null ? '—' : n.toLocaleString('pt-BR', { maximumFractionDigits: 2 }))
-const MOV_LABELS: Record<string, string> = { entrada: 'Guardado em', saida: 'Saiu de', reservada: 'Reservado em', desvinculada: 'Liberado em' }
 
-function HistoricoPeca({ item, onClose }: { item: { itemCodigo: string; itemNome: string | null }; onClose: () => void }) {
-  const { data, isLoading } = trpc.estoque.historicoPeca.useQuery({ itemCodigo: item.itemCodigo })
-  return (
-    <Modal open onClose={onClose} title={`Por onde passou — ${item.itemCodigo}`} size="md">
-      <div className="p-5 space-y-2 overflow-y-auto">
-        {item.itemNome && <p className="text-xs text-dark-400">{item.itemNome}</p>}
-        {isLoading && <p className="text-sm text-dark-400">Carregando...</p>}
-        {data?.map((h) => (
-          <div key={h.id} className="rounded-lg border border-dark-600 px-3 py-2 text-sm">
-            <p className="text-dark-100">{MOV_LABELS[h.tipo]} <b>{h.local}</b></p>
-            {h.motivo && <p className="text-xs text-dark-400">{h.motivo}</p>}
-            <p className="text-xs text-dark-500">{formatDateTime(h.createdAt)}{h.quem ? ` · ${h.quem}` : ''}</p>
-          </div>
-        ))}
-        {data?.length === 0 && <p className="text-sm text-dark-500">Nenhuma movimentação ainda.</p>}
-      </div>
-    </Modal>
-  )
-}
 
 // Escolher porta-pallet → andar/vaga → pallet, pra guardar um item.
 function ModalGuardarItem({ item, onClose }: { item: { itemCodigo: string; itemNome: string | null; quantidade: number; porPallet: number; falta?: number; guardado?: number }; onClose: () => void }) {
@@ -129,7 +110,7 @@ export function AbaPecas() {
             <div key={i.itemCodigo} className="flex items-start justify-between gap-3 p-3 rounded-lg border border-dark-600 bg-dark-800 text-sm">
               <FotoProduto codigo={i.itemCodigo} nome={i.itemNome ?? i.itemCodigo} foto={i.foto ?? null} tamanho="h-14 w-14" />
               <div className="min-w-0 flex-1">
-                <p><span className="font-medium text-dark-100">{i.itemCodigo}</span>{i.codigoAntigo && <span className="text-dark-500 ml-2 text-xs">antigo {i.codigoAntigo}</span>}</p>
+                <p><button onClick={() => setHistorico(i)} className="font-medium text-dark-100 hover:text-gold-400">{i.itemCodigo}</button>{i.codigoAntigo && <span className="text-dark-500 ml-2 text-xs">antigo {i.codigoAntigo}</span>}</p>
                 <p className="text-xs text-dark-400">{i.itemNome}</p>
                 <p className="text-xs text-dark-500 mt-0.5">SAP: <b className="text-dark-200">{num(i.quantidade)}</b> em estoque · {num(i.disponivel)} disponível{i.porPallet > 1 ? ` · cabem ${i.porPallet} por pallet` : ''}</p>
                 {i.locais.length > 0 && i.falta > 0 && <p className="text-xs text-amber-400 mt-0.5">Guardado {num(i.guardado)} · <b>falta guardar {num(i.falta)}</b></p>}
@@ -140,7 +121,7 @@ export function AbaPecas() {
                 ))}
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                <button onClick={() => setHistorico(i)} title="Por onde passou" className="text-dark-400 hover:text-gold-400"><History size={14} /></button>
+                <button onClick={() => setHistorico(i)} title="Ficha: como está dividido, histórico e pedido de mudança" className="text-dark-400 hover:text-gold-400"><History size={14} /></button>
                 <Button size="sm" variant="secondary" onClick={() => setGuardando(i)}><PackagePlus size={14} className="mr-1" /> {i.locais.length > 0 && i.falta > 0 ? 'Guardar o resto' : 'Guardar'}</Button>
               </div>
             </div>
@@ -150,7 +131,7 @@ export function AbaPecas() {
         </div>
       )}
       {guardando && <ModalGuardarItem item={guardando} onClose={() => setGuardando(null)} />}
-      {historico && <HistoricoPeca item={historico} onClose={() => setHistorico(null)} />}
+      {historico && <FichaPeca itemCodigo={historico.itemCodigo} onClose={() => setHistorico(null)} />}
     </div>
   )
 }
@@ -233,12 +214,12 @@ export function ModalVagaPecas({ vaga, rackCodigo, onClose }: { vaga: Vaga; rack
             <div className="flex items-start justify-between gap-3">
               <FotoProduto codigo={m.numeroSerie} nome={m.modelo ?? m.numeroSerie} foto={m.foto ?? null} tamanho="h-14 w-14" />
               <div className="min-w-0 flex-1">
-                <p className="font-medium text-dark-100">{m.numeroSerie}</p>
+                <button onClick={() => setHistorico({ itemCodigo: m.numeroSerie, itemNome: m.modelo })} className="font-medium text-dark-100 hover:text-gold-400">{m.numeroSerie}</button>
                 <p className="text-xs text-dark-400">{fichaMaquina(m)}</p>
                 <p className="text-[11px] text-dark-500">Pallet {m.pallet ?? 1}{(m.porPallet ?? 1) > 1 ? ` · cabem ${m.porPallet} por pallet` : ''}{m.createdAt ? ` · desde ${formatDateTime(m.createdAt)}` : ''}</p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                <button onClick={() => setHistorico({ itemCodigo: m.numeroSerie, itemNome: m.modelo })} title="Por onde passou" className="text-dark-400 hover:text-gold-400"><History size={14} /></button>
+                <button onClick={() => setHistorico({ itemCodigo: m.numeroSerie, itemNome: m.modelo })} title="Ficha: como está dividido, histórico e pedido de mudança" className="text-dark-400 hover:text-gold-400"><History size={14} /></button>
                 <Button size="sm" variant="secondary" loading={tirarMut.isPending} onClick={() => tirarMut.mutate({ id: m.id })}>Tirar</Button>
               </div>
             </div>
@@ -302,7 +283,7 @@ export function ModalVagaPecas({ vaga, rackCodigo, onClose }: { vaga: Vaga; rack
           </div>
         )}
       </div>
-      {historico && <HistoricoPeca item={historico} onClose={() => setHistorico(null)} />}
+      {historico && <FichaPeca itemCodigo={historico.itemCodigo} onClose={() => setHistorico(null)} />}
     </Modal>
   )
 }

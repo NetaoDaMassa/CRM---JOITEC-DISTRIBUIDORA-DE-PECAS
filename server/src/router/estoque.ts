@@ -20,7 +20,7 @@ import { fotoDoModelo, fotosParaModelos } from '../lib/fotosModelosOdin.js'
 // guardam peças do SAP (João, 2026-12-14) — mesmos porta-pallets e 3D.
 const MODO_POR_SLUG: Record<string, 'maquinas' | 'pecas'> = { 'odin-compressores': 'maquinas', joitec: 'pecas', 'odin-tubos': 'pecas' }
 
-async function assertEmpresaEstoque(empresaId: number) {
+export async function assertEmpresaEstoque(empresaId: number) {
   const empresa = await db.query.empresas.findFirst({ where: eq(empresas.id, empresaId) })
   const modo = empresa ? MODO_POR_SLUG[empresa.slug] : undefined
   if (!empresa || !modo) throw new TRPCError({ code: 'FORBIDDEN', message: 'Almoxarifado disponível só pra Odin Compressores, Joitec e Odin Tubos' })

@@ -10,16 +10,17 @@ import { Input } from '../components/ui/Input'
 import { Badge } from '../components/ui/Badge'
 import { formatDateTime } from '../lib/utils'
 import { AbaCatalogoItens, AbaPecas, ModalVagaPecas } from './estoque/Pecas'
+import { AbaPedidos, AbaRelatorios, FichaMaquina } from './estoque/Movimentacao'
 import { FotoProduto } from '../components/FotoProduto'
 
 // three.js é pesado (~600 KB): só baixa quando alguém abre a aba Visão 3D.
 const Estoque3D = lazy(() => import('./estoque/Estoque3D'))
 
-type TabKey = 'maquinas' | 'catalogo' | 'pecas' | 'catalogoItens' | 'racks' | 'visao3d'
+type TabKey = 'maquinas' | 'catalogo' | 'pecas' | 'catalogoItens' | 'racks' | 'visao3d' | 'pedidos' | 'relatorios'
 // Odin Compressores guarda máquinas; Joitec e Odin Tubos, peças do SAP
 // (João, 2026-12-14) — mesmos porta-pallets, vagas, pallets e 3D.
-const TABS_MAQUINAS: Partial<Record<TabKey, string>> = { maquinas: 'Máquinas em Estoque', catalogo: 'Catálogo de Modelos', racks: 'Porta-Pallets', visao3d: 'Visão 3D' }
-const TABS_PECAS: Partial<Record<TabKey, string>> = { pecas: 'Peças em Estoque', catalogoItens: 'Catálogo de Itens', racks: 'Porta-Pallets', visao3d: 'Visão 3D' }
+const TABS_MAQUINAS: Partial<Record<TabKey, string>> = { maquinas: 'Máquinas em Estoque', catalogo: 'Catálogo de Modelos', racks: 'Porta-Pallets', visao3d: 'Visão 3D', pedidos: 'Pedidos de mudança', relatorios: 'Relatórios' }
+const TABS_PECAS: Partial<Record<TabKey, string>> = { pecas: 'Peças em Estoque', catalogoItens: 'Catálogo de Itens', racks: 'Porta-Pallets', visao3d: 'Visão 3D', pedidos: 'Pedidos de mudança', relatorios: 'Relatórios' }
 
 export function useModoEstoque() {
   const { data } = trpc.estoque.modo.useQuery(undefined, { staleTime: 5 * 60_000 })
@@ -37,6 +38,7 @@ const STATUS_COLORS: Record<string, string> = {
 export default function Estoque() {
   const [tabSalva, setTab] = usePersistedState<TabKey>('estoque:tab', 'maquinas')
   const modo = useModoEstoque()
+  const { data: pendentes } = trpc.estoqueMov.contarPendentes.useQuery(undefined, { enabled: !!modo, refetchInterval: 60_000 })
   if (!modo) return <div className="p-6 text-sm text-dark-400">Carregando...</div>
   const TAB_LABELS = modo === 'pecas' ? TABS_PECAS : TABS_MAQUINAS
   const tab: TabKey = TAB_LABELS[tabSalva] ? tabSalva : modo === 'pecas' ? 'pecas' : 'maquinas'
@@ -44,7 +46,7 @@ export default function Estoque() {
   return (
     <div className="p-6">
       <h1 className="font-heading text-2xl text-dark-50 font-bold mb-4">Almoxarifado</h1>
-      <div className="flex gap-1 border-b border-dark-700 mb-5">
+      <div className="flex gap-1 border-b border-dark-700 mb-5 overflow-x-auto">
         {(Object.keys(TAB_LABELS) as TabKey[]).map((t) => (
           <button
             key={t}
@@ -52,6 +54,7 @@ export default function Estoque() {
             className={`px-3 py-2 text-sm whitespace-nowrap border-b-2 transition-colors ${tab === t ? 'border-gold-500 text-gold-400 font-medium' : 'border-transparent text-dark-400 hover:text-dark-200'}`}
           >
             {TAB_LABELS[t]}
+            {t === 'pedidos' && !!pendentes && <span className="ml-1.5 rounded-full bg-amber-500 px-1.5 text-[10px] font-bold text-dark-900">{pendentes}</span>}
           </button>
         ))}
       </div>
@@ -60,6 +63,8 @@ export default function Estoque() {
       {tab === 'pecas' && <AbaPecas />}
       {tab === 'catalogoItens' && <AbaCatalogoItens />}
       {tab === 'racks' && <AbaRacks />}
+      {tab === 'pedidos' && <AbaPedidos />}
+      {tab === 'relatorios' && <AbaRelatorios />}
       {tab === 'visao3d' && (
         <Suspense fallback={<p className="text-sm text-dark-400">Carregando a visão 3D...</p>}>
           <Estoque3D />
@@ -77,24 +82,6 @@ export const fichaMaquina = (m: { modelo?: string | null; voltagem?: string | nu
 
 const MOV_LABELS: Record<string, string> = { entrada: 'Entrou em', saida: 'Saiu de', reservada: 'Reservada em', desvinculada: 'Liberada em' }
 
-function HistoricoMaquina({ maquina, onClose }: { maquina: { id: number; numeroSerie: string }; onClose: () => void }) {
-  const { data, isLoading } = trpc.estoque.historicoMaquina.useQuery({ id: maquina.id })
-  return (
-    <Modal open onClose={onClose} title={`Por onde passou — ${maquina.numeroSerie}`} size="md">
-      <div className="p-5 space-y-2 overflow-y-auto">
-        {isLoading && <p className="text-sm text-dark-400">Carregando...</p>}
-        {data?.map((h) => (
-          <div key={h.id} className="rounded-lg border border-dark-600 px-3 py-2 text-sm">
-            <p className="text-dark-100">{MOV_LABELS[h.tipo]} <b>{h.local}</b></p>
-            {h.motivo && <p className="text-xs text-dark-400">{h.motivo}</p>}
-            <p className="text-xs text-dark-500">{formatDateTime(h.createdAt)}{h.quem ? ` · ${h.quem}` : ''}</p>
-          </div>
-        ))}
-        {data?.length === 0 && <p className="text-sm text-dark-500">Nenhuma movimentação registrada ainda (o histórico começa em 11/12/2026).</p>}
-      </div>
-    </Modal>
-  )
-}
 
 type MaquinaForm = { numeroSerie: string; modelo: string; voltagem: string; pressaoBar: string; porte: Porte; dataEntrada: string; container: string; observacoes: string }
 const MAQUINA_VAZIA: MaquinaForm = { numeroSerie: '', modelo: '', voltagem: '', pressaoBar: '', porte: 'medio', dataEntrada: '', container: '', observacoes: '' }
@@ -146,7 +133,7 @@ function AbaMaquinas() {
               <div className="flex items-start gap-3 min-w-0">
               <FotoProduto codigo={codigoFotoModelo(m.modelo)} nome={m.modelo || m.numeroSerie} foto={m.foto ?? null} tamanho="h-10 w-10" />
               <div>
-                <span className="text-dark-100 font-medium">{m.numeroSerie}</span>
+                <button onClick={() => setVendoHistorico({ id: m.id, numeroSerie: m.numeroSerie })} className="text-dark-100 font-medium hover:text-gold-400">{m.numeroSerie}</button>
                 <span className="text-dark-500 ml-2">{m.modelo}</span>
                 {m.voltagem && <span className="text-dark-500 ml-2">· {comVolt(m.voltagem)}</span>}
                 {m.pressaoBar && <span className="text-dark-500 ml-2">· {comBar(m.pressaoBar)}</span>}
@@ -161,7 +148,7 @@ function AbaMaquinas() {
               </div>
               <div className="flex items-center gap-2">
                 <Badge className={STATUS_COLORS[m.status]}>{STATUS_LABELS[m.status]}</Badge>
-                <button onClick={() => setVendoHistorico({ id: m.id, numeroSerie: m.numeroSerie })} title="Histórico de localização" className="text-dark-400 hover:text-gold-400"><History size={14} /></button>
+                <button onClick={() => setVendoHistorico({ id: m.id, numeroSerie: m.numeroSerie })} title="Ficha: onde está, histórico e pedido de mudança" className="text-dark-400 hover:text-gold-400"><History size={14} /></button>
                 <button onClick={() => abrirEdicao(m)} className="text-dark-400 hover:text-gold-400"><Pencil size={14} /></button>
                 <button onClick={() => setExcluindo({ id: m.id, numeroSerie: m.numeroSerie })} className="text-dark-400 hover:text-red-400"><Trash2 size={14} /></button>
               </div>
@@ -187,7 +174,7 @@ function AbaMaquinas() {
         </div>
       </Modal>
 
-      {vendoHistorico && <HistoricoMaquina maquina={vendoHistorico} onClose={() => setVendoHistorico(null)} />}
+      {vendoHistorico && <FichaMaquina id={vendoHistorico.id} onClose={() => setVendoHistorico(null)} />}
 
       <Modal open={!!excluindo} onClose={() => setExcluindo(null)} title="Remover máquina" size="sm">
         <div className="p-5 space-y-4">
@@ -432,13 +419,14 @@ function ModalVagaMaquinas({ vaga, rackCodigo, onClose }: { vaga: Vaga; rackCodi
     onError: (e) => toast.error(e.message),
   })
 
+  const [fichaId, setFichaId] = useState<number | null>(null)
   const linhaProduto = (m: MaquinaNaVaga, n: number) => (
     <div key={m.id} className="flex items-start justify-between gap-2 rounded-lg border border-dark-600 bg-dark-800/60 p-2 text-sm">
       <FotoProduto codigo={codigoFotoModelo(m.modelo)} nome={m.modelo || m.numeroSerie} foto={m.foto ?? null} tamanho="h-12 w-12" />
       <div className="min-w-0 flex-1">
         <p className="text-[11px] text-dark-500">Item {n} · {PORTE_CURTO[m.porte] ?? m.porte}</p>
         <p className="font-medium text-dark-100 truncate">{m.modelo || '—'}</p>
-        <p className="text-xs text-dark-400">Série: {m.numeroSerie}</p>
+        <p className="text-xs text-dark-400">Série: <button onClick={() => setFichaId(m.id)} className="hover:text-gold-400 underline decoration-dotted">{m.numeroSerie}</button></p>
         {reservada(m) && <p className="text-xs text-amber-400 mt-0.5">Reservada — Pedido #{m.ordem!.id}{m.ordem!.cliente ? ` · ${m.ordem!.cliente.razaoSocial}` : ''}</p>}
       </div>
       <Button size="sm" variant="secondary" loading={alocarMut.isPending && alocarMut.variables?.id === m.id} onClick={() => alocarMut.mutate({ id: m.id, vagaId: null })}>Tirar</Button>
@@ -534,6 +522,7 @@ function ModalVagaMaquinas({ vaga, rackCodigo, onClose }: { vaga: Vaga; rackCodi
           </div>
         )}
       </div>
+      {fichaId != null && <FichaMaquina id={fichaId} onClose={() => setFichaId(null)} />}
     </Modal>
   )
 }

@@ -1555,6 +1555,13 @@
       "when": 1797070120000,
       "tag": "0221_beemotik_transferir_lead_telefones",
       "breakpoints": true
+    },
+    {
+      "idx": 222,
+      "version": "6",
+      "when": 1797070180000,
+      "tag": "0222_estoque_pedidos_mudanca",
+      "breakpoints": true
     }
   ]
 }

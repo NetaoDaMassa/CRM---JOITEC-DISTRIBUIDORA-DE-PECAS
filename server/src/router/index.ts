@@ -91,6 +91,7 @@ import { garantiasRouter } from './garantias.js'
 import { propostasRouter } from './propostas.js'
 import { revendasRouter } from './revendas.js'
 import { estoqueRouter } from './estoque.js'
+import { estoqueMovRouter } from './estoqueMov.js'
 import { visitasRouter } from './visitas.js'
 import { roteirosRouter } from './roteiros.js'
 import { qualidadeRouter } from './qualidade.js'
@@ -207,6 +208,7 @@ export const appRouter = router({
   propostas: propostasRouter,
   revendas: revendasRouter,
   estoque: estoqueRouter,
+  estoqueMov: estoqueMovRouter,
   visitas: visitasRouter,
   roteiros: roteirosRouter,
   qualidade: qualidadeRouter,

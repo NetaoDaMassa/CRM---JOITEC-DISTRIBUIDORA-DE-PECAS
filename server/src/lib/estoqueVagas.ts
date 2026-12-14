@@ -76,7 +76,7 @@ export function usoPallets(capacidade: number, maquinas: NaVaga[], mapa: Map<str
 }
 
 // Põe a máquina na vaga (ou tira, com vagaId null).
-export async function definirVaga(p: { maquinaId: number; vagaId: number | null; empresaId: number; userId: number; porte?: 'pequeno' | 'medio' | 'grande'; pallet?: number | null; motivo?: string }) {
+export async function definirVaga(p: { maquinaId: number; vagaId: number | null; empresaId: number; userId: number; porte?: 'pequeno' | 'medio' | 'grande'; pallet?: number | null; motivo?: string; pedidoId?: number }) {
   const m = await buscarMaquina(p.maquinaId, p.empresaId)
   const porte = p.porte ?? m.porte
   let destino: string | null = null
@@ -117,7 +117,7 @@ export async function definirVaga(p: { maquinaId: number; vagaId: number | null;
     .where(eq(estoqueMaquinas.id, m.id))
 
   if (m.vagaId === p.vagaId && (m.pallet ?? null) === pallet) return
-  const base = { empresaId: p.empresaId, maquinaId: m.id, numeroSerie: m.numeroSerie, ordemId: m.ordemId, userId: p.userId }
+  const base = { empresaId: p.empresaId, maquinaId: m.id, numeroSerie: m.numeroSerie, ordemId: m.ordemId, userId: p.userId, quantidade: 1, pedidoId: p.pedidoId ?? null }
   if (m.vaga) await db.insert(estoqueMovimentos).values({ ...base, tipo: 'saida', local: textoVaga(m.vaga), motivo: p.motivo ?? (destino ? `Mudou para ${destino}` : 'Tirada da vaga') })
   if (destino) await db.insert(estoqueMovimentos).values({ ...base, tipo: 'entrada', local: destino, motivo: m.vaga ? `Veio de ${textoVaga(m.vaga)}` : null })
 }
@@ -159,7 +159,7 @@ async function vagaDaEmpresa(vagaId: number, empresaId: number) {
 
 const pecaComoNaVaga = (p: { id: number; pallet: number; itemCodigo: string }): NaVaga => ({ id: p.id, porte: 'pequeno', pallet: p.pallet, modelo: p.itemCodigo })
 
-export async function guardarPeca(p: { empresaId: number; userId: number; vagaId: number; itemCodigo: string; itemNome: string | null; quantidade: number | null; pallet?: number | null; observacoes?: string | null; motivo?: string | null; pecaId?: number }) {
+export async function guardarPeca(p: { empresaId: number; userId: number; vagaId: number; itemCodigo: string; itemNome: string | null; quantidade: number | null; pallet?: number | null; observacoes?: string | null; motivo?: string | null; pecaId?: number; pedidoId?: number }) {
   const vaga = await vagaDaEmpresa(p.vagaId, p.empresaId)
   const mapa = await mapaPorPallet(p.empresaId)
   const uso = usoPallets(vaga.capacidade, vaga.pecas.map(pecaComoNaVaga), mapa, p.pecaId)
@@ -184,7 +184,7 @@ export async function guardarPeca(p: { empresaId: number; userId: number; vagaId
     id = Number(r.lastInsertRowid)
   }
   const qtd = p.quantidade != null ? ` (${p.quantidade} un.)` : ''
-  await db.insert(estoqueMovimentos).values({ empresaId: p.empresaId, numeroSerie: p.itemCodigo, userId: p.userId, tipo: 'entrada', local, motivo: p.motivo ?? (qtd ? `Guardado${qtd}` : null) })
+  await db.insert(estoqueMovimentos).values({ empresaId: p.empresaId, numeroSerie: p.itemCodigo, userId: p.userId, tipo: 'entrada', local, motivo: p.motivo ?? (qtd ? `Guardado${qtd}` : null), quantidade: p.quantidade, pedidoId: p.pedidoId ?? null })
   return { id, pallet }
 }
 
@@ -194,22 +194,62 @@ async function buscarPeca(id: number, empresaId: number) {
   return peca
 }
 
-export async function tirarPeca(p: { id: number; empresaId: number; userId: number; motivo?: string }) {
+export async function tirarPeca(p: { id: number; empresaId: number; userId: number; motivo?: string; pedidoId?: number }) {
   const peca = await buscarPeca(p.id, p.empresaId)
   await db.delete(estoquePecas).where(eq(estoquePecas.id, peca.id))
   const qtd = peca.quantidade != null ? ` (${peca.quantidade} un.)` : ''
-  await db.insert(estoqueMovimentos).values({ empresaId: p.empresaId, numeroSerie: peca.itemCodigo, userId: p.userId, tipo: 'saida', local: `${textoVaga(peca.vaga)} · Pallet ${peca.pallet}`, motivo: p.motivo ?? `Tirado da vaga${qtd}` })
+  await db.insert(estoqueMovimentos).values({ empresaId: p.empresaId, numeroSerie: peca.itemCodigo, userId: p.userId, tipo: 'saida', local: `${textoVaga(peca.vaga)} · Pallet ${peca.pallet}`, motivo: p.motivo ?? `Tirado da vaga${qtd}`, quantidade: peca.quantidade, pedidoId: p.pedidoId ?? null })
 }
 
-export async function moverPeca(p: { id: number; empresaId: number; userId: number; vagaId: number; pallet?: number | null }) {
+export async function moverPeca(p: { id: number; empresaId: number; userId: number; vagaId: number; pallet?: number | null; pedidoId?: number }) {
   const peca = await buscarPeca(p.id, p.empresaId)
   const de = `${textoVaga(peca.vaga)} · Pallet ${peca.pallet}`
   // Saída antes da entrada no histórico; se não couber no destino, desfaz.
-  const [saida] = await db.insert(estoqueMovimentos).values({ empresaId: p.empresaId, numeroSerie: peca.itemCodigo, userId: p.userId, tipo: 'saida', local: de, motivo: 'Mudou de lugar' }).returning({ id: estoqueMovimentos.id })
+  const [saida] = await db.insert(estoqueMovimentos).values({ empresaId: p.empresaId, numeroSerie: peca.itemCodigo, userId: p.userId, tipo: 'saida', local: de, motivo: 'Mudou de lugar', quantidade: peca.quantidade, pedidoId: p.pedidoId ?? null }).returning({ id: estoqueMovimentos.id })
   try {
-    return await guardarPeca({ empresaId: p.empresaId, userId: p.userId, vagaId: p.vagaId, pallet: p.pallet, itemCodigo: peca.itemCodigo, itemNome: peca.itemNome, quantidade: peca.quantidade, pecaId: peca.id, motivo: `Veio de ${de}` })
+    return await guardarPeca({ empresaId: p.empresaId, userId: p.userId, vagaId: p.vagaId, pallet: p.pallet, itemCodigo: peca.itemCodigo, itemNome: peca.itemNome, quantidade: peca.quantidade, pecaId: peca.id, motivo: `Veio de ${de}`, pedidoId: p.pedidoId })
   } catch (e) {
     await db.delete(estoqueMovimentos).where(eq(estoqueMovimentos.id, saida.id))
     throw e
   }
+}
+
+// ── Parte da quantidade (pedido de mudança, João 2026-12-14) ───────────
+// Tira só `quantidade` de uma posição (o resto fica). Se for tudo, tira.
+export async function retirarParteDaPeca(p: { id: number; empresaId: number; userId: number; quantidade: number | null; motivo?: string; pedidoId?: number }) {
+  const peca = await buscarPeca(p.id, p.empresaId)
+  if (p.quantidade == null || peca.quantidade == null || p.quantidade >= peca.quantidade - 1e-9) return tirarPeca({ id: peca.id, empresaId: p.empresaId, userId: p.userId, motivo: p.motivo, pedidoId: p.pedidoId })
+  const resto = Math.round((peca.quantidade - p.quantidade) * 1000) / 1000
+  await db.update(estoquePecas).set({ quantidade: resto, updatedAt: agoraSqlite() }).where(eq(estoquePecas.id, peca.id))
+  await db.insert(estoqueMovimentos).values({ empresaId: p.empresaId, numeroSerie: peca.itemCodigo, userId: p.userId, tipo: 'saida', local: `${textoVaga(peca.vaga)} · Pallet ${peca.pallet}`, motivo: p.motivo ?? `Tirado ${p.quantidade} un. (ficaram ${resto})`, quantidade: p.quantidade, pedidoId: p.pedidoId ?? null })
+}
+
+// Move `quantidade` (ou tudo) de uma posição pra outra. Se o mesmo item já
+// está no palete de destino, soma lá em vez de abrir outra posição.
+export async function moverParteDaPeca(p: { id: number; empresaId: number; userId: number; vagaId: number; pallet?: number | null; quantidade: number | null; pedidoId?: number }) {
+  const peca = await buscarPeca(p.id, p.empresaId)
+  const tudo = p.quantidade == null || peca.quantidade == null || p.quantidade >= peca.quantidade - 1e-9
+  const qtd = tudo ? peca.quantidade : p.quantidade!
+  const de = `${textoVaga(peca.vaga)} · Pallet ${peca.pallet}`
+  const ja = p.pallet != null
+    ? await db.query.estoquePecas.findFirst({ where: and(eq(estoquePecas.empresaId, p.empresaId), eq(estoquePecas.vagaId, p.vagaId), eq(estoquePecas.pallet, p.pallet), eq(estoquePecas.itemCodigo, peca.itemCodigo)), with: { vaga: { with: { portaPallet: true } } } })
+    : null
+  if (ja && ja.id === peca.id) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Origem e destino são o mesmo lugar' })
+  if (ja) {
+    // Junta com o que já está lá.
+    if (tudo) await db.delete(estoquePecas).where(eq(estoquePecas.id, peca.id))
+    else await db.update(estoquePecas).set({ quantidade: Math.round((peca.quantidade! - qtd!) * 1000) / 1000, updatedAt: agoraSqlite() }).where(eq(estoquePecas.id, peca.id))
+    await db.update(estoquePecas).set({ quantidade: ja.quantidade != null && qtd != null ? Math.round((ja.quantidade + qtd) * 1000) / 1000 : ja.quantidade, updatedAt: agoraSqlite() }).where(eq(estoquePecas.id, ja.id))
+    const para = `${textoVaga(ja.vaga)} · Pallet ${ja.pallet}`
+    await db.insert(estoqueMovimentos).values({ empresaId: p.empresaId, numeroSerie: peca.itemCodigo, userId: p.userId, tipo: 'saida', local: de, motivo: `Mudou para ${para}`, quantidade: qtd, pedidoId: p.pedidoId ?? null })
+    await db.insert(estoqueMovimentos).values({ empresaId: p.empresaId, numeroSerie: peca.itemCodigo, userId: p.userId, tipo: 'entrada', local: para, motivo: `Veio de ${de} (juntou com o que já estava)`, quantidade: qtd, pedidoId: p.pedidoId ?? null })
+    return { pallet: ja.pallet }
+  }
+  if (tudo) return moverPeca({ id: peca.id, empresaId: p.empresaId, userId: p.userId, vagaId: p.vagaId, pallet: p.pallet, pedidoId: p.pedidoId })
+  // Parte: guarda a parte no destino (checa espaço) e só então baixa a origem.
+  const r = await guardarPeca({ empresaId: p.empresaId, userId: p.userId, vagaId: p.vagaId, pallet: p.pallet, itemCodigo: peca.itemCodigo, itemNome: peca.itemNome, quantidade: qtd, motivo: `Veio de ${de}`, pedidoId: p.pedidoId })
+  const resto = Math.round((peca.quantidade! - qtd!) * 1000) / 1000
+  await db.update(estoquePecas).set({ quantidade: resto, updatedAt: agoraSqlite() }).where(eq(estoquePecas.id, peca.id))
+  await db.insert(estoqueMovimentos).values({ empresaId: p.empresaId, numeroSerie: peca.itemCodigo, userId: p.userId, tipo: 'saida', local: de, motivo: `Mudou ${qtd} un. (ficaram ${resto})`, quantidade: qtd, pedidoId: p.pedidoId ?? null })
+  return r
 }

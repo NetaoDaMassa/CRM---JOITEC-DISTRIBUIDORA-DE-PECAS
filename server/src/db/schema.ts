@@ -3828,6 +3828,34 @@ export const estoqueMovimentos = sqliteTable('estoque_movimentos', {
   ordemId: integer('ordem_id'),
   userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
   createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
+  // Quantidade movida (peças) e o pedido de mudança que gerou (0222).
+  quantidade: real('quantidade'),
+  pedidoId: integer('pedido_id'),
+})
+
+// Pedido de mudança do almoxarifado (João, 2026-12-14): mover ou retirar um
+// item/máquina de uma posição. Fica pendente até alguém marcar "feito" — aí
+// o sistema faz a mudança e grava no histórico (estoque_movimentos).
+export const estoquePedidosMudanca = sqliteTable('estoque_pedidos_mudanca', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  empresaId: integer('empresa_id').notNull().references(() => empresas.id),
+  tipo: text('tipo', { enum: ['mover', 'retirar'] }).notNull(),
+  itemCodigo: text('item_codigo').notNull(),
+  itemNome: text('item_nome'),
+  maquinaId: integer('maquina_id').references(() => estoqueMaquinas.id, { onDelete: 'set null' }),
+  pecaId: integer('peca_id'),
+  origem: text('origem'),
+  destinoVagaId: integer('destino_vaga_id').references(() => estoqueVagas.id, { onDelete: 'set null' }),
+  destinoPallet: integer('destino_pallet'),
+  destino: text('destino'),
+  quantidade: real('quantidade'),
+  motivo: text('motivo'),
+  status: text('status', { enum: ['pendente', 'feito', 'cancelado'] }).notNull().default('pendente'),
+  criadoPor: integer('criado_por').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
+  feitoPor: integer('feito_por').references(() => users.id, { onDelete: 'set null' }),
+  feitoEm: text('feito_em'),
+  obsExecucao: text('obs_execucao'),
 })
 
 // Catálogo de referência de modelos — sugere/preenche o campo "modelo" ao
