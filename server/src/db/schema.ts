@@ -3801,6 +3801,8 @@ export const estoqueMaquinas = sqliteTable(
     porte: text('porte', { enum: ['pequeno', 'grande'] }).notNull().default('pequeno'),
     status: text('status', { enum: ['estoque', 'reservada', 'alocada', 'vendida'] }).notNull().default('estoque'),
     vagaId: integer('vaga_id').references(() => estoqueVagas.id, { onDelete: 'set null' }),
+    // Em qual pallet da vaga ela está (1 ou 2). Máquina grande ocupa os dois → null.
+    pallet: integer('pallet'),
     ordemId: integer('ordem_id').references(() => ordens.id, { onDelete: 'set null' }),
     dataEntrada: text('data_entrada'),
     observacoes: text('observacoes'),
@@ -3839,6 +3841,9 @@ export const estoqueCatalogoModelos = sqliteTable(
     linha: text('linha'),
     modelo: text('modelo').notNull(),
     especificacoes: text('especificacoes'),
+    // Quantas máquinas desse modelo cabem num pallet (João, 2026-12-14: "SEC30
+    // cabe 3 por pallet"). Cada vaga continua com 2 pallets.
+    porPallet: integer('por_pallet').notNull().default(1),
     legacyCatalogoId: integer('legacy_catalogo_id').unique(),
     createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
     updatedAt: text('updated_at').notNull().default(sql`(datetime('now'))`),

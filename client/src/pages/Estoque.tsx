@@ -183,8 +183,8 @@ function AbaMaquinas() {
   )
 }
 
-type CatalogoForm = { categoria: string; linha: string; modelo: string; especificacoes: string }
-const CATALOGO_VAZIO: CatalogoForm = { categoria: '', linha: '', modelo: '', especificacoes: '' }
+type CatalogoForm = { categoria: string; linha: string; modelo: string; especificacoes: string; porPallet: string }
+const CATALOGO_VAZIO: CatalogoForm = { categoria: '', linha: '', modelo: '', especificacoes: '', porPallet: '1' }
 
 function AbaCatalogo() {
   const [busca, setBusca] = usePersistedState('estoque:catalogo:busca', '')
@@ -203,13 +203,14 @@ function AbaCatalogo() {
   function fechar() { setModalAberto(false); setEditando(null); setForm(CATALOGO_VAZIO) }
   function abrirEdicao(c: NonNullable<typeof catalogo>[number]) {
     setEditando(c.id)
-    setForm({ categoria: c.categoria, linha: c.linha ?? '', modelo: c.modelo, especificacoes: c.especificacoes ?? '' })
+    setForm({ categoria: c.categoria, linha: c.linha ?? '', modelo: c.modelo, especificacoes: c.especificacoes ?? '', porPallet: String(c.porPallet ?? 1) })
     setModalAberto(true)
   }
   function salvar() {
     if (!form.categoria.trim() || !form.modelo.trim()) return
-    if (editando) atualizarMut.mutate({ id: editando, ...form })
-    else criarMut.mutate(form)
+    const dados = { ...form, porPallet: Math.max(1, Math.min(50, Math.round(Number(form.porPallet) || 1))) }
+    if (editando) atualizarMut.mutate({ id: editando, ...dados })
+    else criarMut.mutate(dados)
   }
 
   return (
@@ -234,6 +235,7 @@ function AbaCatalogo() {
               </div>
               <div className="text-xs text-dark-400">{c.categoria}{c.linha ? ` · ${c.linha}` : ''}</div>
               {c.especificacoes && <div className="text-xs text-dark-500 mt-1.5">{c.especificacoes}</div>}
+              <div className="text-xs text-gold-400 mt-1.5">Cabe{(c.porPallet ?? 1) > 1 ? 'm' : ''} {c.porPallet ?? 1} por pallet</div>
             </div>
           ))}
           {(!catalogo || catalogo.length === 0) && <p className="text-dark-500 text-sm col-span-full">Nenhum modelo encontrado</p>}
@@ -248,6 +250,8 @@ function AbaCatalogo() {
           </div>
           <Input label="Modelo" value={form.modelo} onChange={(e) => setForm({ ...form, modelo: e.target.value })} />
           <Input label="Especificações" value={form.especificacoes} onChange={(e) => setForm({ ...form, especificacoes: e.target.value })} />
+          <Input label="Quantas cabem por pallet" type="number" min={1} max={50} value={form.porPallet} onChange={(e) => setForm({ ...form, porPallet: e.target.value })} />
+          <p className="text-xs text-dark-500 -mt-2">Cada vaga tem 2 pallets. Ex.: SEC30 = 3 (cabem 6 na vaga). Máquina grande ocupa a vaga inteira.</p>
           <Button className="w-full" disabled={!form.categoria.trim() || !form.modelo.trim()} loading={criarMut.isPending || atualizarMut.isPending} onClick={salvar}>{editando ? 'Salvar' : 'Cadastrar'}</Button>
         </div>
       </Modal>
@@ -268,13 +272,47 @@ function AbaCatalogo() {
 export type MaquinaNaVaga = {
   id: number; numeroSerie: string; modelo: string | null; voltagem: string | null; pressaoBar: string | null; container: string | null; porte: string
   dataEntrada?: string | null; createdAt?: string
+  // Pallet da vaga (1 ou 2; grande = null) e quantas do modelo cabem num pallet.
+  pallet?: number | null; porPallet?: number
   ordem: { id: number; stage: string; status: string; cliente: { razaoSocial: string } | null } | null
 }
 export type Vaga = { id: number; andar: number; posicao: number; capacidade: number; maquinas: MaquinaNaVaga[] }
 export type Rack = { id: number; codigo: string; andaresCount: number; observacoes: string | null; vagas: Vaga[] }
 
+// Quanto de cada pallet da vaga está usado (0 a 1). Mesma conta do servidor
+// (lib/estoqueVagas.ts usoPallets): grande enche todos; pequena usa
+// 1/porPallet do pallet dela (SEC30 cabe 3 → cada uma usa 1/3).
+export function usoPallets(v: Vaga, ignorar?: number): number[] {
+  const uso = Array.from({ length: v.capacidade }, () => 0)
+  for (const m of v.maquinas) {
+    if (m.id === ignorar) continue
+    if (m.porte === 'grande') { uso.fill(1); continue }
+    uso[indicePallet(m, v)] += 1 / Math.max(m.porPallet ?? 1, 1)
+  }
+  return uso
+}
+export const indicePallet = (m: MaquinaNaVaga, v: Vaga) => Math.min(Math.max((m.pallet ?? 1) - 1, 0), v.capacidade - 1)
+export const EPS = 1e-6
+// Pallets usados (pode ser fração, ex.: 1,67 de 2).
 export function ocupacaoVaga(v: Vaga) {
-  return v.maquinas.reduce((s, m) => s + (m.porte === 'grande' ? v.capacidade : 1), 0)
+  return usoPallets(v).reduce((s, u) => s + Math.min(u, 1), 0)
+}
+export function vagaCheia(v: Vaga) {
+  return usoPallets(v).every((u) => u >= 1 - EPS)
+}
+// "P1: 2/3 · P2: livre" — o que tem em cada pallet.
+export function resumoPallets(v: Vaga): string {
+  if (v.maquinas.some((m) => m.porte === 'grande')) return 'Máquina grande (vaga inteira)'
+  const uso = usoPallets(v)
+  return uso
+    .map((u, i) => {
+      const nele = v.maquinas.filter((m) => indicePallet(m, v) === i)
+      if (nele.length === 0) return `P${i + 1}: livre`
+      const k = nele[0].porPallet ?? 1
+      const mesmoModelo = nele.every((m) => (m.porPallet ?? 1) === k)
+      return `P${i + 1}: ${mesmoModelo ? `${nele.length}/${k}` : `${Math.round(u * 100)}%`}`
+    })
+    .join(' · ')
 }
 
 // Vinculada a pedido de venda (não cancelado), mas ainda na vaga.
@@ -297,8 +335,9 @@ export function ModalVaga({ vaga, rackCodigo, onClose }: { vaga: Vaga; rackCodig
   const [busca, setBusca] = useState('')
   const [escolhida, setEscolhida] = useState<number | null>(null)
   const [porte, setPorte] = useState<'pequeno' | 'grande'>('pequeno')
+  const [pallet, setPallet] = useState<number | null>(null)
   const utils = trpc.useUtils()
-  const livre = vaga.capacidade - ocupacaoVaga(vaga)
+  const livre = vagaCheia(vaga) ? 0 : vaga.capacidade - ocupacaoVaga(vaga)
   const { data: maquinas, isLoading } = trpc.estoque.listarMaquinas.useQuery({}, { enabled: livre > 0 })
 
   const termo = busca.trim().toLowerCase()
@@ -309,6 +348,12 @@ export function ModalVaga({ vaga, rackCodigo, onClose }: { vaga: Vaga; rackCodig
     .filter((m) => !termo || [m.numeroSerie, m.modelo, m.container].some((t) => t?.toLowerCase().includes(termo)))
     .sort((a, b) => Number(a.vagaId != null) - Number(b.vagaId != null))
   const maquina = (maquinas ?? []).find((m) => m.id === escolhida) ?? null
+  // Pallets onde a escolhida cabe (pequena: 1/porPallet de espaço).
+  const usoSem = usoPallets(vaga, maquina?.id)
+  const fatia = 1 / Math.max(maquina?.porPallet ?? 1, 1)
+  const cabeNoPallet = (i: number) => usoSem[i] + fatia <= 1 + EPS
+  const vagaLivreInteira = usoSem.every((u) => u <= EPS)
+  const palletEscolhido = pallet != null && cabeNoPallet(pallet - 1) ? pallet : (usoSem.findIndex((_, i) => cabeNoPallet(i)) + 1 || null)
 
   const alocarMut = trpc.estoque.alocarVaga.useMutation({
     onSuccess: (_r, v) => {
@@ -328,12 +373,14 @@ export function ModalVaga({ vaga, rackCodigo, onClose }: { vaga: Vaga; rackCodig
             <div>
               <p className="font-medium text-dark-100">{m.numeroSerie}</p>
               <p className="text-xs text-dark-400">{fichaMaquina(m)}</p>
+              <p className="text-[11px] text-dark-500">{m.porte === 'grande' ? 'Vaga inteira' : `Pallet ${m.pallet ?? 1}`}{(m.porPallet ?? 1) > 1 ? ` · cabem ${m.porPallet} por pallet` : ''}</p>
               {reservada(m) && <p className="text-xs text-amber-400 mt-0.5">Reservada — Pedido #{m.ordem!.id}{m.ordem!.cliente ? ` · ${m.ordem!.cliente.razaoSocial}` : ''}</p>}
             </div>
             <Button size="sm" variant="secondary" loading={alocarMut.isPending} onClick={() => alocarMut.mutate({ id: m.id, vagaId: null })}>Tirar da vaga</Button>
           </div>
         ))}
 
+        {vaga.maquinas.length > 0 && <p className="text-xs text-dark-400">{resumoPallets(vaga)}</p>}
         {livre <= 0 ? (
           <p className="text-xs text-dark-500">Vaga cheia.</p>
         ) : maquina ? (
@@ -353,8 +400,40 @@ export function ModalVaga({ vaga, rackCodigo, onClose }: { vaga: Vaga; rackCodig
               </div>
               {maquina.vaga && <p className="text-xs text-amber-400 mt-2">Hoje está em {maquina.vaga.portaPallet.codigo} · Andar {maquina.vaga.andar} · Vaga {maquina.vaga.posicao} — vai mudar para cá.</p>}
             </div>
-            <Select label="Porte" value={porte} onChange={(e) => setPorte(e.target.value as 'pequeno' | 'grande')} options={[{ value: 'pequeno', label: 'Pequeno (ocupa 1 unidade)' }, { value: 'grande', label: 'Grande (ocupa a vaga inteira)' }]} />
-            <Button className="w-full" loading={alocarMut.isPending} onClick={() => alocarMut.mutate({ id: maquina.id, vagaId: vaga.id, porte })}>Guardar nesta vaga</Button>
+            <Select label="Porte" value={porte} onChange={(e) => setPorte(e.target.value as 'pequeno' | 'grande')} options={[{ value: 'pequeno', label: 'Pequeno (fica num pallet)' }, { value: 'grande', label: 'Grande (ocupa a vaga inteira, os 2 pallets)' }]} />
+            {porte === 'pequeno' && (
+              <div>
+                <p className="text-xs text-dark-400 mb-1.5">
+                  Em qual pallet? {(maquina.porPallet ?? 1) > 1 ? `Cabem ${maquina.porPallet} desse modelo por pallet.` : 'Cabe 1 desse modelo por pallet (muda no Catálogo de Modelos).'}
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {usoSem.map((u, i) => {
+                    const ok = cabeNoPallet(i)
+                    const ativo = palletEscolhido === i + 1
+                    return (
+                      <button
+                        key={i}
+                        type="button"
+                        disabled={!ok}
+                        onClick={() => setPallet(i + 1)}
+                        className={`rounded-lg border px-3 py-2 text-sm text-left transition-colors ${ativo ? 'border-gold-500 bg-gold-900/20 text-gold-300' : 'border-dark-600 text-dark-200 hover:border-dark-400'} disabled:opacity-40 disabled:cursor-not-allowed`}
+                      >
+                        <span className="font-semibold">Pallet {i + 1}</span>
+                        <span className="block text-[11px] text-dark-400">{u <= EPS ? 'livre' : ok ? `${Math.round(u * 100)}% usado` : 'sem espaço'}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+            <Button
+              className="w-full"
+              disabled={porte === 'grande' ? !vagaLivreInteira : palletEscolhido == null}
+              loading={alocarMut.isPending}
+              onClick={() => alocarMut.mutate({ id: maquina.id, vagaId: vaga.id, porte, pallet: porte === 'grande' ? null : palletEscolhido })}
+            >
+              {porte === 'grande' && !vagaLivreInteira ? 'Máquina grande precisa da vaga vazia' : palletEscolhido == null && porte === 'pequeno' ? 'Não cabe nesta vaga' : 'Guardar nesta vaga'}
+            </Button>
           </div>
         ) : (
           <div>
@@ -362,7 +441,7 @@ export function ModalVaga({ vaga, rackCodigo, onClose }: { vaga: Vaga; rackCodig
             <div className="mt-2 max-h-72 overflow-y-auto rounded-lg border border-dark-600 divide-y divide-dark-700">
               {isLoading && <p className="px-3 py-2 text-xs text-dark-500">Carregando...</p>}
               {opcoes.slice(0, 50).map((m) => (
-                <button key={m.id} onClick={() => { setEscolhida(m.id); setPorte(m.porte) }} className="w-full text-left px-3 py-2 text-sm hover:bg-dark-700">
+                <button key={m.id} onClick={() => { setEscolhida(m.id); setPorte(m.porte); setPallet(null) }} className="w-full text-left px-3 py-2 text-sm hover:bg-dark-700">
                   <span className="font-medium text-dark-100">{m.numeroSerie}</span>
                   <span className="block text-xs text-dark-400">{fichaMaquina(m)}</span>
                   {m.vaga && <span className="block text-xs text-amber-400">Já está em {m.vaga.portaPallet.codigo} · Andar {m.vaga.andar} · Vaga {m.vaga.posicao}</span>}
@@ -436,7 +515,7 @@ function AbaRacks() {
             const isSelected = selecionadoId === r.id
             const totalCap = r.vagas.reduce((s, v) => s + v.capacidade, 0)
             const totalOcup = r.vagas.reduce((s, v) => s + ocupacaoVaga(v), 0)
-            const cheio = r.vagas.length > 0 && totalOcup >= totalCap
+            const cheio = r.vagas.length > 0 && r.vagas.every(vagaCheia)
             return (
               <button
                 key={r.id}
@@ -448,7 +527,7 @@ function AbaRacks() {
                   {cheio && <span className="text-[10px] font-bold text-red-400">CHEIO</span>}
                 </div>
                 <p className="text-xs text-dark-400 mt-1">{r.andaresCount} andar(es)</p>
-                <p className="text-xs text-dark-400">{totalOcup}/{totalCap} · {r.vagas.length} vaga(s)</p>
+                <p className="text-xs text-dark-400">{Math.round(totalOcup * 10) / 10}/{totalCap} pallets · {r.vagas.length} vaga(s)</p>
               </button>
             )
           })}
@@ -480,9 +559,8 @@ function AbaRacks() {
                   <p className="text-xs font-semibold uppercase tracking-wide text-dark-500 mb-2">Andar {andar}</p>
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 mb-2">
                     {vagasAndar.map((v) => {
-                      const ocup = ocupacaoVaga(v)
-                      const cheia = ocup >= v.capacidade
-                      const vazia = ocup === 0
+                      const cheia = vagaCheia(v)
+                      const vazia = v.maquinas.length === 0
                       const situacao = SITUACAO_VAGA[situacaoVaga(v)]
                       return (
                         <div
@@ -493,7 +571,7 @@ function AbaRacks() {
                         >
                           <div className="flex items-center gap-1.5 font-semibold text-dark-300">
                             <Package size={12} className={situacao.texto} />
-                            Vaga {v.posicao} · {ocup}/{v.capacidade}
+                            Vaga {v.posicao}
                             {vazia && (
                               <button onClick={(e) => { e.stopPropagation(); setExcluindoVaga(v) }} className="ml-auto opacity-0 group-hover:opacity-100 text-dark-500 hover:text-red-400 transition-opacity" title="Excluir vaga vazia">
                                 <Trash2 size={11} />
@@ -501,7 +579,8 @@ function AbaRacks() {
                             )}
                             {!vazia && !cheia && <Plus size={11} className="ml-auto opacity-0 group-hover:opacity-100 text-gold-400 transition-opacity shrink-0" />}
                           </div>
-                          <p className={`text-[11px] font-semibold ${situacao.texto}`}>{situacao.label}</p>
+                          <p className={`text-[11px] font-semibold ${situacao.texto}`}>{situacao.label}{cheia ? ' · cheia' : ''}</p>
+                          {!vazia && <p className="text-[10px] text-dark-500">{resumoPallets(v)}</p>}
                           {v.maquinas.length > 0 && (
                             <div className="mt-1 space-y-0.5">
                               {v.maquinas.map((m) => (

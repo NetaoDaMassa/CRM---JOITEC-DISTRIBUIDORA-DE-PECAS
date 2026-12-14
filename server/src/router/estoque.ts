@@ -10,7 +10,7 @@ import { router, adminProcedure } from './_base.js'
 import { db } from '../db/client.js'
 import { configuracoes, empresas, estoquePortaPallets, estoqueVagas, estoqueMaquinas, estoqueMovimentos, estoqueCatalogoModelos, users } from '../db/schema.js'
 import { agoraSqlite } from '../lib/dataBr.js'
-import { anotarVinculoPedido, definirVaga } from '../lib/estoqueVagas.js'
+import { anotarVinculoPedido, definirVaga, mapaPorPallet, porPalletDe } from '../lib/estoqueVagas.js'
 
 const SLUG_ESTOQUE = 'odin-compressores'
 
@@ -23,11 +23,16 @@ export const estoqueRouter = router({
   // ── Porta-pallets ──────────────────────────────────────────────────────
   listarRacks: adminProcedure.query(async ({ ctx }) => {
     await assertEmpresaEstoque(ctx.empresaId)
-    return db.query.estoquePortaPallets.findMany({
+    const [racks, mapa] = await Promise.all([db.query.estoquePortaPallets.findMany({
       where: eq(estoquePortaPallets.empresaId, ctx.empresaId),
-      with: { vagas: { with: { maquinas: { columns: { id: true, numeroSerie: true, modelo: true, voltagem: true, pressaoBar: true, container: true, porte: true, dataEntrada: true, createdAt: true }, with: { ordem: { columns: { id: true, stage: true, status: true }, with: { cliente: { columns: { razaoSocial: true } } } } } } } } },
+      with: { vagas: { with: { maquinas: { columns: { id: true, numeroSerie: true, modelo: true, voltagem: true, pressaoBar: true, container: true, porte: true, pallet: true, dataEntrada: true, createdAt: true }, with: { ordem: { columns: { id: true, stage: true, status: true }, with: { cliente: { columns: { razaoSocial: true } } } } } } } } },
       orderBy: (r, { asc }) => [asc(r.codigo)],
-    })
+    }), mapaPorPallet(ctx.empresaId)])
+    // porPallet: quantas desse modelo cabem num pallet (Catálogo de Modelos).
+    return racks.map((r) => ({
+      ...r,
+      vagas: r.vagas.map((v) => ({ ...v, maquinas: v.maquinas.map((m) => ({ ...m, porPallet: porPalletDe(mapa, m.modelo) })) })),
+    }))
   }),
 
   criarRack: adminProcedure.input(z.object({ codigo: z.string().min(1), andaresCount: z.number().min(1).default(1), observacoes: z.string().optional() })).mutation(async ({ ctx, input }) => {
@@ -104,11 +109,12 @@ export const estoqueRouter = router({
   // ── Máquinas em estoque ────────────────────────────────────────────────
   listarMaquinas: adminProcedure.input(z.object({ q: z.string().optional(), status: z.string().optional() })).query(async ({ ctx, input }) => {
     await assertEmpresaEstoque(ctx.empresaId)
-    const todas = await db.query.estoqueMaquinas.findMany({
+    const [lista, mapa] = await Promise.all([db.query.estoqueMaquinas.findMany({
       where: eq(estoqueMaquinas.empresaId, ctx.empresaId),
       with: { vaga: { with: { portaPallet: true } }, ordem: { columns: { id: true, stage: true, status: true } } },
       orderBy: (m, { desc }) => [desc(m.createdAt)],
-    })
+    }), mapaPorPallet(ctx.empresaId)])
+    const todas = lista.map((m) => ({ ...m, porPallet: porPalletDe(mapa, m.modelo) }))
     return todas.filter((m) => {
       if (input.status && m.status !== input.status) return false
       if (input.q) {
@@ -160,9 +166,9 @@ export const estoqueRouter = router({
       return { ok: true }
     }),
 
-  alocarVaga: adminProcedure.input(z.object({ id: z.number(), vagaId: z.number().nullable(), porte: z.enum(['pequeno', 'grande']).optional() })).mutation(async ({ ctx, input }) => {
+  alocarVaga: adminProcedure.input(z.object({ id: z.number(), vagaId: z.number().nullable(), porte: z.enum(['pequeno', 'grande']).optional(), pallet: z.number().int().min(1).max(10).nullable().optional() })).mutation(async ({ ctx, input }) => {
     await assertEmpresaEstoque(ctx.empresaId)
-    await definirVaga({ maquinaId: input.id, vagaId: input.vagaId, porte: input.porte, empresaId: ctx.empresaId, userId: ctx.user.id })
+    await definirVaga({ maquinaId: input.id, vagaId: input.vagaId, porte: input.porte, pallet: input.pallet, empresaId: ctx.empresaId, userId: ctx.user.id })
     return { ok: true }
   }),
 
@@ -202,13 +208,13 @@ export const estoqueRouter = router({
     return todos.filter((c) => c.modelo.toLowerCase().includes(q) || c.categoria.toLowerCase().includes(q))
   }),
 
-  criarCatalogo: adminProcedure.input(z.object({ categoria: z.string().min(1), linha: z.string().optional(), modelo: z.string().min(1), especificacoes: z.string().optional() })).mutation(async ({ ctx, input }) => {
+  criarCatalogo: adminProcedure.input(z.object({ categoria: z.string().min(1), linha: z.string().optional(), modelo: z.string().min(1), especificacoes: z.string().optional(), porPallet: z.number().int().min(1).max(50).optional() })).mutation(async ({ ctx, input }) => {
     await assertEmpresaEstoque(ctx.empresaId)
     const result = await db.insert(estoqueCatalogoModelos).values({ empresaId: ctx.empresaId, ...input })
     return { id: Number(result.lastInsertRowid) }
   }),
 
-  atualizarCatalogo: adminProcedure.input(z.object({ id: z.number(), categoria: z.string().optional(), linha: z.string().optional(), modelo: z.string().optional(), especificacoes: z.string().optional() })).mutation(async ({ ctx, input }) => {
+  atualizarCatalogo: adminProcedure.input(z.object({ id: z.number(), categoria: z.string().optional(), linha: z.string().optional(), modelo: z.string().optional(), especificacoes: z.string().optional(), porPallet: z.number().int().min(1).max(50).optional() })).mutation(async ({ ctx, input }) => {
     await assertEmpresaEstoque(ctx.empresaId)
     const { id, ...values } = input
     await db.update(estoqueCatalogoModelos).set({ ...values, updatedAt: agoraSqlite() }).where(and(eq(estoqueCatalogoModelos.id, id), eq(estoqueCatalogoModelos.empresaId, ctx.empresaId)))

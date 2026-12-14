@@ -1513,6 +1513,13 @@
       "when": 1797030000000,
       "tag": "0215_beemotik",
       "breakpoints": true
+    },
+    {
+      "idx": 216,
+      "version": "6",
+      "when": 1797040000000,
+      "tag": "0216_estoque_por_pallet",
+      "breakpoints": true
     }
   ]
 }
