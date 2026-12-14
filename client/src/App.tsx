@@ -80,6 +80,7 @@ import CadastroClientesSap from './pages/CadastroClientesSap'
 import AprovacaoCadastros from './pages/admin/AprovacaoCadastros'
 import LojaRastreamento from './pages/admin/LojaRastreamento'
 import LigacoesPabx from './pages/admin/LigacoesPabx'
+import Beemotik from './pages/admin/Beemotik'
 import Servicos from './pages/Servicos'
 import GrupoOdin from './pages/admin/GrupoOdin'
 import LiberacaoCredito from './pages/admin/LiberacaoCredito'
@@ -383,6 +384,7 @@ export default function App() {
           <Route path="admin/metas" element={<AdminGuard><FeatureGuard feature="metas"><AdminMetas /></FeatureGuard></AdminGuard>} />
           <Route path="admin/pos-venda" element={<AdminGuard><FeatureGuard feature="pos_venda"><FilaPosVenda /></FeatureGuard></AdminGuard>} />
           <Route path="admin/chat" element={<AdminGuard><FeatureGuard feature="chat"><Chat /></FeatureGuard></AdminGuard>} />
+          <Route path="admin/beemotik" element={<AdminGuard><SuperAdminGuard><Beemotik /></SuperAdminGuard></AdminGuard>} />
           <Route path="admin/marcos" element={<AdminGuard><SuperAdminGuard><MarcosConversas /></SuperAdminGuard></AdminGuard>} />
           <Route path="admin/acessos" element={<AdminGuard><SuperAdminGuard><AdminAcessos /></SuperAdminGuard></AdminGuard>} />
           <Route path="admin/piloto-financeiro" element={<AdminGuard><SuperAdminGuard><PilotoFinanceiro /></SuperAdminGuard></AdminGuard>} />

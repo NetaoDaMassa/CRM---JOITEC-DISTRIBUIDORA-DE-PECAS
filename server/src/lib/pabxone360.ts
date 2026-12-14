@@ -310,7 +310,7 @@ function normalizarBr(v: string): string {
 
 // Chave de comparação: últimos 10 dígitos sem o 9 extra de celular — assim
 // "47 99700-8385" e "47 9700-8385" (cadastro antigo sem o 9) batem.
-function chaveTelefone(v: string): string | null {
+export function chaveTelefone(v: string): string | null {
   const d = normalizarBr(v)
   if (d.length < 10) return null
   if (d.length === 11 && d[2] === '9') return d.slice(0, 2) + d.slice(3)
@@ -357,14 +357,14 @@ const ROTULO_STATUS: Record<StatusChamada, string> = {
 }
 
 // Contas da mesma pessoa (ela + contas_vinculadas), com a empresa de cada.
-async function contasDaPessoa(userId: number): Promise<{ id: number; empresaId: number }[]> {
+export async function contasDaPessoa(userId: number): Promise<{ id: number; empresaId: number }[]> {
   const vinculos = await db.query.contasVinculadas.findMany({ where: eq(contasVinculadas.userId, userId) })
   const ids = [userId, ...vinculos.map((v) => v.contaVinculadaId)]
   return db.query.users.findMany({ where: inArray(users.id, ids), columns: { id: true, empresaId: true } })
 }
 
-type ClienteIdx = { id: number; empresaId: number; vendedorAtualId: number | null }
-type LeadIdx = { id: number; empresaId: number; vendorId: number | null; status: LeadStatus; createdAt: string }
+export type ClienteIdx = { id: number; empresaId: number; vendedorAtualId: number | null }
+export type LeadIdx = { id: number; empresaId: number; vendorId: number | null; status: LeadStatus; createdAt: string }
 
 // Índice telefone → clientes/leads das 3 empresas Odin, montado 1x por
 // rodada (antes carregava a carteira inteira de novo a cada ligação).
@@ -374,7 +374,7 @@ export function telefoneLeadCompleto(ddd: number | null, phone: string | null): 
   return d.length <= 9 && ddd ? `${ddd}${d}` : d
 }
 
-async function montarIndiceTelefones(empresaIds: number[]) {
+export async function montarIndiceTelefones(empresaIds: number[]) {
   const porTelCliente = new Map<string, ClienteIdx[]>()
   const porTelLead = new Map<string, LeadIdx[]>()
   const add = <T extends { id: number }>(mapa: Map<string, T[]>, tel: string | null | undefined, item: T) => {
@@ -671,14 +671,23 @@ export async function registrarChamadasNoCrm(
 // SLA e o "Atrasado", e lead em "Novo" vai pra "Abordagem". Se o vendedor
 // tinha clicado Ligar (tentativa pendente) nas últimas 2h, confirma aquela
 // em vez de criar outra.
-export async function registrarLigacaoEfetivaNoLead(leadId: number, userId: number | null, dataHora: string, detalhe: string) {
+// `canal` 'whatsapp' = conversa confirmada pela Beemotik (lib/beemotik.ts):
+// confirma o clique no WhatsApp pendente das últimas 24h em vez do Ligar.
+export async function registrarLigacaoEfetivaNoLead(
+  leadId: number,
+  userId: number | null,
+  dataHora: string,
+  detalhe: string,
+  canal: 'ligacao' | 'whatsapp' = 'ligacao'
+) {
   const lead = await db.query.leads.findFirst({ where: eq(leads.id, leadId) })
   if (!lead) return
-  const duasHorasAntes = new Date(new Date(dataHora.replace(' ', 'T') + 'Z').getTime() - 2 * 3600e3).toISOString().replace('T', ' ').slice(0, 19)
+  const horasJanela = canal === 'whatsapp' ? 24 : 2
+  const duasHorasAntes = new Date(new Date(dataHora.replace(' ', 'T') + 'Z').getTime() - horasJanela * 3600e3).toISOString().replace('T', ' ').slice(0, 19)
   const pendente = await db.query.leadContactAttempts.findFirst({
     where: and(
       eq(leadContactAttempts.leadId, leadId),
-      eq(leadContactAttempts.channel, 'ligacao'),
+      eq(leadContactAttempts.channel, canal),
       isNull(leadContactAttempts.result),
       gte(leadContactAttempts.createdAt, duasHorasAntes)
     ),
@@ -687,7 +696,7 @@ export async function registrarLigacaoEfetivaNoLead(leadId: number, userId: numb
   if (pendente) {
     await db.update(leadContactAttempts).set({ result: 'confirmado' }).where(eq(leadContactAttempts.id, pendente.id))
   } else if (userId) {
-    await db.insert(leadContactAttempts).values({ leadId, userId, channel: 'ligacao', result: 'confirmado', createdAt: dataHora })
+    await db.insert(leadContactAttempts).values({ leadId, userId, channel: canal, result: 'confirmado', createdAt: dataHora })
   }
 
   const agoraIso = new Date(dataHora.replace(' ', 'T') + 'Z').toISOString()
@@ -723,7 +732,7 @@ export async function registrarLigacaoEfetivaNoLead(leadId: number, userId: numb
       action: 'status_alterado',
       fromStatus: 'novo',
       toStatus: 'abordagem',
-      details: 'Movido automaticamente para Abordagem — ligação atendida (central telefônica)',
+      details: canal === 'whatsapp' ? 'Movido automaticamente para Abordagem — conversa no WhatsApp (Beemotik)' : 'Movido automaticamente para Abordagem — ligação atendida (central telefônica)',
     })
   }
 }

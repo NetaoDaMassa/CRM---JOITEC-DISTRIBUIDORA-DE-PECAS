@@ -79,6 +79,7 @@ import { clientesSapRouter } from './clientesSap.js'
 import { expedicaoRouter } from './expedicao.js'
 import { lojaRastreamentoRouter } from './lojaRastreamento.js'
 import { pabxRouter } from './pabx.js'
+import { beemotikRouter } from './beemotik.js'
 import { motivosPerdaRouter } from './motivosPerda.js'
 import { clientesDuplicadosRouter } from './clientesDuplicados.js'
 import { devolucoesRouter } from './devolucoes.js'
@@ -192,6 +193,7 @@ export const appRouter = router({
   pedidosTrocados: pedidosTrocadosRouter,
   clientesSap: clientesSapRouter,
   pabx: pabxRouter,
+  beemotik: beemotikRouter,
   motivosPerda: motivosPerdaRouter,
   clientesDuplicados: clientesDuplicadosRouter,
   devolucoes: devolucoesRouter,

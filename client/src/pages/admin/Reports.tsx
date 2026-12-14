@@ -191,6 +191,7 @@ const ORIGEM_LABEL: Record<string, string> = {
   manual: 'Manual',
   whatsapp_automatico: 'WhatsApp automático',
   ligacao_automatica: 'Ligação automática (PABX)',
+  beemotik: 'WhatsApp (Beemotik)',
 }
 
 const CATEGORIA_LABEL: Record<string, string> = ROTULO_CATEGORIA_PERDA

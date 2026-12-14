@@ -511,7 +511,7 @@ export const prospeccaoRegistros = sqliteTable('prospeccao_registros', {
   // pendente até o vendedor confirmar se respondeu — igual card da carteira.
   resultado: text('resultado', { enum: ['respondeu', 'nao_respondeu'] }),
   pendente: integer('pendente', { mode: 'boolean' }).notNull().default(false),
-  origem: text('origem', { enum: ['manual', 'clique', 'pabx'] }),
+  origem: text('origem', { enum: ['manual', 'clique', 'pabx', 'beemotik'] }),
   createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
 })
 
@@ -788,7 +788,7 @@ export const registroContato = sqliteTable('registro_contato', {
   // pelo vendedor (manual) de captura automática (clique no WhatsApp, ou
   // ligação real via GoTo Connect). Fica junto do registro pra sempre (não
   // é derivado do texto da observação, que pode ser editado depois).
-  origem: text('origem', { enum: ['manual', 'whatsapp_automatico', 'ligacao_automatica'] })
+  origem: text('origem', { enum: ['manual', 'whatsapp_automatico', 'ligacao_automatica', 'beemotik'] })
     .notNull()
     .default('manual'),
   observacao: text('observacao').notNull(),
@@ -6805,3 +6805,55 @@ export const mktDatas = sqliteTable('mkt_datas', {
   avisos: text('avisos').notNull().default(''),
   createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
 }, (t) => ({ dataIdx: index('idx_mkt_datas_data').on(t.data) }))
+
+// Beemotik (João, 2026-12-14): a empresa que lê as conversas de WhatsApp dos
+// vendedores avisa o CRM por webhook (routes/beemotik.ts, lib/beemotik.ts).
+// Cada conversa ("sessão" pra eles: acaba depois de 8h sem mensagem) vira
+// contato confirmado no card/prospect/lead — igual o vendedor clicando no
+// WhatsApp e depois em Confirmar.
+//
+// Número de WhatsApp da empresa (canal de escuta) → vendedor. 1 número por
+// vendedor (João: ninguém divide número). Preenchido sozinho com o número que
+// vem em cada aviso; o superAdmin liga cada número a um usuário.
+export const beemotikNumeros = sqliteTable('beemotik_numeros', {
+  numero: text('numero').primaryKey(), // E.164 como veio, ex: +5547999998888
+  userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+  atualizadoEm: text('atualizado_em').notNull().default(sql`(datetime('now'))`),
+})
+
+// Avisos já recebidos (webhook-id) — a Beemotik pode mandar o mesmo aviso
+// mais de uma vez; esse id é o mesmo em todas as tentativas.
+export const beemotikEventos = sqliteTable('beemotik_eventos', {
+  id: text('id').primaryKey(),
+  tipo: text('tipo').notNull(),
+  sessaoId: text('sessao_id'),
+  recebidoEm: text('recebido_em').notNull().default(sql`(datetime('now'))`),
+})
+
+// Uma linha por conversa. `revisao` = maior revision já aplicada (os avisos
+// podem chegar fora de ordem). Quando não deu pra registrar, `motivo` diz
+// por quê (aparece na tela pra alguém resolver).
+export const beemotikConversas = sqliteTable('beemotik_conversas', {
+  sessaoId: text('sessao_id').primaryKey(),
+  revisao: integer('revisao').notNull().default(0),
+  canalNumero: text('canal_numero'),
+  contatoTelefone: text('contato_telefone'),
+  contatoNome: text('contato_nome'),
+  primeiraDirecao: text('primeira_direcao'), // inbound = cliente mandou primeiro
+  mensagens: integer('mensagens'),
+  ligacoes: integer('ligacoes'),
+  iniciadaEm: text('iniciada_em'), // UTC 'YYYY-MM-DD HH:MM:SS'
+  encerradaEm: text('encerrada_em'),
+  resumo: text('resumo'),
+  userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+  empresaId: integer('empresa_id').references(() => empresas.id, { onDelete: 'set null' }),
+  clienteId: integer('cliente_id').references(() => clientes.id, { onDelete: 'set null' }),
+  leadId: integer('lead_id').references(() => leads.id, { onDelete: 'set null' }),
+  registroContatoId: integer('registro_contato_id').references(() => registroContato.id, { onDelete: 'set null' }),
+  prospeccaoRegistroId: integer('prospeccao_registro_id').references(() => prospeccaoRegistros.id, { onDelete: 'set null' }),
+  motivo: text('motivo'),
+  criadoEm: text('criado_em').notNull().default(sql`(datetime('now'))`),
+  atualizadoEm: text('atualizado_em').notNull().default(sql`(datetime('now'))`),
+}, (t) => ({
+  iniciadaIdx: index('idx_beemotik_conversas_iniciada').on(t.iniciadaEm),
+}))

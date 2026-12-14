@@ -37,6 +37,7 @@ import { lerItensInvoice, lerPlanilhaProcessos } from './lib/importacoesPlanilha
 import { lerInvoicePdf } from './lib/importacoesPdf.js'
 import { lerDocumentoFiscal } from './lib/importacoesFiscal.js'
 import { lojaEventosRouter } from './routes/lojaEventos.js'
+import { beemotikRouter } from './routes/beemotik.js'
 import { brevoRouter } from './routes/brevo.js'
 import { woocommerceRouter } from './routes/woocommerce.js'
 import { instagramRouter } from './routes/instagram.js'
@@ -80,6 +81,10 @@ app.use('/api/instagram', express.raw({ type: () => true, limit: '2mb' }), insta
 // Rastreamento da loja virtual nova (Compretec) em lotes assinados — mesma
 // razão: HMAC sobre o corpo cru (routes/lojaEventos.ts).
 app.use('/api/loja', cors({ origin: false }), express.raw({ type: () => true, limit: '5mb' }), lojaEventosRouter)
+
+// Beemotik (conversas de WhatsApp → contato confirmado): assinatura
+// Standard Webhooks sobre o corpo cru (routes/beemotik.ts).
+app.use('/api/beemotik', cors({ origin: false }), express.raw({ type: () => true, limit: '1mb' }), beemotikRouter)
 
 // Limite default do express.json() é 100kb — currículo em base64 (até 5MB,
 // ver RESUME_MAX_SIZE_BYTES em routes/careers.ts) estourava isso e o body

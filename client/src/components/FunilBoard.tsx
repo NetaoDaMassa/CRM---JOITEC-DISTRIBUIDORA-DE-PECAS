@@ -215,6 +215,7 @@ const ORIGEM_LABEL: Record<string, string> = {
   manual: 'Manual',
   whatsapp_automatico: 'Automático',
   ligacao_automatica: 'Automático',
+  beemotik: 'Beemotik',
 }
 
 // Consumidor Final / Revenda — só Odin Compressores usa. Pedido do João, 2026-10-13.

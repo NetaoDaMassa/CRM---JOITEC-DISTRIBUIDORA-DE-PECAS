@@ -131,7 +131,7 @@ export function Contatos({ f, simples, mostrarResumo, clientesBase }: PropsDetal
 
 // ── Ligações ────────────────────────────────────────────────────────────
 const RESULTADO: Record<string, string> = { respondeu: 'Respondeu', nao_respondeu: 'Não respondeu', numero_errado: 'Número errado', caixa_postal: 'Caixa postal', confirmado: 'Confirmado' }
-const ORIGEM: Record<string, string> = { manual: 'Manual', whatsapp_automatico: 'WhatsApp automático', ligacao_automatica: 'Automática (PABX)' }
+const ORIGEM: Record<string, string> = { manual: 'Manual', whatsapp_automatico: 'WhatsApp automático', ligacao_automatica: 'Automática (PABX)', beemotik: 'WhatsApp (Beemotik)' }
 const duracao = (s: number | null | undefined) => (s ? `${Math.floor(s / 60)}min ${String(Math.round(s % 60)).padStart(2, '0')}s` : '—')
 
 export function Ligacoes({ f, simples, mostrarResumo, clientesBase }: PropsDetalhe) {

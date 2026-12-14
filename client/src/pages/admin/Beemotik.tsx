@@ -1,0 +1,298 @@
+import { Fragment, useState } from 'react'
+import toast from 'react-hot-toast'
+import { Copy, RefreshCw, Settings2, Smartphone, Trash2 } from 'lucide-react'
+import { trpc } from '../../lib/trpc'
+import { Input } from '../../components/ui/Input'
+import Select from '../../components/ui/Select'
+import Button from '../../components/ui/Button'
+
+// Beemotik (João, 2026-12-14): a Beemotik lê as conversas de WhatsApp dos
+// vendedores e avisa o CRM; cada conversa vira contato confirmado. Aqui (só
+// superAdmin): segredo, ligar/desligar, número × vendedor e as conversas que
+// chegaram. Servidor: router/beemotik.ts, lib/beemotik.ts.
+
+const ENDERECO = `${window.location.origin}/api/beemotik/webhook`
+
+function dataHoraBr(utc: string | null | undefined) {
+  if (!utc) return '—'
+  const d = new Date(utc.replace(' ', 'T') + 'Z')
+  return Number.isNaN(d.getTime()) ? utc : d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+}
+
+function telefone(n: string | null | undefined) {
+  if (!n) return '—'
+  const d = n.replace(/\D/g, '')
+  const m = d.match(/^55(\d{2})(\d{4,5})(\d{4})$/)
+  return m ? `(${m[1]}) ${m[2]}-${m[3]}` : n
+}
+
+function Configuracao() {
+  const utils = trpc.useUtils()
+  const { data: st } = trpc.beemotik.status.useQuery()
+  const [segredo, setSegredo] = useState('')
+  const [ligada, setLigada] = useState<boolean | null>(null)
+  const salvar = trpc.beemotik.salvarConfig.useMutation({
+    onSuccess: () => {
+      toast.success('Salvo')
+      setSegredo('')
+      setLigada(null)
+      utils.beemotik.status.invalidate()
+    },
+    onError: (e) => toast.error(e.message),
+  })
+  if (!st) return <div className="h-32 rounded-2xl bg-dark-800 animate-pulse" />
+  const lig = ligada ?? st.ligada
+
+  return (
+    <div className="bg-dark-800 border border-dark-600 rounded-2xl p-5 space-y-4">
+      <h2 className="text-sm font-semibold text-dark-100 flex items-center gap-2">
+        <Settings2 size={16} /> Configuração <span className="text-xs font-normal text-dark-500">(só superAdmin)</span>
+      </h2>
+      <div className="space-y-1">
+        <p className="text-xs text-dark-400">Endereço para passar à Beemotik (eventos: session.started, session.ended e session.updated)</p>
+        <div className="flex items-center gap-2">
+          <code className="text-sm bg-dark-900 border border-dark-700 rounded-lg px-3 py-1.5 text-gold-300 break-all">{ENDERECO}</code>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => navigator.clipboard.writeText(ENDERECO).then(() => toast.success('Endereço copiado'))}
+          >
+            <Copy size={14} />
+          </Button>
+        </div>
+      </div>
+      <Input
+        label="Segredo que a Beemotik mandou (começa com whsec_)"
+        type="password"
+        autoComplete="new-password"
+        placeholder={st.segredoConfigurado ? '•••••• (configurado — deixe vazio pra manter)' : 'cole o segredo aqui'}
+        value={segredo}
+        onChange={(e) => setSegredo(e.target.value)}
+      />
+      <label className="flex items-start gap-2 text-sm text-dark-200">
+        <input type="checkbox" className="mt-1" checked={lig} onChange={(e) => setLigada(e.target.checked)} />
+        <span>
+          Registrar as conversas como contato confirmado
+          <span className="block text-xs text-dark-500">Desligado: o CRM só guarda as conversas aqui embaixo, sem contar na cobertura. Bom pra conferir antes de valer.</span>
+        </span>
+      </label>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button size="sm" loading={salvar.isPending} onClick={() => salvar.mutate({ segredo: segredo || undefined, ligada: lig })}>
+          Salvar
+        </Button>
+        <span className="text-xs text-dark-500">
+          Último aviso de conversa: {dataHoraBr(st.ultimoAviso)} · Último aviso de teste: {dataHoraBr(st.ultimoTeste)}
+        </span>
+      </div>
+    </div>
+  )
+}
+
+function Numeros() {
+  const utils = trpc.useUtils()
+  const { data } = trpc.beemotik.numeros.useQuery()
+  const salvar = trpc.beemotik.salvarNumero.useMutation({
+    onSuccess: (r) => {
+      toast.success(r.reprocessadas ? `Salvo · ${r.reprocessadas} conversa(s) desse número registrada(s) agora` : 'Salvo')
+      utils.beemotik.numeros.invalidate()
+      utils.beemotik.conversas.invalidate()
+    },
+    onError: (e) => toast.error(e.message),
+  })
+  const remover = trpc.beemotik.removerNumero.useMutation({
+    onSuccess: () => utils.beemotik.numeros.invalidate(),
+    onError: (e) => toast.error(e.message),
+  })
+  const [novo, setNovo] = useState({ numero: '', userId: '' })
+  if (!data) return <div className="h-32 rounded-2xl bg-dark-800 animate-pulse" />
+  const opcoes = [{ value: '', label: '— sem vendedor —' }, ...data.usuarios.map((u) => ({ value: String(u.id), label: `${u.name} · ${u.empresa}` }))]
+
+  return (
+    <div className="bg-dark-800 border border-dark-600 rounded-2xl p-5 space-y-3">
+      <h2 className="text-sm font-semibold text-dark-100">Número de WhatsApp × vendedor</h2>
+      <p className="text-xs text-dark-500">
+        É assim que o CRM sabe quem conversou. Os números aparecem aqui sozinhos quando chega a primeira conversa; dá pra cadastrar antes também.
+      </p>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-xs text-dark-400 text-left">
+              <th className="py-1.5 pr-3 font-medium">Número</th>
+              <th className="py-1.5 pr-3 font-medium">Conversas</th>
+              <th className="py-1.5 font-medium">Vendedor no CRM</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {data.numeros.map((n) => (
+              <tr key={n.numero} className="border-t border-dark-700/70">
+                <td className="py-1.5 pr-3 font-mono">
+                  {telefone(n.numero)}
+                  {!n.userId && <span className="ml-2 text-xs text-amber-300">sem vendedor</span>}
+                </td>
+                <td className="py-1.5 pr-3 text-dark-300">{n.conversas}</td>
+                <td className="py-1.5 w-80">
+                  <Select
+                    options={opcoes}
+                    value={n.userId ? String(n.userId) : ''}
+                    onChange={(e) => salvar.mutate({ numero: n.numero, userId: e.target.value ? Number(e.target.value) : null })}
+                  />
+                </td>
+                <td className="py-1.5 pl-2">
+                  {!n.conversas && (
+                    <button title="Tirar este número" className="text-dark-500 hover:text-red-300" onClick={() => remover.mutate({ numero: n.numero })}>
+                      <Trash2 size={14} />
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+            {!data.numeros.length && (
+              <tr>
+                <td colSpan={4} className="py-3 text-dark-400">
+                  Nenhum número ainda.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      <div className="flex flex-wrap items-end gap-2">
+        <Input label="Adicionar número" placeholder="+55 47 99999-8888" value={novo.numero} onChange={(e) => setNovo({ ...novo, numero: e.target.value })} />
+        <div className="w-80">
+          <Select label="Vendedor" options={opcoes} value={novo.userId} onChange={(e) => setNovo({ ...novo, userId: e.target.value })} />
+        </div>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={novo.numero.replace(/\D/g, '').length < 12}
+          onClick={() => {
+            salvar.mutate({ numero: novo.numero, userId: novo.userId ? Number(novo.userId) : null })
+            setNovo({ numero: '', userId: '' })
+          }}
+        >
+          Adicionar
+        </Button>
+        <span className="text-xs text-dark-500">Com DDI 55 e DDD.</span>
+      </div>
+    </div>
+  )
+}
+
+const ONDE: Record<string, { label: string; classe: string }> = {
+  card: { label: 'Card do mês', classe: 'text-gold-300' },
+  prospeccao: { label: 'Prospecção', classe: 'text-violet-300' },
+  lead: { label: 'Lead', classe: 'text-sky-300' },
+}
+
+function Conversas() {
+  const utils = trpc.useUtils()
+  const [filtro, setFiltro] = useState<'todas' | 'registradas' | 'fora'>('todas')
+  const [aberta, setAberta] = useState<string | null>(null)
+  const { data, isLoading } = trpc.beemotik.conversas.useQuery({ filtro })
+  const tentar = trpc.beemotik.tentarDeNovo.useMutation({
+    onSuccess: (r) => {
+      toast.success(`${r.tentadas} tentada(s) · ${r.aindaFora} ainda de fora`)
+      utils.beemotik.conversas.invalidate()
+    },
+    onError: (e) => toast.error(e.message),
+  })
+
+  return (
+    <div className="bg-dark-800 border border-dark-600 rounded-2xl p-5 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold text-dark-100">Conversas que chegaram</h2>
+        <div className="flex items-center gap-2">
+          {(['todas', 'registradas', 'fora'] as const).map((f) => (
+            <button
+              key={f}
+              onClick={() => setFiltro(f)}
+              className={`text-xs px-2.5 py-1 rounded-full border ${filtro === f ? 'border-gold-500 text-gold-300' : 'border-dark-600 text-dark-400'}`}
+            >
+              {f === 'todas' ? 'Todas' : f === 'registradas' ? 'Registradas' : 'Ficaram de fora'}
+            </button>
+          ))}
+          <Button size="sm" variant="secondary" loading={tentar.isPending} onClick={() => tentar.mutate({})}>
+            <RefreshCw size={14} className="mr-1" /> Tentar de novo as de fora
+          </Button>
+        </div>
+      </div>
+      {isLoading && <div className="h-24 rounded-xl bg-dark-900 animate-pulse" />}
+      {data && !data.length && <p className="text-sm text-dark-400">Nenhuma conversa ainda. Elas aparecem aqui assim que a Beemotik começar a mandar.</p>}
+      {data && data.length > 0 && (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-xs text-dark-400 text-left">
+                <th className="py-1.5 pr-3 font-medium">Início</th>
+                <th className="py-1.5 pr-3 font-medium">Vendedor</th>
+                <th className="py-1.5 pr-3 font-medium">Cliente</th>
+                <th className="py-1.5 pr-3 font-medium">Mensagens</th>
+                <th className="py-1.5 font-medium">Situação</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.map((c) => (
+                <Fragment key={c.sessaoId}>
+                  <tr className="border-t border-dark-700/70 cursor-pointer hover:bg-dark-700/30" onClick={() => setAberta(aberta === c.sessaoId ? null : c.sessaoId)}>
+                    <td className="py-1.5 pr-3 whitespace-nowrap">{dataHoraBr(c.iniciadaEm)}</td>
+                    <td className="py-1.5 pr-3">{c.vendedor ?? <span className="text-dark-500">{telefone(c.canalNumero)}</span>}</td>
+                    <td className="py-1.5 pr-3">
+                      {c.cliente ?? c.contatoNome ?? '—'}
+                      <span className="block text-xs text-dark-500">{telefone(c.contatoTelefone)}</span>
+                    </td>
+                    <td className="py-1.5 pr-3 text-dark-300">
+                      {c.mensagens ?? '—'}
+                      {c.primeiraDirecao === 'inbound' && <span className="block text-xs text-dark-500">cliente começou</span>}
+                    </td>
+                    <td className="py-1.5">
+                      {c.onde ? (
+                        <span className={ONDE[c.onde].classe}>✓ {ONDE[c.onde].label}</span>
+                      ) : (
+                        <span className="text-amber-300 text-xs">{c.motivoTexto ?? 'aguardando'}</span>
+                      )}
+                      {!c.encerradaEm && <span className="block text-xs text-dark-500">conversa em andamento</span>}
+                    </td>
+                  </tr>
+                  {aberta === c.sessaoId && (
+                    <tr className="bg-dark-900/60">
+                      <td colSpan={5} className="p-3 text-sm text-dark-200 whitespace-pre-wrap">
+                        {c.resumo ? `Resumo da Beemotik: ${c.resumo}` : 'O resumo chega quando a conversa terminar (8h sem mensagem).'}
+                        {!c.onde && (
+                          <div className="mt-2">
+                            <Button size="sm" variant="secondary" loading={tentar.isPending} onClick={() => tentar.mutate({ sessaoId: c.sessaoId })}>
+                              Tentar registrar esta
+                            </Button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default function Beemotik() {
+  return (
+    <div className="space-y-5 max-w-6xl">
+      <div>
+        <h1 className="text-xl font-bold text-dark-50 flex items-center gap-2">
+          <Smartphone size={20} /> WhatsApp (Beemotik)
+        </h1>
+        <p className="text-sm text-dark-400">
+          A Beemotik lê as conversas de WhatsApp dos vendedores e avisa o CRM. Cada conversa vira contato confirmado no card do cliente, igual clicar no WhatsApp e em Confirmar. Se o
+          vendedor já tinha clicado no WhatsApp e não confirmou, o CRM confirma aquele — não conta duas vezes.
+        </p>
+      </div>
+      <Configuracao />
+      <Numeros />
+      <Conversas />
+    </div>
+  )
+}

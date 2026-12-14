@@ -645,6 +645,8 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
     // { to: '/admin/marketing-geral', label: 'Marketing — Geral', icon: BarChart3, visivel: !!user?.superAdmin },
     { to: '/admin/automacoes', label: 'Automações', icon: Zap, visivel: !!user?.superAdmin },
     { to: '/admin/whatsapp-captura', label: 'WhatsApp → leads', icon: Smartphone, visivel: !!user?.superAdmin },
+    // Beemotik (2026-12-14): conversas de WhatsApp lidas por eles viram contato confirmado.
+    { to: '/admin/beemotik', label: 'WhatsApp (Beemotik)', icon: Smartphone, visivel: !!user?.superAdmin },
     { to: '/admin/sidebar-grupos', label: 'Grupos da Sidebar', icon: Layers, visivel: !!user?.superAdmin },
     { to: '/admin/piloto-financeiro', label: 'Piloto do financeiro', icon: FlaskConical, visivel: !!user?.superAdmin },
     // Histórico SAP fora do menu (João 2026-10-20: importação é feita por
