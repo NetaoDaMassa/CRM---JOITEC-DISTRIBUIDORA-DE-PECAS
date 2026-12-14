@@ -6,7 +6,7 @@
 // empresa) fica exatamente como está. Quem tem funcaoId null não é mexido.
 //
 // O resto do CRM não sabe que isso existe: continua lendo permissoes_admin.
-import { eq, inArray, and } from 'drizzle-orm'
+import { eq, inArray, and, isNotNull } from 'drizzle-orm'
 import { db } from '../db/client.js'
 import { empresas, funcaoItens, funcoes, permissoesAdmin, usuarioExcecoes, users } from '../db/schema.js'
 import {
@@ -81,6 +81,45 @@ export async function recalcularPessoa(userId: number): Promise<{ adicionadas: s
   return { adicionadas, tiradas }
 }
 
+// "Congela" o acesso de hoje: tudo que a pessoa tem (ou não tem) diferente do
+// que função + exceções dão vira exceção, pra um recálculo não mexer. Essa
+// diferença aparece quando alguém ganha uma tela direto no banco (migração que
+// libera tela nova, script, backfill) — sem isso, mudar UMA permissão da pessoa
+// apagava as outras (Isabelly perdeu 6 telas ao ganhar o crédito, 2026-12-14).
+export async function congelarPessoa(userId: number, por: number | null): Promise<number> {
+  const u = await db.query.users.findFirst({ where: eq(users.id, userId), columns: { id: true, funcaoId: true, empresaId: true, superAdmin: true } })
+  if (!u || !u.funcaoId || u.superAdmin) return 0
+  const slug = await slugDaEmpresa(u.empresaId)
+  const gerenciadas = chavesGerenciadas(slug)
+  const funcao = chavesDaFuncao(await itensDaFuncao(u.funcaoId), slug)
+  const excecoes = await db.query.usuarioExcecoes.findMany({ where: eq(usuarioExcecoes.userId, userId) })
+  const atuais = await chavesAtuais(userId)
+  const finais = calcularChavesFinais({ atuais, funcao, excecoes, gerenciadas })
+  const novas = [
+    ...[...atuais].filter((c) => !finais.has(c)).map((feature) => ({ feature, modo: 'add' as const })),
+    ...[...finais].filter((c) => !atuais.has(c)).map((feature) => ({ feature, modo: 'remove' as const })),
+  ]
+  if (!novas.length) return 0
+  await db.delete(usuarioExcecoes).where(and(eq(usuarioExcecoes.userId, userId), inArray(usuarioExcecoes.feature, novas.map((n) => n.feature))))
+  await db.insert(usuarioExcecoes).values(novas.map((n) => ({ userId, feature: n.feature, modo: n.modo, criadoPor: por })))
+  return novas.length
+}
+
+// Todo mundo que está numa função (roda no boot, depois das migrações).
+export async function congelarTodos(): Promise<{ pessoas: number; excecoes: number }> {
+  const todos = await db.query.users.findMany({ where: isNotNull(users.funcaoId), columns: { id: true } })
+  let pessoas = 0
+  let excecoes = 0
+  for (const p of todos) {
+    const n = await congelarPessoa(p.id, null)
+    if (n) {
+      pessoas++
+      excecoes += n
+    }
+  }
+  return { pessoas, excecoes }
+}
+
 export async function recalcularFuncao(funcaoId: number): Promise<number> {
   const membros = await db.query.users.findMany({ where: eq(users.funcaoId, funcaoId), columns: { id: true } })
   for (const m of membros) await recalcularPessoa(m.id)
@@ -116,6 +155,7 @@ export async function definirNivelDaPessoa(userId: number, itemId: string, nivel
   if (nivel !== null && nivel !== 0 && !niveisDoItem(item).includes(nivel as 1 | 2 | 3)) throw new Error('Nível inválido pra esse item')
   const u = await db.query.users.findFirst({ where: eq(users.id, userId), columns: { id: true, funcaoId: true } })
   if (!u?.funcaoId) throw new Error('Coloque a pessoa numa função primeiro')
+  await congelarPessoa(userId, por) // o resto do acesso dela não muda
 
   const chavesItem = todasChavesDoItem(item)
   await db.delete(usuarioExcecoes).where(and(eq(usuarioExcecoes.userId, userId), inArray(usuarioExcecoes.feature, chavesItem)))

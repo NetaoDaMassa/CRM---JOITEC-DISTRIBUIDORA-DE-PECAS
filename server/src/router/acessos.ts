@@ -9,7 +9,7 @@ import { router, superAdminProcedure } from './_base.js'
 import { db } from '../db/client.js'
 import { empresas, funcaoItens, funcoes, permissoesAdmin, usuarioExcecoes, users } from '../db/schema.js'
 import { AREAS, CATALOGO, ITEM_POR_ID, NIVEL_LABEL, chavesAteNivel, chavesDaFuncao, itemVale, niveisDoItem, nivelPorChaves } from '../lib/acessosCatalogo.js'
-import { definirFuncaoDaPessoa, definirNivelDaPessoa, itensDaFuncao, limparCacheGrupo, recalcularFuncao, recalcularPessoa } from '../lib/acessos.js'
+import { congelarPessoa, definirFuncaoDaPessoa, definirNivelDaPessoa, itensDaFuncao, limparCacheGrupo, recalcularFuncao, recalcularPessoa } from '../lib/acessos.js'
 import { criarUsuario, gerarSenhaTemporaria, REGIAO_VALUES } from '../lib/criarUsuario.js'
 import { registrarAuditoria } from '../lib/auditoria.js'
 
@@ -66,6 +66,10 @@ export const acessosRouter = router({
       let id = input.id
       const antes = id ? await itensDaFuncao(id) : {}
       if (id) {
+        // Telas dadas direto a quem está na função viram exceção ANTES de
+        // trocar os itens — senão a mudança da função apagaria essas telas.
+        const membros = await db.query.users.findMany({ where: eq(users.funcaoId, id), columns: { id: true } })
+        for (const m of membros) await congelarPessoa(m.id, ctx.user.id)
         await db.update(funcoes).set({ nome: input.nome, descricao: input.descricao || null, camada: input.camada, tipoConta: input.tipoConta, updatedAt: new Date().toISOString() }).where(eq(funcoes.id, id))
         await db.delete(funcaoItens).where(eq(funcaoItens.funcaoId, id))
       } else {

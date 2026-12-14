@@ -27,7 +27,7 @@ import { importarClientesCsv } from './lib/importClientes.js'
 import { processarHistoricoSap } from './lib/importSapHistorico.js'
 import { trocarCodigoPorToken, iniciarListener } from './lib/goto.js'
 import { baixarAudioGravacao, ErroGravacao } from './lib/gravacaoAudio.js'
-import { migrarParaFuncoesVivas, ehSetorDoGrupo } from './lib/acessos.js'
+import { migrarParaFuncoesVivas, ehSetorDoGrupo, congelarTodos } from './lib/acessos.js'
 import { backfillPermissoesRelatorios, backfillPermissaoPainelTv, backfillPermissoesVendedor } from './lib/permissoesBackfill.js'
 import { seedFuncaoTemplatesPadrao, backfillFuncaoRh } from './lib/funcaoTemplatesSeed.js'
 import { careersRouter } from './routes/careers.js'
@@ -1188,6 +1188,11 @@ async function start() {
     await backfillFuncaoRh()
     // Funções vivas (2026-11-09) — roda uma vez só, na primeira subida.
     await migrarParaFuncoesVivas()
+    // Telas liberadas direto no banco (migração/script) viram exceção da pessoa,
+    // pra uma mudança de permissão depois não apagar (Isabelly, 2026-12-14).
+    await congelarTodos()
+      .then((r) => r.pessoas && console.log(`[acessos] congelado: ${r.excecoes} exceção(ões) em ${r.pessoas} pessoa(s)`))
+      .catch((e) => console.error('[acessos] congelar:', e))
     // Fotos dos produtos: recortes do catálogo (só os itens ainda sem foto).
     await semearFotosCatalogo().catch((e) => console.error('[fotos] semear:', e))
   } catch (err) {
