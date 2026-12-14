@@ -12,7 +12,7 @@ export const beemotikRouter = router({
   status: superAdminProcedure.query(async () => {
     const [segredo, ligada, ultimoAviso, ultimoTeste] = await Promise.all([
       getConfigTexto(CONFIG_SEGREDO),
-      getConfigBool(CONFIG_LIGADA, false),
+      getConfigBool(CONFIG_LIGADA, true),
       getConfigTexto(CONFIG_ULTIMO_AVISO),
       getConfigTexto(CONFIG_ULTIMO_TESTE),
     ])

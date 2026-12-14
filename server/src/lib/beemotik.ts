@@ -240,7 +240,7 @@ export async function registrarConversa(sessaoId: string): Promise<void> {
   }
   if (c.leadId) return
 
-  if (!(await getConfigBool(CONFIG_LIGADA, false))) return void (await marcar({ motivo: 'integracao_desligada' }))
+  if (!(await getConfigBool(CONFIG_LIGADA, true))) return void (await marcar({ motivo: 'integracao_desligada' }))
   if (!c.canalNumero) return void (await marcar({ motivo: 'sem_numero_do_vendedor' }))
   const num = await db.query.beemotikNumeros.findFirst({ where: eq(beemotikNumeros.numero, c.canalNumero) })
   if (!num?.userId) return void (await marcar({ motivo: 'numero_sem_vendedor' }))
