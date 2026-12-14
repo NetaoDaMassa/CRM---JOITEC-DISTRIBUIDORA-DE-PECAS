@@ -80,7 +80,7 @@ import CadastroClientesSap from './pages/CadastroClientesSap'
 import AprovacaoCadastros from './pages/admin/AprovacaoCadastros'
 import LojaRastreamento from './pages/admin/LojaRastreamento'
 import LigacoesPabx from './pages/admin/LigacoesPabx'
-import Beemotik from './pages/admin/Beemotik'
+import Beemotik, { MeuWhatsapp } from './pages/admin/Beemotik'
 import Servicos from './pages/Servicos'
 import GrupoOdin from './pages/admin/GrupoOdin'
 import LiberacaoCredito from './pages/admin/LiberacaoCredito'
@@ -469,6 +469,7 @@ export default function App() {
           <Route path="vendedor/servicos" element={<Servicos />} />
           <Route path="vendedor/demandas" element={<Demandas />} />
           <Route path="vendedor/recados" element={<Recados />} />
+          <Route path="meu-whatsapp" element={<MeuWhatsapp />} />
           <Route path="vendedor/clientes" element={<Clientes />} />
           <Route path="vendedor/boletos-carteira" element={<BoletosCarteira />} />
           <Route path="vendedor/conferencia-sap" element={<ConferenciaSap />} />

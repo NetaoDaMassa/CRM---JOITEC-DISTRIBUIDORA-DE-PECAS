@@ -1,12 +1,102 @@
 import { z } from 'zod'
 import { desc, eq, inArray, isNotNull, isNull, and, or, sql } from 'drizzle-orm'
-import { router, superAdminProcedure } from './_base.js'
+import { router, protectedProcedure, superAdminProcedure } from './_base.js'
+import { idsDaPessoa } from '../lib/metaLigacoes.js'
 import { db } from '../db/client.js'
 import { beemotikConversas, beemotikNumeros, clienteTelefones, clientes, empresas, leads, users } from '../db/schema.js'
 import { chaveTelefone, contasDaPessoa } from '../lib/pabxone360.js'
 import { registrarAuditoria } from '../lib/auditoria.js'
 import { getConfigBool, getConfigTexto, setConfig } from '../lib/configuracoes.js'
 import { CONFIG_LIGADA, CONFIG_SEGREDO, CONFIG_ULTIMO_AVISO, CONFIG_ULTIMO_TESTE, normalizarNumeroCanal, registrarConversa, ROTULO_MOTIVO_BEEMOTIK } from '../lib/beemotik.js'
+
+const entradaConversas = z.object({
+        filtro: z.enum(['todas', 'registradas', 'fora']).default('todas'),
+        empresaId: z.number().nullable().optional(),
+        userId: z.number().nullable().optional(),
+        de: z.string().optional(), // YYYY-MM-DD (dia BR)
+        ate: z.string().optional(),
+        busca: z.string().optional(),
+      })
+
+// soDe = só conversas desses vendedores (tela do vendedor); null = todas.
+async function listarConversas(input: z.infer<typeof entradaConversas>, soDe: number[] | null) {
+      // Dia BR → UTC (Brasília = UTC-3).
+      const deUtc = input.de ? `${input.de} 03:00:00` : null
+      const ateUtc = input.ate ? new Date(new Date(`${input.ate}T03:00:00Z`).getTime() + 864e5).toISOString().replace('T', ' ').slice(0, 19) : null
+      const conds = [
+        deUtc ? sql`${beemotikConversas.iniciadaEm} >= ${deUtc}` : undefined,
+        ateUtc ? sql`${beemotikConversas.iniciadaEm} < ${ateUtc}` : undefined,
+      ].filter(Boolean)
+      const rows = await db.query.beemotikConversas.findMany({
+        where: conds.length ? and(...(conds as never[])) : undefined,
+        orderBy: desc(beemotikConversas.iniciadaEm),
+        limit: 5000,
+      })
+      const donoNumero = new Map((await db.query.beemotikNumeros.findMany()).map((n) => [n.numero, n.userId]))
+      const vendedorDe = (r: (typeof rows)[number]) => r.userId ?? (r.canalNumero ? donoNumero.get(r.canalNumero) ?? null : null)
+      const uIds = [...new Set(rows.map(vendedorDe).filter((x): x is number => !!x))]
+      const cIds = [...new Set(rows.map((r) => r.clienteId).filter((x): x is number => !!x))]
+      const lIds = [...new Set(rows.map((r) => r.leadId).filter((x): x is number => !!x))]
+      const us = uIds.length ? await db.select({ id: users.id, n: users.name, e: users.empresaId }).from(users).where(inArray(users.id, uIds)) : []
+      const nomesU = new Map(us.map((r) => [r.id, r.n]))
+      const empU = new Map(us.map((r) => [r.id, r.e]))
+      const nomesC = new Map((cIds.length ? await db.select({ id: clientes.id, n: clientes.razaoSocial }).from(clientes).where(inArray(clientes.id, cIds)) : []).map((r) => [r.id, r.n]))
+      const nomesL = new Map((lIds.length ? await db.select({ id: leads.id, n: leads.name }).from(leads).where(inArray(leads.id, lIds)) : []).map((r) => [r.id, r.n]))
+      const todasEmpresas = await db.select({ id: empresas.id, nome: empresas.nome }).from(empresas)
+      const nomeEmp = new Map(todasEmpresas.map((e) => [e.id, e.nome]))
+
+      const completas = rows.map((r) => {
+        const vend = vendedorDe(r)
+        const empresaId = r.empresaId ?? (vend ? empU.get(vend) ?? null : null)
+        const onde = r.registroContatoId ? 'card' : r.prospeccaoRegistroId ? 'prospeccao' : r.leadId ? 'lead' : null
+        return {
+          ...r,
+          vendedorId: vend,
+          vendedor: vend ? nomesU.get(vend) ?? null : null,
+          empresaId,
+          empresa: empresaId ? nomeEmp.get(empresaId) ?? null : null,
+          cliente: r.clienteId ? nomesC.get(r.clienteId) ?? null : r.leadId ? nomesL.get(r.leadId) ?? null : null,
+          onde,
+          motivoTexto: r.motivo ? ROTULO_MOTIVO_BEEMOTIK[r.motivo] ?? r.motivo : null,
+        }
+      })
+      const semAcento = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+      const busca = input.busca?.trim() ? semAcento(input.busca.trim()) : ''
+      const buscaDig = input.busca?.replace(/\D/g, '') ?? ''
+      // Opções dos filtros saem do período inteiro (antes de empresa/vendedor).
+      const opcoesEmpresas = [...new Map(completas.filter((c) => c.empresaId).map((c) => [c.empresaId!, c.empresa ?? `#${c.empresaId}`])).entries()]
+        .map(([id, nome]) => ({ id, nome }))
+        .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
+      const base = completas.filter(
+        (c) =>
+          (!input.empresaId || c.empresaId === input.empresaId) &&
+          (!busca ||
+            semAcento(`${c.cliente ?? ''} ${c.contatoNome ?? ''} ${c.vendedor ?? ''} ${c.resumo ?? ''}`).includes(busca) ||
+            (buscaDig.length >= 4 && `${c.contatoTelefone ?? ''} ${c.canalNumero ?? ''}`.replace(/\D/g, '').includes(buscaDig)))
+      )
+      const opcoesVendedores = [...new Map(base.filter((c) => c.vendedorId).map((c) => [c.vendedorId!, c.vendedor ?? `#${c.vendedorId}`])).entries()]
+        .map(([id, nome]) => ({ id, nome }))
+        .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
+      const doVendedor = base.filter((c) => (!input.userId || c.vendedorId === input.userId) && (!soDe || (c.vendedorId != null && soDe.includes(c.vendedorId))))
+      const totais = {
+        todas: doVendedor.length,
+        registradas: doVendedor.filter((c) => c.onde).length,
+        fora: doVendedor.filter((c) => !c.onde).length,
+      }
+      const lista = doVendedor.filter((c) => (input.filtro === 'registradas' ? !!c.onde : input.filtro === 'fora' ? !c.onde : true))
+      return { totais, opcoesEmpresas, opcoesVendedores, lista: lista.slice(0, 500), cortou: lista.length > 500 }
+    }
+
+// Quem pode mexer numa conversa: superAdmin, ou o vendedor dela.
+async function conversaDaPessoa(sessaoId: string, user: { id: number; superAdmin?: boolean | null }) {
+  const conv = await db.query.beemotikConversas.findFirst({ where: eq(beemotikConversas.sessaoId, sessaoId) })
+  if (!conv) throw new Error('Conversa não encontrada')
+  const dono = conv.userId ?? (conv.canalNumero ? (await db.query.beemotikNumeros.findFirst({ where: eq(beemotikNumeros.numero, conv.canalNumero) }))?.userId ?? null : null)
+  const ids = user.superAdmin ? null : await idsDaPessoa(user.id)
+  if (ids && (!dono || !ids.includes(dono))) throw new Error('Essa conversa não é sua')
+  return { conv, dono, ids }
+}
+
 
 // Tela /admin/beemotik (só superAdmin): segredo, ligar/desligar, número de
 // WhatsApp × vendedor e as conversas que chegaram. Ver lib/beemotik.ts.
@@ -90,94 +180,32 @@ export const beemotikRouter = router({
   // Lista com filtros (João, 2026-12-14): empresa, vendedor, período,
   // situação e busca. Empresa = a do cliente/lead; sem cliente, a do vendedor.
   // Vendedor = quem conversou; sem isso, o dono atual do número.
-  conversas: superAdminProcedure
-    .input(
-      z.object({
-        filtro: z.enum(['todas', 'registradas', 'fora']).default('todas'),
-        empresaId: z.number().nullable().optional(),
-        userId: z.number().nullable().optional(),
-        de: z.string().optional(), // YYYY-MM-DD (dia BR)
-        ate: z.string().optional(),
-        busca: z.string().optional(),
-      })
-    )
-    .query(async ({ input }) => {
-      // Dia BR → UTC (Brasília = UTC-3).
-      const deUtc = input.de ? `${input.de} 03:00:00` : null
-      const ateUtc = input.ate ? new Date(new Date(`${input.ate}T03:00:00Z`).getTime() + 864e5).toISOString().replace('T', ' ').slice(0, 19) : null
-      const conds = [
-        deUtc ? sql`${beemotikConversas.iniciadaEm} >= ${deUtc}` : undefined,
-        ateUtc ? sql`${beemotikConversas.iniciadaEm} < ${ateUtc}` : undefined,
-      ].filter(Boolean)
-      const rows = await db.query.beemotikConversas.findMany({
-        where: conds.length ? and(...(conds as never[])) : undefined,
-        orderBy: desc(beemotikConversas.iniciadaEm),
-        limit: 5000,
-      })
-      const donoNumero = new Map((await db.query.beemotikNumeros.findMany()).map((n) => [n.numero, n.userId]))
-      const vendedorDe = (r: (typeof rows)[number]) => r.userId ?? (r.canalNumero ? donoNumero.get(r.canalNumero) ?? null : null)
-      const uIds = [...new Set(rows.map(vendedorDe).filter((x): x is number => !!x))]
-      const cIds = [...new Set(rows.map((r) => r.clienteId).filter((x): x is number => !!x))]
-      const lIds = [...new Set(rows.map((r) => r.leadId).filter((x): x is number => !!x))]
-      const us = uIds.length ? await db.select({ id: users.id, n: users.name, e: users.empresaId }).from(users).where(inArray(users.id, uIds)) : []
-      const nomesU = new Map(us.map((r) => [r.id, r.n]))
-      const empU = new Map(us.map((r) => [r.id, r.e]))
-      const nomesC = new Map((cIds.length ? await db.select({ id: clientes.id, n: clientes.razaoSocial }).from(clientes).where(inArray(clientes.id, cIds)) : []).map((r) => [r.id, r.n]))
-      const nomesL = new Map((lIds.length ? await db.select({ id: leads.id, n: leads.name }).from(leads).where(inArray(leads.id, lIds)) : []).map((r) => [r.id, r.n]))
-      const todasEmpresas = await db.select({ id: empresas.id, nome: empresas.nome }).from(empresas)
-      const nomeEmp = new Map(todasEmpresas.map((e) => [e.id, e.nome]))
+  conversas: superAdminProcedure.input(entradaConversas).query(({ input }) => listarConversas(input, null)),
 
-      const completas = rows.map((r) => {
-        const vend = vendedorDe(r)
-        const empresaId = r.empresaId ?? (vend ? empU.get(vend) ?? null : null)
-        const onde = r.registroContatoId ? 'card' : r.prospeccaoRegistroId ? 'prospeccao' : r.leadId ? 'lead' : null
-        return {
-          ...r,
-          vendedorId: vend,
-          vendedor: vend ? nomesU.get(vend) ?? null : null,
-          empresaId,
-          empresa: empresaId ? nomeEmp.get(empresaId) ?? null : null,
-          cliente: r.clienteId ? nomesC.get(r.clienteId) ?? null : r.leadId ? nomesL.get(r.leadId) ?? null : null,
-          onde,
-          motivoTexto: r.motivo ? ROTULO_MOTIVO_BEEMOTIK[r.motivo] ?? r.motivo : null,
-        }
-      })
-      const semAcento = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
-      const busca = input.busca?.trim() ? semAcento(input.busca.trim()) : ''
-      const buscaDig = input.busca?.replace(/\D/g, '') ?? ''
-      // Opções dos filtros saem do período inteiro (antes de empresa/vendedor).
-      const opcoesEmpresas = [...new Map(completas.filter((c) => c.empresaId).map((c) => [c.empresaId!, c.empresa ?? `#${c.empresaId}`])).entries()]
-        .map(([id, nome]) => ({ id, nome }))
-        .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
-      const base = completas.filter(
-        (c) =>
-          (!input.empresaId || c.empresaId === input.empresaId) &&
-          (!busca ||
-            semAcento(`${c.cliente ?? ''} ${c.contatoNome ?? ''} ${c.vendedor ?? ''} ${c.resumo ?? ''}`).includes(busca) ||
-            (buscaDig.length >= 4 && `${c.contatoTelefone ?? ''} ${c.canalNumero ?? ''}`.replace(/\D/g, '').includes(buscaDig)))
-      )
-      const opcoesVendedores = [...new Map(base.filter((c) => c.vendedorId).map((c) => [c.vendedorId!, c.vendedor ?? `#${c.vendedorId}`])).entries()]
-        .map(([id, nome]) => ({ id, nome }))
-        .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
-      const doVendedor = base.filter((c) => !input.userId || c.vendedorId === input.userId)
-      const totais = {
-        todas: doVendedor.length,
-        registradas: doVendedor.filter((c) => c.onde).length,
-        fora: doVendedor.filter((c) => !c.onde).length,
-      }
-      const lista = doVendedor.filter((c) => (input.filtro === 'registradas' ? !!c.onde : input.filtro === 'fora' ? !c.onde : true))
-      return { totais, opcoesEmpresas, opcoesVendedores, lista: lista.slice(0, 500), cortou: lista.length > 500 }
-    }),
+  // Tela do vendedor "Meu WhatsApp" (João, 2026-12-14): cada um vê só as
+  // conversas dele e vincula o telefone a cliente da carteira dele.
+  meuResumo: protectedProcedure.query(async ({ ctx }) => {
+    const ids = await idsDaPessoa(ctx.user.id)
+    const nums = await db.query.beemotikNumeros.findMany({ where: inArray(beemotikNumeros.userId, ids) })
+    if (!nums.length) return { temNumero: false, pendentes: 0 }
+    const [{ n }] = await db
+      .select({ n: sql<number>`count(*)` })
+      .from(beemotikConversas)
+      .where(and(eq(beemotikConversas.motivo, 'cliente_nao_encontrado'), or(inArray(beemotikConversas.userId, ids), inArray(beemotikConversas.canalNumero, nums.map((x) => x.numero)))))
+    return { temNumero: true, pendentes: Number(n) }
+  }),
+
+  minhasConversas: protectedProcedure
+    .input(entradaConversas)
+    .query(async ({ ctx, input }) => listarConversas({ ...input, empresaId: null, userId: null }, await idsDaPessoa(ctx.user.id))),
 
   // Telefone que não está em cliente nenhum (João, 2026-12-14): busca o
   // cliente nas empresas do vendedor da conversa e grava o telefone no
   // cadastro dele — daí a conversa (e as próximas desse número) registram.
-  buscarClientes: superAdminProcedure
+  buscarClientes: protectedProcedure
     .input(z.object({ sessaoId: z.string(), termo: z.string().min(2) }))
-    .query(async ({ input }) => {
-      const conv = await db.query.beemotikConversas.findFirst({ where: eq(beemotikConversas.sessaoId, input.sessaoId) })
-      if (!conv) throw new Error('Conversa não encontrada')
-      const dono = conv.userId ?? (conv.canalNumero ? (await db.query.beemotikNumeros.findFirst({ where: eq(beemotikNumeros.numero, conv.canalNumero) }))?.userId ?? null : null)
+    .query(async ({ ctx, input }) => {
+      const { dono, ids } = await conversaDaPessoa(input.sessaoId, ctx.user)
       const empresaIds = dono ? [...new Set((await contasDaPessoa(dono)).map((c) => c.empresaId))] : []
       const t = `%${input.termo.trim()}%`
       const dig = input.termo.replace(/\D/g, '')
@@ -201,6 +229,8 @@ export const beemotikRouter = router({
           and(
             isNull(clientes.deletedAt),
             empresaIds.length ? inArray(clientes.empresaId, empresaIds) : undefined,
+            // Vendedor só vincula a cliente da carteira dele.
+            ids ? inArray(clientes.vendedorAtualId, ids) : undefined,
             or(
               sql`${clientes.razaoSocial} like ${t}`,
               sql`${clientes.codigo} like ${t}`,
@@ -210,16 +240,17 @@ export const beemotikRouter = router({
         )
         .orderBy(clientes.razaoSocial)
         .limit(20)
-      return { soDoVendedor: empresaIds.length > 0, clientes: rows }
+      return { soDoVendedor: empresaIds.length > 0, soCarteira: !!ids, clientes: rows }
     }),
 
-  vincularCliente: superAdminProcedure
+  vincularCliente: protectedProcedure
     .input(z.object({ sessaoId: z.string(), clienteId: z.number() }))
     .mutation(async ({ ctx, input }) => {
-      const conv = await db.query.beemotikConversas.findFirst({ where: eq(beemotikConversas.sessaoId, input.sessaoId) })
-      if (!conv?.contatoTelefone) throw new Error('Essa conversa não tem telefone do cliente')
+      const { conv, ids } = await conversaDaPessoa(input.sessaoId, ctx.user)
+      if (!conv.contatoTelefone) throw new Error('Essa conversa não tem telefone do cliente')
       const cli = await db.query.clientes.findFirst({ where: eq(clientes.id, input.clienteId) })
       if (!cli || cli.deletedAt) throw new Error('Cliente não encontrado')
+      if (ids && (!cli.vendedorAtualId || !ids.includes(cli.vendedorAtualId))) throw new Error('Esse cliente não é da sua carteira')
       const chave = chaveTelefone(conv.contatoTelefone)
       if (!chave) throw new Error('Telefone inválido')
       // "+5547996493773" → "(47) 99649-3773", igual o resto do cadastro.
@@ -238,7 +269,7 @@ export const beemotikRouter = router({
       }
       // Esta e as outras conversas desse telefone que tinham ficado de fora.
       const mesmas = await db.query.beemotikConversas.findMany({
-        where: and(eq(beemotikConversas.contatoTelefone, conv.contatoTelefone), isNotNull(beemotikConversas.motivo)),
+        where: and(eq(beemotikConversas.contatoTelefone, conv.contatoTelefone), isNotNull(beemotikConversas.motivo), ids ? or(inArray(beemotikConversas.userId, ids), eq(beemotikConversas.sessaoId, conv.sessaoId)) : undefined),
         columns: { sessaoId: true },
       })
       for (const m of mesmas) await registrarConversa(m.sessaoId)

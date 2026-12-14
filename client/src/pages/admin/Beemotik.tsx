@@ -216,6 +216,8 @@ function VincularCliente({ sessaoId, telefoneCliente }: { sessaoId: string; tele
       if (r.registrada) toast.success(`${tel} Conversa registrada${r.conversas > 1 ? ` (${r.conversas} conversas desse número)` : ''}.`)
       else toast(`${tel} Ainda não registrou: ${r.motivo ?? 'motivo desconhecido'}`, { icon: '⚠️' })
       utils.beemotik.conversas.invalidate()
+      utils.beemotik.minhasConversas.invalidate()
+      utils.beemotik.meuResumo.invalidate()
     },
     onError: (e) => toast.error(e.message),
   })
@@ -238,7 +240,12 @@ function VincularCliente({ sessaoId, telefoneCliente }: { sessaoId: string; tele
           Buscar cliente
         </Button>
       </form>
-      {data && !data.clientes.length && <p className="text-xs text-dark-500">Nenhum cliente encontrado{data.soDoVendedor ? ' nas empresas desse vendedor' : ''}.</p>}
+      {data && !data.clientes.length && (
+        <p className="text-xs text-dark-500">
+          Nenhum cliente encontrado{data.soCarteira ? ' na sua carteira' : data.soDoVendedor ? ' nas empresas desse vendedor' : ''}.
+          {data.soCarteira ? ' Se o cliente é de outro vendedor ou ainda não tem cadastro, fale com o gestor.' : ''}
+        </p>
+      )}
       {data && data.clientes.length > 0 && (
         <div className="space-y-1 max-w-3xl">
           {data.clientes.map((cl) => (
@@ -266,9 +273,10 @@ function hojeBr() {
   return new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10)
 }
 
-function Conversas() {
+function Conversas({ modo = 'admin' }: { modo?: 'admin' | 'meu' }) {
+  const meu = modo === 'meu'
   const utils = trpc.useUtils()
-  const [filtro, setFiltro] = useState<'todas' | 'registradas' | 'fora'>('todas')
+  const [filtro, setFiltro] = useState<'todas' | 'registradas' | 'fora'>(meu ? 'fora' : 'todas')
   const [empresaId, setEmpresaId] = useState('')
   const [userId, setUserId] = useState('')
   const [de, setDe] = useState(() => hojeBr().slice(0, 8) + '01')
@@ -276,10 +284,10 @@ function Conversas() {
   const [busca, setBusca] = useState('')
   const [buscaFeita, setBuscaFeita] = useState('')
   const [aberta, setAberta] = useState<string | null>(null)
-  const { data, isLoading, isFetching } = trpc.beemotik.conversas.useQuery(
-    { filtro, empresaId: empresaId ? Number(empresaId) : null, userId: userId ? Number(userId) : null, de: de || undefined, ate: ate || undefined, busca: buscaFeita || undefined },
-    { placeholderData: (anterior) => anterior }
-  )
+  const entrada = { filtro, empresaId: empresaId ? Number(empresaId) : null, userId: userId ? Number(userId) : null, de: de || undefined, ate: ate || undefined, busca: buscaFeita || undefined }
+  const qAdmin = trpc.beemotik.conversas.useQuery(entrada, { placeholderData: (anterior) => anterior, enabled: !meu })
+  const qMeu = trpc.beemotik.minhasConversas.useQuery(entrada, { placeholderData: (anterior) => anterior, enabled: meu })
+  const { data, isLoading, isFetching } = meu ? qMeu : qAdmin
   const tentar = trpc.beemotik.tentarDeNovo.useMutation({
     onSuccess: (r) => {
       toast.success(`${r.tentadas} tentada(s) · ${r.aindaFora} ainda de fora`)
@@ -295,20 +303,20 @@ function Conversas() {
     setAte(hojeBr())
     setBusca('')
     setBuscaFeita('')
-    setFiltro('todas')
+    setFiltro(meu ? 'fora' : 'todas')
   }
 
   return (
     <div className="bg-dark-800 border border-dark-600 rounded-2xl p-5 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-dark-100">Conversas que chegaram</h2>
-        <Button size="sm" variant="secondary" loading={tentar.isPending} onClick={() => tentar.mutate({})}>
+        <h2 className="text-sm font-semibold text-dark-100">{meu ? 'Minhas conversas' : 'Conversas que chegaram'}</h2>
+        {!meu && <Button size="sm" variant="secondary" loading={tentar.isPending} onClick={() => tentar.mutate({})}>
           <RefreshCw size={14} className="mr-1" /> Tentar de novo as de fora
-        </Button>
+        </Button>}
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-6 gap-2 items-end">
-        <Select
+        {!meu && <><Select
           label="Empresa"
           options={[{ value: '', label: 'Todas' }, ...(data?.opcoesEmpresas ?? []).map((e) => ({ value: String(e.id), label: e.nome }))]}
           value={empresaId}
@@ -322,7 +330,7 @@ function Conversas() {
           options={[{ value: '', label: 'Todos' }, ...(data?.opcoesVendedores ?? []).map((v) => ({ value: String(v.id), label: v.nome }))]}
           value={userId}
           onChange={(e) => setUserId(e.target.value)}
-        />
+        /></>}
         <Input label="De" type="date" value={de} onChange={(e) => setDe(e.target.value)} />
         <Input label="Até" type="date" value={ate} onChange={(e) => setAte(e.target.value)} />
         <form
@@ -400,7 +408,7 @@ function Conversas() {
                     <tr className="bg-dark-900/60">
                       <td colSpan={5} className="p-3 text-sm text-dark-200 whitespace-pre-wrap">
                         {c.resumo ? `Resumo da Beemotik: ${c.resumo}` : 'O resumo chega quando a conversa terminar (8h sem mensagem).'}
-                        {!c.onde && (
+                        {!meu && !c.onde && (
                           <div className="mt-2">
                             <Button size="sm" variant="secondary" loading={tentar.isPending} onClick={() => tentar.mutate({ sessaoId: c.sessaoId })}>
                               Tentar registrar esta
@@ -439,6 +447,30 @@ export default function Beemotik() {
       <Configuracao />
       <Numeros />
       <Conversas />
+    </div>
+  )
+}
+
+// Tela do vendedor (João, 2026-12-14): cada um vê as próprias conversas e
+// vincula o telefone desconhecido a um cliente da carteira dele.
+export function MeuWhatsapp() {
+  const { data } = trpc.beemotik.meuResumo.useQuery()
+  return (
+    <div className="space-y-5 max-w-6xl">
+      <div>
+        <h1 className="text-xl font-bold text-dark-50 flex items-center gap-2">
+          <Smartphone size={20} /> Meu WhatsApp
+        </h1>
+        <p className="text-sm text-dark-400">
+          Suas conversas de WhatsApp que a Beemotik leu. Cada uma conta como contato no card do cliente, sozinha. Quando o telefone não está em nenhum cliente seu, ela fica em
+          <b> Ficaram de fora</b>: clique na conversa, busque o cliente e clique em <b>Vincular</b> — o telefone entra no cadastro e as próximas conversas já contam sozinhas.
+        </p>
+      </div>
+      {data && !data.temNumero ? (
+        <p className="text-sm text-amber-300">Seu número de WhatsApp ainda não foi ligado ao seu usuário. Fale com o gestor.</p>
+      ) : (
+        <Conversas modo="meu" />
+      )}
     </div>
   )
 }

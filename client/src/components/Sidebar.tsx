@@ -356,6 +356,8 @@ export const EXTRAS_CATALOGO: { to: string; label: string }[] = [
   { to: '/admin/leads-regioes', label: 'Regiões de Leads' },
   { to: '/admin/automacoes', label: 'Automações' },
   { to: '/admin/whatsapp-captura', label: 'WhatsApp → leads' },
+  { to: '/admin/beemotik', label: 'WhatsApp (Beemotik)' },
+  { to: '/meu-whatsapp', label: 'Meu WhatsApp' },
   { to: '/admin/sidebar-grupos', label: 'Grupos da Sidebar' },
   { to: '/admin/piloto-financeiro', label: 'Piloto do financeiro' },
   { to: '/painel-financeiro', label: 'Painel Financeiro' },
@@ -578,6 +580,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
   // aba de relatório liberada (ver filtro de VENDOR_LINKS abaixo).
   const { data: piloto } = trpc.pilotoFinanceiro.eu.useQuery(undefined, { enabled: !!user, staleTime: 60_000 })
   const { data: motivosPerda } = trpc.motivosPerda.meuAcesso.useQuery(undefined, { enabled: user?.role === 'admin', staleTime: 2 * 60_000 })
+  const { data: meuWhatsapp } = trpc.beemotik.meuResumo.useQuery(undefined, { enabled: !!user, staleTime: 2 * 60_000 })
   const { data: minhasFeatures } = trpc.permissoes.minhasPermissoes.useQuery(undefined, {
     enabled: !!user && (user.role === 'vendor' || (user.role === 'admin' && !user.superAdmin)),
   })
@@ -646,6 +649,12 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
     { to: '/admin/automacoes', label: 'Automações', icon: Zap, visivel: !!user?.superAdmin },
     { to: '/admin/whatsapp-captura', label: 'WhatsApp → leads', icon: Smartphone, visivel: !!user?.superAdmin },
     // Beemotik (2026-12-14): conversas de WhatsApp lidas por eles viram contato confirmado.
+    {
+      to: '/meu-whatsapp',
+      label: meuWhatsapp?.pendentes ? `Meu WhatsApp (${meuWhatsapp.pendentes})` : 'Meu WhatsApp',
+      icon: MessageCircle,
+      visivel: !!meuWhatsapp?.temNumero,
+    },
     { to: '/admin/beemotik', label: 'WhatsApp (Beemotik)', icon: Smartphone, visivel: !!user?.superAdmin },
     { to: '/admin/sidebar-grupos', label: 'Grupos da Sidebar', icon: Layers, visivel: !!user?.superAdmin },
     { to: '/admin/piloto-financeiro', label: 'Piloto do financeiro', icon: FlaskConical, visivel: !!user?.superAdmin },
