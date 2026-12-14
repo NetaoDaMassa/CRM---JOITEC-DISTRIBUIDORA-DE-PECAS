@@ -25,6 +25,8 @@ export function textoVaga(v: { andar: number; posicao: number; portaPallet: { co
 
 // Código curto da localização: A-1-01-P1 (porta-palete, andar, vaga, palete).
 export function codigoLocal(v: { andar: number; posicao: number; portaPallet: { codigo: string } }, pallet?: number | null): string {
+  // Porta-pallet do SAP (Joitec): PP01-01-01 = porta-pallet, posição, altura.
+  if (/^PP\d+$/.test(v.portaPallet.codigo)) return `${v.portaPallet.codigo}-${String(v.posicao).padStart(2, '0')}-${String(v.andar).padStart(2, '0')}${pallet ? `-P${pallet}` : ''}`
   return `${v.portaPallet.codigo}-${v.andar}-${String(v.posicao).padStart(2, '0')}${pallet ? `-P${pallet}` : ''}`
 }
 

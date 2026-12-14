@@ -13,6 +13,7 @@ import { sincronizarClientesNovosSap } from './sapClientes.js'
 import { verificarCadastrosAprovadosNoSap } from '../router/cadastrosClientes.js'
 import { verificarVendedoresNovosSap } from './sapVendedoresNovos.js'
 import { sincronizarEstoqueSap } from './sapEstoque.js'
+import { sincronizarEnderecosTodas } from './sapEnderecosEstoque.js'
 import { sincronizarCatalogoSap } from './sapCatalogo.js'
 import { sincronizarNfRapida } from './sapNfRapida.js'
 import { sincronizarNfOrdensOdin } from './sapNfOrdensOdin.js'
@@ -187,6 +188,13 @@ export async function rodarEstoqueSap(): Promise<void> {
   try {
     const r = await sincronizarEstoqueSap()
     if (r.itensEstoque !== null) console.log(`[sap-estoque] estoque: ${r.itensEstoque} item(ns) em Revenda, ${r.entradas} entrada(s) recentes`)
+    // Almoxarifado de peças: vagas PPnn iguais aos endereços do SAP.
+    try {
+      const e = await sincronizarEnderecosTodas()
+      if (e.length) console.log(`[sap-estoque] endereços: ${e.join('; ')}`)
+    } catch (err) {
+      console.error('[sap-estoque] endereços:', err instanceof Error ? err.message : err)
+    }
     if (r.historico) console.log(`[sap-estoque] histórico ${r.historico.de} a ${r.historico.ate}: ${r.historico.vendas} venda(s), ${r.historico.entradas} entrada(s)`)
   } catch (err) {
     console.error('[sap-estoque] erro:', err instanceof Error ? err.message : err)

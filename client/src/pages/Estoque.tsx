@@ -340,6 +340,8 @@ export function cabeNoPalete(v: Vaga, i: number, porte: Porte, ignorar?: number)
 }
 // Código curto: A-1-01-P1 (porta-palete, andar, vaga, palete).
 export function codigoLocal(rack: string, andar: number, vaga: number, pallet?: number | null) {
+  // Porta-pallet do SAP (Joitec): PP01-01-01 = porta-pallet, posição, altura.
+  if (/^PP\d+$/.test(rack)) return `${rack}-${String(vaga).padStart(2, '0')}-${String(andar).padStart(2, '0')}${pallet ? `-P${pallet}` : ''}`
   return `${rack}-${andar}-${String(vaga).padStart(2, '0')}${pallet ? `-P${pallet}` : ''}`
 }
 // "P1: 3 itens · P2: livre" — o que tem em cada palete.
