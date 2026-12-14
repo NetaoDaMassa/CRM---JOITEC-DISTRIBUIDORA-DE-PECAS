@@ -85,25 +85,86 @@ export const beemotikRouter = router({
     return { ok: true }
   }),
 
+  // Lista com filtros (João, 2026-12-14): empresa, vendedor, período,
+  // situação e busca. Empresa = a do cliente/lead; sem cliente, a do vendedor.
+  // Vendedor = quem conversou; sem isso, o dono atual do número.
   conversas: superAdminProcedure
-    .input(z.object({ filtro: z.enum(['todas', 'registradas', 'fora']).default('todas') }))
+    .input(
+      z.object({
+        filtro: z.enum(['todas', 'registradas', 'fora']).default('todas'),
+        empresaId: z.number().nullable().optional(),
+        userId: z.number().nullable().optional(),
+        de: z.string().optional(), // YYYY-MM-DD (dia BR)
+        ate: z.string().optional(),
+        busca: z.string().optional(),
+      })
+    )
     .query(async ({ input }) => {
-      const registrada = or(isNotNull(beemotikConversas.registroContatoId), isNotNull(beemotikConversas.prospeccaoRegistroId), isNotNull(beemotikConversas.leadId))
-      const where = input.filtro === 'registradas' ? registrada : input.filtro === 'fora' ? and(isNull(beemotikConversas.registroContatoId), isNull(beemotikConversas.prospeccaoRegistroId), isNull(beemotikConversas.leadId)) : undefined
-      const rows = await db.query.beemotikConversas.findMany({ where, orderBy: desc(beemotikConversas.iniciadaEm), limit: 300 })
-      const uIds = [...new Set(rows.map((r) => r.userId).filter((x): x is number => !!x))]
+      // Dia BR → UTC (Brasília = UTC-3).
+      const deUtc = input.de ? `${input.de} 03:00:00` : null
+      const ateUtc = input.ate ? new Date(new Date(`${input.ate}T03:00:00Z`).getTime() + 864e5).toISOString().replace('T', ' ').slice(0, 19) : null
+      const conds = [
+        deUtc ? sql`${beemotikConversas.iniciadaEm} >= ${deUtc}` : undefined,
+        ateUtc ? sql`${beemotikConversas.iniciadaEm} < ${ateUtc}` : undefined,
+      ].filter(Boolean)
+      const rows = await db.query.beemotikConversas.findMany({
+        where: conds.length ? and(...(conds as never[])) : undefined,
+        orderBy: desc(beemotikConversas.iniciadaEm),
+        limit: 5000,
+      })
+      const donoNumero = new Map((await db.query.beemotikNumeros.findMany()).map((n) => [n.numero, n.userId]))
+      const vendedorDe = (r: (typeof rows)[number]) => r.userId ?? (r.canalNumero ? donoNumero.get(r.canalNumero) ?? null : null)
+      const uIds = [...new Set(rows.map(vendedorDe).filter((x): x is number => !!x))]
       const cIds = [...new Set(rows.map((r) => r.clienteId).filter((x): x is number => !!x))]
       const lIds = [...new Set(rows.map((r) => r.leadId).filter((x): x is number => !!x))]
-      const nomesU = new Map((uIds.length ? await db.select({ id: users.id, n: users.name }).from(users).where(inArray(users.id, uIds)) : []).map((r) => [r.id, r.n]))
+      const us = uIds.length ? await db.select({ id: users.id, n: users.name, e: users.empresaId }).from(users).where(inArray(users.id, uIds)) : []
+      const nomesU = new Map(us.map((r) => [r.id, r.n]))
+      const empU = new Map(us.map((r) => [r.id, r.e]))
       const nomesC = new Map((cIds.length ? await db.select({ id: clientes.id, n: clientes.razaoSocial }).from(clientes).where(inArray(clientes.id, cIds)) : []).map((r) => [r.id, r.n]))
       const nomesL = new Map((lIds.length ? await db.select({ id: leads.id, n: leads.name }).from(leads).where(inArray(leads.id, lIds)) : []).map((r) => [r.id, r.n]))
-      return rows.map((r) => ({
-        ...r,
-        vendedor: r.userId ? nomesU.get(r.userId) ?? null : null,
-        cliente: r.clienteId ? nomesC.get(r.clienteId) ?? null : r.leadId ? nomesL.get(r.leadId) ?? null : null,
-        onde: r.registroContatoId ? 'card' : r.prospeccaoRegistroId ? 'prospeccao' : r.leadId ? 'lead' : null,
-        motivoTexto: r.motivo ? ROTULO_MOTIVO_BEEMOTIK[r.motivo] ?? r.motivo : null,
-      }))
+      const todasEmpresas = await db.select({ id: empresas.id, nome: empresas.nome }).from(empresas)
+      const nomeEmp = new Map(todasEmpresas.map((e) => [e.id, e.nome]))
+
+      const completas = rows.map((r) => {
+        const vend = vendedorDe(r)
+        const empresaId = r.empresaId ?? (vend ? empU.get(vend) ?? null : null)
+        const onde = r.registroContatoId ? 'card' : r.prospeccaoRegistroId ? 'prospeccao' : r.leadId ? 'lead' : null
+        return {
+          ...r,
+          vendedorId: vend,
+          vendedor: vend ? nomesU.get(vend) ?? null : null,
+          empresaId,
+          empresa: empresaId ? nomeEmp.get(empresaId) ?? null : null,
+          cliente: r.clienteId ? nomesC.get(r.clienteId) ?? null : r.leadId ? nomesL.get(r.leadId) ?? null : null,
+          onde,
+          motivoTexto: r.motivo ? ROTULO_MOTIVO_BEEMOTIK[r.motivo] ?? r.motivo : null,
+        }
+      })
+      const semAcento = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+      const busca = input.busca?.trim() ? semAcento(input.busca.trim()) : ''
+      const buscaDig = input.busca?.replace(/\D/g, '') ?? ''
+      // Opções dos filtros saem do período inteiro (antes de empresa/vendedor).
+      const opcoesEmpresas = [...new Map(completas.filter((c) => c.empresaId).map((c) => [c.empresaId!, c.empresa ?? `#${c.empresaId}`])).entries()]
+        .map(([id, nome]) => ({ id, nome }))
+        .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
+      const base = completas.filter(
+        (c) =>
+          (!input.empresaId || c.empresaId === input.empresaId) &&
+          (!busca ||
+            semAcento(`${c.cliente ?? ''} ${c.contatoNome ?? ''} ${c.vendedor ?? ''} ${c.resumo ?? ''}`).includes(busca) ||
+            (buscaDig.length >= 4 && `${c.contatoTelefone ?? ''} ${c.canalNumero ?? ''}`.replace(/\D/g, '').includes(buscaDig)))
+      )
+      const opcoesVendedores = [...new Map(base.filter((c) => c.vendedorId).map((c) => [c.vendedorId!, c.vendedor ?? `#${c.vendedorId}`])).entries()]
+        .map(([id, nome]) => ({ id, nome }))
+        .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
+      const doVendedor = base.filter((c) => !input.userId || c.vendedorId === input.userId)
+      const totais = {
+        todas: doVendedor.length,
+        registradas: doVendedor.filter((c) => c.onde).length,
+        fora: doVendedor.filter((c) => !c.onde).length,
+      }
+      const lista = doVendedor.filter((c) => (input.filtro === 'registradas' ? !!c.onde : input.filtro === 'fora' ? !c.onde : true))
+      return { totais, opcoesEmpresas, opcoesVendedores, lista: lista.slice(0, 500), cortou: lista.length > 500 }
     }),
 
   // Tenta de novo as que ficaram de fora (ex.: depois de ligar a integração

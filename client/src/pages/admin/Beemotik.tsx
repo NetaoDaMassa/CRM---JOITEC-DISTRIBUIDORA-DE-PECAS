@@ -104,6 +104,8 @@ function Numeros() {
     onError: (e) => toast.error(e.message),
   })
   const [novo, setNovo] = useState({ numero: '', userId: '' })
+  const [filtroNum, setFiltroNum] = useState('')
+  const [soSemVendedor, setSoSemVendedor] = useState(false)
   if (!data) return <div className="h-32 rounded-2xl bg-dark-800 animate-pulse" />
   const opcoes = [{ value: '', label: '— sem vendedor —' }, ...data.usuarios.map((u) => ({ value: String(u.id), label: `${u.name} · ${u.empresa}` }))]
 
@@ -113,6 +115,15 @@ function Numeros() {
       <p className="text-xs text-dark-500">
         É assim que o CRM sabe quem conversou. Os números aparecem aqui sozinhos quando chega a primeira conversa; dá pra cadastrar antes também.
       </p>
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="w-72">
+          <Input placeholder="Filtrar por número, vendedor ou empresa" value={filtroNum} onChange={(e) => setFiltroNum(e.target.value)} />
+        </div>
+        <label className="flex items-center gap-2 text-sm text-dark-300">
+          <input type="checkbox" checked={soSemVendedor} onChange={(e) => setSoSemVendedor(e.target.checked)} />
+          Só os sem vendedor ({data.numeros.filter((n) => !n.userId).length})
+        </label>
+      </div>
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
@@ -124,7 +135,16 @@ function Numeros() {
             </tr>
           </thead>
           <tbody>
-            {data.numeros.map((n) => (
+            {data.numeros
+              .filter((n) => !soSemVendedor || !n.userId)
+              .filter((n) => {
+                const t = filtroNum.trim().toLowerCase()
+                if (!t) return true
+                const u = data.usuarios.find((x) => x.id === n.userId)
+                const dig = t.replace(/\D/g, '')
+                return (dig.length >= 3 && n.numero.includes(dig)) || `${u?.name ?? ''} ${u?.empresa ?? ''}`.toLowerCase().includes(t)
+              })
+              .map((n) => (
               <tr key={n.numero} className="border-t border-dark-700/70">
                 <td className="py-1.5 pr-3 font-mono">
                   {telefone(n.numero)}
@@ -185,11 +205,24 @@ const ONDE: Record<string, { label: string; classe: string }> = {
   lead: { label: 'Lead', classe: 'text-sky-300' },
 }
 
+function hojeBr() {
+  return new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10)
+}
+
 function Conversas() {
   const utils = trpc.useUtils()
   const [filtro, setFiltro] = useState<'todas' | 'registradas' | 'fora'>('todas')
+  const [empresaId, setEmpresaId] = useState('')
+  const [userId, setUserId] = useState('')
+  const [de, setDe] = useState(() => hojeBr().slice(0, 8) + '01')
+  const [ate, setAte] = useState(hojeBr)
+  const [busca, setBusca] = useState('')
+  const [buscaFeita, setBuscaFeita] = useState('')
   const [aberta, setAberta] = useState<string | null>(null)
-  const { data, isLoading } = trpc.beemotik.conversas.useQuery({ filtro })
+  const { data, isLoading, isFetching } = trpc.beemotik.conversas.useQuery(
+    { filtro, empresaId: empresaId ? Number(empresaId) : null, userId: userId ? Number(userId) : null, de: de || undefined, ate: ate || undefined, busca: buscaFeita || undefined },
+    { placeholderData: (anterior) => anterior }
+  )
   const tentar = trpc.beemotik.tentarDeNovo.useMutation({
     onSuccess: (r) => {
       toast.success(`${r.tentadas} tentada(s) · ${r.aindaFora} ainda de fora`)
@@ -197,29 +230,78 @@ function Conversas() {
     },
     onError: (e) => toast.error(e.message),
   })
+  const lista = data?.lista ?? []
+  const limpar = () => {
+    setEmpresaId('')
+    setUserId('')
+    setDe(hojeBr().slice(0, 8) + '01')
+    setAte(hojeBr())
+    setBusca('')
+    setBuscaFeita('')
+    setFiltro('todas')
+  }
 
   return (
     <div className="bg-dark-800 border border-dark-600 rounded-2xl p-5 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold text-dark-100">Conversas que chegaram</h2>
-        <div className="flex items-center gap-2">
-          {(['todas', 'registradas', 'fora'] as const).map((f) => (
-            <button
-              key={f}
-              onClick={() => setFiltro(f)}
-              className={`text-xs px-2.5 py-1 rounded-full border ${filtro === f ? 'border-gold-500 text-gold-300' : 'border-dark-600 text-dark-400'}`}
-            >
-              {f === 'todas' ? 'Todas' : f === 'registradas' ? 'Registradas' : 'Ficaram de fora'}
-            </button>
-          ))}
-          <Button size="sm" variant="secondary" loading={tentar.isPending} onClick={() => tentar.mutate({})}>
-            <RefreshCw size={14} className="mr-1" /> Tentar de novo as de fora
-          </Button>
-        </div>
+        <Button size="sm" variant="secondary" loading={tentar.isPending} onClick={() => tentar.mutate({})}>
+          <RefreshCw size={14} className="mr-1" /> Tentar de novo as de fora
+        </Button>
       </div>
+
+      <div className="grid grid-cols-2 md:grid-cols-6 gap-2 items-end">
+        <Select
+          label="Empresa"
+          options={[{ value: '', label: 'Todas' }, ...(data?.opcoesEmpresas ?? []).map((e) => ({ value: String(e.id), label: e.nome }))]}
+          value={empresaId}
+          onChange={(e) => {
+            setEmpresaId(e.target.value)
+            setUserId('')
+          }}
+        />
+        <Select
+          label="Vendedor"
+          options={[{ value: '', label: 'Todos' }, ...(data?.opcoesVendedores ?? []).map((v) => ({ value: String(v.id), label: v.nome }))]}
+          value={userId}
+          onChange={(e) => setUserId(e.target.value)}
+        />
+        <Input label="De" type="date" value={de} onChange={(e) => setDe(e.target.value)} />
+        <Input label="Até" type="date" value={ate} onChange={(e) => setAte(e.target.value)} />
+        <form
+          className="col-span-2 flex gap-2 items-end"
+          onSubmit={(e) => {
+            e.preventDefault()
+            setBuscaFeita(busca)
+          }}
+        >
+          <Input label="Buscar" placeholder="cliente, telefone ou palavra do resumo" value={busca} onChange={(e) => setBusca(e.target.value)} />
+          <Button size="sm" type="submit" variant="secondary">
+            Buscar
+          </Button>
+        </form>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        {(['todas', 'registradas', 'fora'] as const).map((f) => (
+          <button
+            key={f}
+            onClick={() => setFiltro(f)}
+            className={`text-xs px-3 py-1 rounded-full border ${filtro === f ? 'border-gold-500 text-gold-300' : 'border-dark-600 text-dark-400'}`}
+          >
+            {f === 'todas' ? 'Todas' : f === 'registradas' ? 'Registradas' : 'Ficaram de fora'}
+            {data && <span className="ml-1 font-semibold">{data.totais[f]}</span>}
+          </button>
+        ))}
+        <button onClick={limpar} className="text-xs text-dark-400 hover:text-dark-200 underline ml-1">
+          Limpar filtros
+        </button>
+        {isFetching && <span className="text-xs text-dark-500">atualizando…</span>}
+      </div>
+
       {isLoading && <div className="h-24 rounded-xl bg-dark-900 animate-pulse" />}
-      {data && !data.length && <p className="text-sm text-dark-400">Nenhuma conversa ainda. Elas aparecem aqui assim que a Beemotik começar a mandar.</p>}
-      {data && data.length > 0 && (
+      {data && !lista.length && <p className="text-sm text-dark-400">Nenhuma conversa com esses filtros.</p>}
+      {lista.length > 0 && (
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
@@ -232,11 +314,14 @@ function Conversas() {
               </tr>
             </thead>
             <tbody>
-              {data.map((c) => (
+              {lista.map((c) => (
                 <Fragment key={c.sessaoId}>
                   <tr className="border-t border-dark-700/70 cursor-pointer hover:bg-dark-700/30" onClick={() => setAberta(aberta === c.sessaoId ? null : c.sessaoId)}>
                     <td className="py-1.5 pr-3 whitespace-nowrap">{dataHoraBr(c.iniciadaEm)}</td>
-                    <td className="py-1.5 pr-3">{c.vendedor ?? <span className="text-dark-500">{telefone(c.canalNumero)}</span>}</td>
+                    <td className="py-1.5 pr-3">
+                      {c.vendedor ?? <span className="text-dark-500">{telefone(c.canalNumero)}</span>}
+                      {c.empresa && <span className="block text-xs text-dark-500">{c.empresa}</span>}
+                    </td>
                     <td className="py-1.5 pr-3">
                       {c.cliente ?? c.contatoNome ?? '—'}
                       <span className="block text-xs text-dark-500">{telefone(c.contatoTelefone)}</span>
@@ -272,6 +357,7 @@ function Conversas() {
               ))}
             </tbody>
           </table>
+          {data?.cortou && <p className="text-xs text-dark-500 mt-2">Mostrando as 500 mais recentes — use os filtros pra achar as outras.</p>}
         </div>
       )}
     </div>
