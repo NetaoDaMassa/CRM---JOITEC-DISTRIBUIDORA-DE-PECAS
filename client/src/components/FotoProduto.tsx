@@ -128,6 +128,9 @@ function VisualizadorFoto({
     utils.cotacoesCrm.catalogo.invalidate();
     utils.expedicao.detalhe.invalidate();
     utils.historicoSap.cotacoesDoCliente.invalidate();
+    utils.estoque.listarRacks.invalidate();
+    utils.estoque.listarMaquinas.invalidate();
+    utils.estoque.pecasSap.invalidate();
   };
 
   const enviar = async (arquivo: File) => {

@@ -15,7 +15,8 @@ import toast from 'react-hot-toast'
 import { Search, Move, RotateCw, Save, X, Crosshair, Maximize2 } from 'lucide-react'
 import { trpc } from '../../lib/trpc'
 import Button from '../../components/ui/Button'
-import { ModalVaga, fichaMaquina, indicePallet, ocupacaoVaga, resumoPallets, reservada, situacaoVaga, vagaCheia, type MaquinaNaVaga, type Rack, type Vaga } from '../Estoque'
+import { FotoProduto } from '../../components/FotoProduto'
+import { ModalVaga, tituloVaga, codigoFotoModelo, fichaMaquina, indicePallet, ocupacaoVaga, resumoPallets, reservada, situacaoVaga, vagaCheia, type MaquinaNaVaga, type Rack, type Vaga } from '../Estoque'
 
 // Medidas em metros (aproximadas — é pra visualizar, não pra projeto).
 const LARG_VAGA = 1.4 // uma vaga = 2 unidades (2 máquinas pequenas lado a lado)
@@ -653,8 +654,7 @@ export default function Estoque3D() {
           <div className="absolute right-3 top-3 w-80 max-w-[calc(100%-1.5rem)] max-h-[calc(100%-1.5rem)] overflow-y-auto rounded-xl border border-dark-600 bg-dark-900/95 p-4 text-sm shadow-xl">
             <div className="flex items-start justify-between gap-2 mb-2">
               <p className="font-semibold text-dark-50">
-                {rackSel.codigo}
-                {vagaSel && ` · Andar ${vagaSel.andar} · Vaga ${vagaSel.posicao}`}
+                {vagaSel ? tituloVaga(rackSel.codigo, vagaSel.andar, vagaSel.posicao) : rackSel.codigo}
               </p>
               <button onClick={() => setSelecao(null)} className="text-dark-400 hover:text-dark-100">
                 <X size={16} />
@@ -669,7 +669,9 @@ export default function Estoque3D() {
                   {vagaSel.maquinas.map((m) => {
                     const dias = diasNoEstoque(m)
                     return (
-                      <div key={m.id} className={`rounded-lg border p-2 ${selecao.tipo === 'maquina' && selecao.maquinaId === m.id ? 'border-gold-500' : 'border-dark-600'}`}>
+                      <div key={m.id} className={`flex gap-2 rounded-lg border p-2 ${selecao.tipo === 'maquina' && selecao.maquinaId === m.id ? 'border-gold-500' : 'border-dark-600'}`}>
+                        <FotoProduto codigo={pecas ? m.numeroSerie : codigoFotoModelo(m.modelo)} nome={m.modelo || m.numeroSerie} foto={m.foto ?? null} tamanho="h-14 w-14" />
+                        <div className="min-w-0 flex-1">
                         <p className="font-medium text-dark-100">{m.numeroSerie}</p>
                         <p className="text-xs text-dark-400">{fichaMaquina(m) || '—'}</p>
                         <p className="text-xs text-dark-500">
@@ -683,6 +685,7 @@ export default function Estoque3D() {
                           </p>
                         )}
                       </div>
+                        </div>
                     )
                   })}
                 </div>

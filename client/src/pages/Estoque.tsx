@@ -10,6 +10,7 @@ import { Input } from '../components/ui/Input'
 import { Badge } from '../components/ui/Badge'
 import { formatDateTime } from '../lib/utils'
 import { AbaCatalogoItens, AbaPecas, ModalVagaPecas } from './estoque/Pecas'
+import { FotoProduto } from '../components/FotoProduto'
 
 // three.js é pesado (~600 KB): só baixa quando alguém abre a aba Visão 3D.
 const Estoque3D = lazy(() => import('./estoque/Estoque3D'))
@@ -142,6 +143,8 @@ function AbaMaquinas() {
         <div className="space-y-2">
           {(maquinas ?? []).map((m) => (
             <div key={m.id} className="flex items-center justify-between p-3 rounded-lg border border-dark-600 bg-dark-800 text-sm">
+              <div className="flex items-start gap-3 min-w-0">
+              <FotoProduto codigo={codigoFotoModelo(m.modelo)} nome={m.modelo || m.numeroSerie} foto={m.foto ?? null} tamanho="h-10 w-10" />
               <div>
                 <span className="text-dark-100 font-medium">{m.numeroSerie}</span>
                 <span className="text-dark-500 ml-2">{m.modelo}</span>
@@ -154,6 +157,7 @@ function AbaMaquinas() {
                     <MapPin size={11} /> <b className="text-dark-300">{m.local}</b> · Porta-palete {m.vaga.portaPallet.codigo} · Andar {m.vaga.andar} · Vaga {String(m.vaga.posicao).padStart(2, '0')}{m.pallet ? ` · Palete ${String(m.pallet).padStart(2, '0')}` : ' · vaga inteira'}
                   </span>
                 )}
+              </div>
               </div>
               <div className="flex items-center gap-2">
                 <Badge className={STATUS_COLORS[m.status]}>{STATUS_LABELS[m.status]}</Badge>
@@ -291,6 +295,8 @@ export type MaquinaNaVaga = {
   pallet?: number | null; porPallet?: number
   // Peças (Joitec/Odin Tubos): numeroSerie = código do item, modelo = descrição.
   quantidade?: number | null; observacoes?: string | null
+  // Foto do item (Joitec/Tubos) ou do modelo da máquina (Odin, fichas da proposta).
+  foto?: string | null
   ordem: { id: number; stage: string; status: string; cliente: { razaoSocial: string } | null } | null
 }
 export type Vaga = { id: number; andar: number; posicao: number; capacidade: number; maquinas: MaquinaNaVaga[] }
@@ -339,6 +345,17 @@ export function cabeNoPalete(v: Vaga, i: number, porte: Porte, ignorar?: number)
   return porte === 'medio' ? nele.length === 0 : nele.every((m) => m.porte === 'pequeno')
 }
 // Código curto: A-1-01-P1 (porta-palete, andar, vaga, palete).
+// Chave da foto do MODELO de máquina (Odin) em item_fotos — igual ao servidor.
+export const codigoFotoModelo = (modelo: string | null | undefined) => {
+  const m = (modelo ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+  return m ? `MODELO-${m}` : null
+}
+
+// Título da vaga: porta-pallet do SAP (PP01) no formato do SAP, o resto como sempre.
+export function tituloVaga(rack: string, andar: number, vaga: number) {
+  return /^PP\d+$/.test(rack) ? codigoLocal(rack, andar, vaga) : `${rack} · Andar ${andar} · Vaga ${vaga}`
+}
+
 export function codigoLocal(rack: string, andar: number, vaga: number, pallet?: number | null) {
   // Porta-pallet do SAP (Joitec): PP01-01-01 = porta-pallet, posição, altura.
   if (/^PP\d+$/.test(rack)) return `${rack}-${String(vaga).padStart(2, '0')}-${String(andar).padStart(2, '0')}${pallet ? `-P${pallet}` : ''}`
@@ -417,7 +434,8 @@ function ModalVagaMaquinas({ vaga, rackCodigo, onClose }: { vaga: Vaga; rackCodi
 
   const linhaProduto = (m: MaquinaNaVaga, n: number) => (
     <div key={m.id} className="flex items-start justify-between gap-2 rounded-lg border border-dark-600 bg-dark-800/60 p-2 text-sm">
-      <div className="min-w-0">
+      <FotoProduto codigo={codigoFotoModelo(m.modelo)} nome={m.modelo || m.numeroSerie} foto={m.foto ?? null} tamanho="h-12 w-12" />
+      <div className="min-w-0 flex-1">
         <p className="text-[11px] text-dark-500">Item {n} · {PORTE_CURTO[m.porte] ?? m.porte}</p>
         <p className="font-medium text-dark-100 truncate">{m.modelo || '—'}</p>
         <p className="text-xs text-dark-400">Série: {m.numeroSerie}</p>

@@ -13,7 +13,8 @@ import { protectedProcedure, router, temFeature } from './_base.js'
 export async function podeTrocarFotoProduto(user: { id: number; role: string; superAdmin?: boolean | null }): Promise<boolean> {
   if (user.superAdmin) return true
   if (user.role !== 'admin') return false
-  return (await temFeature(user.id, 'cotacoes')) || (await temFeature(user.id, 'controle_estoque'))
+  // estoque_odin: quem usa o Almoxarifado põe a foto do item/modelo (2026-12-14).
+  return (await temFeature(user.id, 'cotacoes')) || (await temFeature(user.id, 'controle_estoque')) || (await temFeature(user.id, 'estoque_odin'))
 }
 
 export const fotosProdutosRouter = router({

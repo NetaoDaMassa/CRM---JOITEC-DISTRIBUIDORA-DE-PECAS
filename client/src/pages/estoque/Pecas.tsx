@@ -15,7 +15,8 @@ import Modal from '../../components/ui/Modal'
 import Select from '../../components/ui/Select'
 import { Input } from '../../components/ui/Input'
 import { formatDateTime } from '../../lib/utils'
-import { EPS, fichaMaquina, resumoPallets, usoPallets, vagaCheia, ocupacaoVaga, type Vaga } from '../Estoque'
+import { EPS, fichaMaquina, resumoPallets, usoPallets, vagaCheia, ocupacaoVaga, tituloVaga, type Vaga } from '../Estoque'
+import { FotoProduto } from '../../components/FotoProduto'
 
 const num = (n: number | null | undefined) => (n == null ? '—' : n.toLocaleString('pt-BR', { maximumFractionDigits: 2 }))
 const MOV_LABELS: Record<string, string> = { entrada: 'Guardado em', saida: 'Saiu de', reservada: 'Reservado em', desvinculada: 'Liberado em' }
@@ -114,7 +115,8 @@ export function AbaPecas() {
         <div className="space-y-2">
           {data?.itens.map((i) => (
             <div key={i.itemCodigo} className="flex items-start justify-between gap-3 p-3 rounded-lg border border-dark-600 bg-dark-800 text-sm">
-              <div className="min-w-0">
+              <FotoProduto codigo={i.itemCodigo} nome={i.itemNome ?? i.itemCodigo} foto={i.foto ?? null} tamanho="h-14 w-14" />
+              <div className="min-w-0 flex-1">
                 <p><span className="font-medium text-dark-100">{i.itemCodigo}</span>{i.codigoAntigo && <span className="text-dark-500 ml-2 text-xs">antigo {i.codigoAntigo}</span>}</p>
                 <p className="text-xs text-dark-400">{i.itemNome}</p>
                 <p className="text-xs text-dark-500 mt-0.5">SAP: <b className="text-dark-200">{num(i.quantidade)}</b> em estoque · {num(i.disponivel)} disponível{i.porPallet > 1 ? ` · cabem ${i.porPallet} por pallet` : ''}</p>
@@ -211,12 +213,13 @@ export function ModalVagaPecas({ vaga, rackCodigo, onClose }: { vaga: Vaga; rack
   const atualizarMut = trpc.estoque.atualizarPeca.useMutation({ onSuccess: ok('Quantidade salva'), onError: (e) => toast.error(e.message) })
 
   return (
-    <Modal open onClose={onClose} title={`${rackCodigo} · Andar ${vaga.andar} · Vaga ${vaga.posicao}`} size="md">
+    <Modal open onClose={onClose} title={tituloVaga(rackCodigo, vaga.andar, vaga.posicao)} size="md">
       <div className="p-5 space-y-4 overflow-y-auto">
         {vaga.maquinas.map((m) => (
           <div key={m.id} className="rounded-lg border border-dark-600 p-3 text-sm">
             <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
+              <FotoProduto codigo={m.numeroSerie} nome={m.modelo ?? m.numeroSerie} foto={m.foto ?? null} tamanho="h-14 w-14" />
+              <div className="min-w-0 flex-1">
                 <p className="font-medium text-dark-100">{m.numeroSerie}</p>
                 <p className="text-xs text-dark-400">{fichaMaquina(m)}</p>
                 <p className="text-[11px] text-dark-500">Pallet {m.pallet ?? 1}{(m.porPallet ?? 1) > 1 ? ` · cabem ${m.porPallet} por pallet` : ''}{m.createdAt ? ` · desde ${formatDateTime(m.createdAt)}` : ''}</p>

@@ -13,6 +13,8 @@ import { agoraSqlite } from '../lib/dataBr.js'
 import { anotarVinculoPedido, codigoLocal, definirVaga, guardarPeca, mapaPorPallet, moverPeca, normModelo, porPalletDe, tirarPeca } from '../lib/estoqueVagas.js'
 import { filialDaEmpresa } from '../lib/sapEstoque.js'
 import { getConfigTexto } from '../lib/configuracoes.js'
+import { fotosDosItens } from '../lib/fotosProdutos.js'
+import { fotoDoModelo, fotosParaModelos } from '../lib/fotosModelosOdin.js'
 
 // Odin Compressores guarda máquinas (número de série); Joitec e Odin Tubos
 // guardam peças do SAP (João, 2026-12-14) — mesmos porta-pallets e 3D.
@@ -49,6 +51,7 @@ export const estoqueRouter = router({
         with: { vagas: { with: { pecas: true } } },
         orderBy: (r, { asc }) => [asc(r.codigo)],
       }), mapaPorPallet(ctx.empresaId)])
+      const fotos = await fotosDosItens(racks.flatMap((r) => r.vagas.flatMap((v) => v.pecas.map((p) => p.itemCodigo))))
       return racks.map(({ vagas, ...r }) => ({
         ...r,
         vagas: vagas.map(({ pecas, ...v }) => ({
@@ -56,7 +59,7 @@ export const estoqueRouter = router({
           maquinas: pecas.map((p) => ({
             id: p.id, numeroSerie: p.itemCodigo, modelo: p.itemNome, voltagem: null as string | null, pressaoBar: null as string | null, container: null as string | null,
             porte: 'peca' as string, pallet: p.pallet as number | null, dataEntrada: null as string | null, createdAt: p.createdAt, quantidade: p.quantidade,
-            observacoes: p.observacoes, porPallet: porPalletDe(mapa, p.itemCodigo), ordem: null as null | { id: number; stage: string; status: string; cliente: { razaoSocial: string } | null },
+            observacoes: p.observacoes, porPallet: porPalletDe(mapa, p.itemCodigo), foto: fotos.get(p.itemCodigo)?.url ?? null, ordem: null as null | { id: number; stage: string; status: string; cliente: { razaoSocial: string } | null },
           })),
         })),
       }))
@@ -67,9 +70,10 @@ export const estoqueRouter = router({
       orderBy: (r, { asc }) => [asc(r.codigo)],
     }), mapaPorPallet(ctx.empresaId)])
     // porPallet: quantas desse modelo cabem num pallet (Catálogo de Modelos).
+    const fotosModelo = await fotosParaModelos(racks.flatMap((r) => r.vagas.flatMap((v) => v.maquinas.map((m) => m.modelo))))
     return racks.map((r) => ({
       ...r,
-      vagas: r.vagas.map((v) => ({ ...v, maquinas: v.maquinas.map((m) => ({ ...m, quantidade: null as number | null, observacoes: null as string | null, porPallet: porPalletDe(mapa, m.modelo), local: codigoLocal({ andar: v.andar, posicao: v.posicao, portaPallet: { codigo: r.codigo } }, m.pallet) })) })),
+      vagas: r.vagas.map((v) => ({ ...v, maquinas: v.maquinas.map((m) => ({ ...m, quantidade: null as number | null, observacoes: null as string | null, porPallet: porPalletDe(mapa, m.modelo), foto: fotoDoModelo(fotosModelo, m.modelo), local: codigoLocal({ andar: v.andar, posicao: v.posicao, portaPallet: { codigo: r.codigo } }, m.pallet) })) })),
     }))
   }),
 
@@ -154,7 +158,8 @@ export const estoqueRouter = router({
       with: { vaga: { with: { portaPallet: true } }, ordem: { columns: { id: true, stage: true, status: true } } },
       orderBy: (m, { desc }) => [desc(m.createdAt)],
     }), mapaPorPallet(ctx.empresaId)])
-    const todas = lista.map((m) => ({ ...m, porPallet: porPalletDe(mapa, m.modelo), local: m.vaga ? codigoLocal(m.vaga, m.pallet) : null }))
+    const fotosModelo = await fotosParaModelos(lista.map((m) => m.modelo))
+    const todas = lista.map((m) => ({ ...m, porPallet: porPalletDe(mapa, m.modelo), foto: fotoDoModelo(fotosModelo, m.modelo), local: m.vaga ? codigoLocal(m.vaga, m.pallet) : null }))
     return todas.filter((m) => {
       if (input.status && m.status !== input.status) return false
       if (input.q) {
@@ -279,7 +284,8 @@ export const estoqueRouter = router({
     const onde = new Map<string, { id: number; vagaId: number; local: string; quantidade: number | null }[]>()
     for (const p of guardadas) {
       const l = onde.get(p.itemCodigo) ?? []
-      l.push({ id: p.id, vagaId: p.vagaId, local: `${p.vaga.portaPallet.codigo} · Andar ${p.vaga.andar} · Vaga ${p.vaga.posicao} · Pallet ${p.pallet}`, quantidade: p.quantidade })
+      const local = /^PP\d+$/.test(p.vaga.portaPallet.codigo) ? codigoLocal(p.vaga) : `${p.vaga.portaPallet.codigo} · Andar ${p.vaga.andar} · Vaga ${p.vaga.posicao} · Pallet ${p.pallet}`
+      l.push({ id: p.id, vagaId: p.vagaId, local, quantidade: p.quantidade })
       onde.set(p.itemCodigo, l)
     }
     const termo = normModelo(input.q)
@@ -291,7 +297,9 @@ export const estoqueRouter = router({
       .filter((i) => input.filtro === 'todos' || (input.filtro === 'guardados' ? i.locais.length > 0 : i.locais.length === 0))
       .filter((i) => !texto || [i.itemCodigo, i.codigoAntigo].some((c) => normModelo(c).includes(termo)) || (i.itemNome ?? '').toLowerCase().includes(texto))
       .sort((a, b) => (a.itemNome ?? a.itemCodigo).localeCompare(b.itemNome ?? b.itemCodigo, 'pt-BR'))
-    return { total: lista.length, itens: lista.slice(0, 300), semLugar: estoque.filter((e) => !onde.has(e.itemCodigo)).length, guardados: onde.size, totalSap: estoque.length }
+    const pagina = lista.slice(0, 300)
+    const fotos = await fotosDosItens(pagina.map((i) => i.itemCodigo))
+    return { total: lista.length, itens: pagina.map((i) => ({ ...i, foto: fotos.get(i.itemCodigo)?.url ?? null })), semLugar: estoque.filter((e) => !onde.has(e.itemCodigo)).length, guardados: onde.size, totalSap: estoque.length }
   }),
 
   // Catálogo de itens do SAP (todos os ativos) com o "cabem por pallet".
