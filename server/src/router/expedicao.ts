@@ -771,6 +771,10 @@ export const expedicaoRouter = router({
         regraFotosPedido(ctx.empresaId),
       ])
       const tubosNaNf = await tuboNaNf(ctx.empresaId)
+      // Pedido SÓ de tubos (Odin Tubos, João 2026-12-14): sem foto da bancada —
+      // a única foto é a do pedido com a NF.
+      const soTubos = tubosNaNf && itens.length > 0 && itens.every((i) => ehTubo(i.descricao))
+      if (soTubos) minimoFotos.conferencia = 0
       const antigos = await codigosAntigosItens(ctx.empresaId, itens.map((i) => i.itemCodigo))
       return {
         itens: comKits.map((i) => ({ ...i, foto: (i.itemCodigo && fotos.get(i.itemCodigo)) || null, tubo: tubosNaNf && ehTubo(i.descricao), codigoAntigo: (i.itemCodigo && antigos.get(i.itemCodigo)) || null })),
@@ -778,6 +782,7 @@ export const expedicaoRouter = router({
         fotosPedido,
         minimoFotos,
         tubosNaNf,
+        soTubos,
       }
     }),
 
@@ -863,7 +868,7 @@ export const expedicaoRouter = router({
           .from(expedicaoItens)
           .where(and(eq(expedicaoItens.expedicaoId, p.id), isNull(expedicaoItens.conferidoEm), ...(semTubo ? [sql.raw(`not (${SQL_EH_TUBO})`)] : [])))
         if (Number(falta.n) > 0) throw new TRPCError({ code: 'BAD_REQUEST', message: `Faltam ${falta.n} item(ns) para conferir.` })
-        const minimo = (await regraFotosPedido(ctx.empresaId)).conferencia
+        const minimo = (await pedidoSoTubos(p.id, ctx.empresaId)) ? 0 : (await regraFotosPedido(ctx.empresaId)).conferencia
         const tem = minimo > 0 ? await contarFotos(p.id, 'conferencia') : 0
         if (tem < minimo) throw new TRPCError({ code: 'BAD_REQUEST', message: `Tire a foto da bancada antes de terminar a conferência (mínimo ${minimo}, tem ${tem}).` })
       }

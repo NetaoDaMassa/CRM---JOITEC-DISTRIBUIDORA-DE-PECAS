@@ -907,7 +907,7 @@ function PedidoModal({ pedido: p, colaboradores, onClose }: { pedido: Pedido; co
                     📏 {tubos.length} tubo(s) deste pedido não entram aqui: são conferidos <b>na etapa da NF</b>, antes de liberar a coleta.
                   </p>
                 )}
-                {conferindo && data && (
+                {conferindo && data && !(data.soTubos && fotosConf.length === 0) && (
                   <FotosPedido
                     pedidoId={p.id}
                     tipo="conferencia"
@@ -974,6 +974,9 @@ function PedidoModal({ pedido: p, colaboradores, onClose }: { pedido: Pedido; co
             anexar mais (ex.: esqueceu uma foto). */}
         {!conferindo && data && !['cancelado', 'descartado'].includes(p.etapa) && (
           <div className="rounded-xl border border-dark-600 bg-dark-900/50 p-4 space-y-3">
+            {data.soTubos && fotosConf.length === 0 ? (
+              <p className="text-xs text-sky-200">📏 Pedido só de tubos: não tem foto da bancada — a foto é só a do pedido com a NF.</p>
+            ) : (
             <FotosPedido
               pedidoId={p.id}
               tipo="conferencia"
@@ -985,6 +988,7 @@ function PedidoModal({ pedido: p, colaboradores, onClose }: { pedido: Pedido; co
               travadoTexto="A foto é tirada no fim da conferência: inicie a conferência e confira todos os itens — aí o botão libera."
               faltaTexto="da conferência"
             />
+            )}
             {(regraFotos.nf > 0 || fotosNf.length > 0) && (
               <FotosPedido
                 pedidoId={p.id}
