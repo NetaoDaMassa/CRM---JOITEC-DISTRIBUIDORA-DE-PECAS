@@ -205,6 +205,63 @@ const ONDE: Record<string, { label: string; classe: string }> = {
   lead: { label: 'Lead', classe: 'text-sky-300' },
 }
 
+function VincularCliente({ sessaoId, telefoneCliente }: { sessaoId: string; telefoneCliente: string | null }) {
+  const utils = trpc.useUtils()
+  const [termo, setTermo] = useState('')
+  const [busca, setBusca] = useState('')
+  const { data, isFetching } = trpc.beemotik.buscarClientes.useQuery({ sessaoId, termo: busca }, { enabled: busca.trim().length >= 2 })
+  const vincular = trpc.beemotik.vincularCliente.useMutation({
+    onSuccess: (r) => {
+      const tel = r.telefoneGravado ? 'Telefone gravado no cadastro do cliente.' : 'O cliente já tinha esse telefone.'
+      if (r.registrada) toast.success(`${tel} Conversa registrada${r.conversas > 1 ? ` (${r.conversas} conversas desse número)` : ''}.`)
+      else toast(`${tel} Ainda não registrou: ${r.motivo ?? 'motivo desconhecido'}`, { icon: '⚠️' })
+      utils.beemotik.conversas.invalidate()
+    },
+    onError: (e) => toast.error(e.message),
+  })
+  if (!telefoneCliente) return null
+  return (
+    <div className="mt-3 border-t border-dark-700 pt-3 space-y-2" onClick={(e) => e.stopPropagation()}>
+      <p className="text-xs text-dark-400">
+        Esse telefone ({telefone(telefoneCliente)}) é de algum cliente? Busque e clique em <b>Vincular</b>: o telefone entra no cadastro dele e a conversa conta. As próximas conversas desse
+        número já entram sozinhas.
+      </p>
+      <form
+        className="flex items-end gap-2 max-w-xl"
+        onSubmit={(e) => {
+          e.preventDefault()
+          setBusca(termo)
+        }}
+      >
+        <Input placeholder="Nome, código ou CNPJ do cliente" value={termo} onChange={(e) => setTermo(e.target.value)} />
+        <Button size="sm" type="submit" variant="secondary" loading={isFetching}>
+          Buscar cliente
+        </Button>
+      </form>
+      {data && !data.clientes.length && <p className="text-xs text-dark-500">Nenhum cliente encontrado{data.soDoVendedor ? ' nas empresas desse vendedor' : ''}.</p>}
+      {data && data.clientes.length > 0 && (
+        <div className="space-y-1 max-w-3xl">
+          {data.clientes.map((cl) => (
+            <div key={cl.id} className="flex items-center justify-between gap-3 rounded-lg bg-dark-800 border border-dark-700 px-3 py-1.5">
+              <div className="min-w-0">
+                <p className="text-sm text-dark-100 truncate">
+                  {cl.razaoSocial} {cl.codigo && <span className="text-xs text-dark-500">· {cl.codigo}</span>}
+                </p>
+                <p className="text-xs text-dark-500 truncate">
+                  {[cl.empresa, cl.vendedor ? `vendedor ${cl.vendedor}` : 'sem vendedor', [cl.cidade, cl.estado].filter(Boolean).join('/'), cl.telefone ? `tel. ${cl.telefone}` : null].filter(Boolean).join(' · ')}
+                </p>
+              </div>
+              <Button size="sm" loading={vincular.isPending && vincular.variables?.clienteId === cl.id} onClick={() => vincular.mutate({ sessaoId, clienteId: cl.id })}>
+                Vincular
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function hojeBr() {
   return new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10)
 }
@@ -349,6 +406,9 @@ function Conversas() {
                               Tentar registrar esta
                             </Button>
                           </div>
+                        )}
+                        {!c.onde && c.motivo === 'cliente_nao_encontrado' && (
+                          <VincularCliente sessaoId={c.sessaoId} telefoneCliente={c.contatoTelefone} />
                         )}
                       </td>
                     </tr>

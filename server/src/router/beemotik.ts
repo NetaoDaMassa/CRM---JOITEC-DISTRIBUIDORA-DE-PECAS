@@ -2,7 +2,9 @@ import { z } from 'zod'
 import { desc, eq, inArray, isNotNull, isNull, and, or, sql } from 'drizzle-orm'
 import { router, superAdminProcedure } from './_base.js'
 import { db } from '../db/client.js'
-import { beemotikConversas, beemotikNumeros, clientes, empresas, leads, users } from '../db/schema.js'
+import { beemotikConversas, beemotikNumeros, clienteTelefones, clientes, empresas, leads, users } from '../db/schema.js'
+import { chaveTelefone, contasDaPessoa } from '../lib/pabxone360.js'
+import { registrarAuditoria } from '../lib/auditoria.js'
 import { getConfigBool, getConfigTexto, setConfig } from '../lib/configuracoes.js'
 import { CONFIG_LIGADA, CONFIG_SEGREDO, CONFIG_ULTIMO_AVISO, CONFIG_ULTIMO_TESTE, normalizarNumeroCanal, registrarConversa, ROTULO_MOTIVO_BEEMOTIK } from '../lib/beemotik.js'
 
@@ -165,6 +167,88 @@ export const beemotikRouter = router({
       }
       const lista = doVendedor.filter((c) => (input.filtro === 'registradas' ? !!c.onde : input.filtro === 'fora' ? !c.onde : true))
       return { totais, opcoesEmpresas, opcoesVendedores, lista: lista.slice(0, 500), cortou: lista.length > 500 }
+    }),
+
+  // Telefone que não está em cliente nenhum (João, 2026-12-14): busca o
+  // cliente nas empresas do vendedor da conversa e grava o telefone no
+  // cadastro dele — daí a conversa (e as próximas desse número) registram.
+  buscarClientes: superAdminProcedure
+    .input(z.object({ sessaoId: z.string(), termo: z.string().min(2) }))
+    .query(async ({ input }) => {
+      const conv = await db.query.beemotikConversas.findFirst({ where: eq(beemotikConversas.sessaoId, input.sessaoId) })
+      if (!conv) throw new Error('Conversa não encontrada')
+      const dono = conv.userId ?? (conv.canalNumero ? (await db.query.beemotikNumeros.findFirst({ where: eq(beemotikNumeros.numero, conv.canalNumero) }))?.userId ?? null : null)
+      const empresaIds = dono ? [...new Set((await contasDaPessoa(dono)).map((c) => c.empresaId))] : []
+      const t = `%${input.termo.trim()}%`
+      const dig = input.termo.replace(/\D/g, '')
+      const rows = await db
+        .select({
+          id: clientes.id,
+          razaoSocial: clientes.razaoSocial,
+          codigo: clientes.codigo,
+          cnpj: clientes.cnpj,
+          cpf: clientes.cpf,
+          cidade: clientes.cidade,
+          estado: clientes.estado,
+          telefone: clientes.telefoneWhatsapp,
+          empresa: empresas.nome,
+          vendedor: users.name,
+        })
+        .from(clientes)
+        .innerJoin(empresas, eq(empresas.id, clientes.empresaId))
+        .leftJoin(users, eq(users.id, clientes.vendedorAtualId))
+        .where(
+          and(
+            isNull(clientes.deletedAt),
+            empresaIds.length ? inArray(clientes.empresaId, empresaIds) : undefined,
+            or(
+              sql`${clientes.razaoSocial} like ${t}`,
+              sql`${clientes.codigo} like ${t}`,
+              dig.length >= 5 ? sql`replace(replace(replace(coalesce(${clientes.cnpj}, ${clientes.cpf}, ''), '.', ''), '/', ''), '-', '') like ${'%' + dig + '%'}` : undefined
+            )
+          )
+        )
+        .orderBy(clientes.razaoSocial)
+        .limit(20)
+      return { soDoVendedor: empresaIds.length > 0, clientes: rows }
+    }),
+
+  vincularCliente: superAdminProcedure
+    .input(z.object({ sessaoId: z.string(), clienteId: z.number() }))
+    .mutation(async ({ ctx, input }) => {
+      const conv = await db.query.beemotikConversas.findFirst({ where: eq(beemotikConversas.sessaoId, input.sessaoId) })
+      if (!conv?.contatoTelefone) throw new Error('Essa conversa não tem telefone do cliente')
+      const cli = await db.query.clientes.findFirst({ where: eq(clientes.id, input.clienteId) })
+      if (!cli || cli.deletedAt) throw new Error('Cliente não encontrado')
+      const chave = chaveTelefone(conv.contatoTelefone)
+      if (!chave) throw new Error('Telefone inválido')
+      // "+5547996493773" → "(47) 99649-3773", igual o resto do cadastro.
+      const d = conv.contatoTelefone.replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, '')
+      const formatado = d.length === 11 ? `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}` : d.length === 10 ? `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}` : conv.contatoTelefone
+      const extras = await db.query.clienteTelefones.findMany({ where: eq(clienteTelefones.clienteId, cli.id) })
+      const jaTem = [cli.telefoneWhatsapp, ...extras.map((e) => e.numero)].some((n) => n && chaveTelefone(n) === chave)
+      if (!jaTem) {
+        if (!cli.telefoneWhatsapp?.trim()) {
+          await db.update(clientes).set({ telefoneWhatsapp: formatado }).where(eq(clientes.id, cli.id))
+          await registrarAuditoria({ tabela: 'clientes', registroId: cli.id, acao: 'editar', campo: 'telefoneWhatsapp', valorAnterior: cli.telefoneWhatsapp, valorNovo: `${formatado} (Beemotik)`, alteradoPor: ctx.user.id })
+        } else {
+          await db.insert(clienteTelefones).values({ clienteId: cli.id, numero: formatado, rotulo: 'WhatsApp (Beemotik)' })
+          await registrarAuditoria({ tabela: 'cliente_telefones', registroId: cli.id, acao: 'criar', campo: 'numero', valorNovo: `${formatado} (Beemotik)`, alteradoPor: ctx.user.id })
+        }
+      }
+      // Esta e as outras conversas desse telefone que tinham ficado de fora.
+      const mesmas = await db.query.beemotikConversas.findMany({
+        where: and(eq(beemotikConversas.contatoTelefone, conv.contatoTelefone), isNotNull(beemotikConversas.motivo)),
+        columns: { sessaoId: true },
+      })
+      for (const m of mesmas) await registrarConversa(m.sessaoId)
+      const depois = await db.query.beemotikConversas.findFirst({ where: eq(beemotikConversas.sessaoId, input.sessaoId) })
+      return {
+        telefoneGravado: !jaTem,
+        conversas: mesmas.length,
+        registrada: !!(depois?.registroContatoId || depois?.prospeccaoRegistroId || depois?.leadId),
+        motivo: depois?.motivo ? ROTULO_MOTIVO_BEEMOTIK[depois.motivo] ?? depois.motivo : null,
+      }
     }),
 
   // Tenta de novo as que ficaram de fora (ex.: depois de ligar a integração
