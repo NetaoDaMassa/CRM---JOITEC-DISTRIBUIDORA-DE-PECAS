@@ -6878,9 +6878,29 @@ export const beemotikConversas = sqliteTable('beemotik_conversas', {
   leadId: integer('lead_id').references(() => leads.id, { onDelete: 'set null' }),
   registroContatoId: integer('registro_contato_id').references(() => registroContato.id, { onDelete: 'set null' }),
   prospeccaoRegistroId: integer('prospeccao_registro_id').references(() => prospeccaoRegistros.id, { onDelete: 'set null' }),
+  // Telefone da Agenda de contatos (fornecedor/transportadora/interno) — 0218.
+  agendaContatoId: integer('agenda_contato_id'),
   motivo: text('motivo'),
   criadoEm: text('criado_em').notNull().default(sql`(datetime('now'))`),
   atualizadoEm: text('atualizado_em').notNull().default(sql`(datetime('now'))`),
 }, (t) => ({
   iniciadaIdx: index('idx_beemotik_conversas_iniciada').on(t.iniciadaEm),
+}))
+
+// Agenda de contatos que NÃO são clientes (João, 2026-12-14): fornecedor,
+// transportadora, contato interno (funcionário do Grupo Odin). Nasce da tela
+// da Beemotik ("Não é cliente") ou à mão em /agenda-contatos. Conversa de
+// WhatsApp com esse telefone fica marcada com o tipo e não vira pendência.
+export const agendaContatos = sqliteTable('agenda_contatos', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  tipo: text('tipo', { enum: ['fornecedor', 'transportadora', 'interno'] }).notNull(),
+  nome: text('nome').notNull(),
+  empresa: text('empresa'), // nome da transportadora/fornecedor, ou setor/empresa do grupo
+  telefone: text('telefone').notNull(), // E.164, ex: +5547999998888
+  observacao: text('observacao'),
+  criadoPorId: integer('criado_por_id').references(() => users.id, { onDelete: 'set null' }),
+  criadoEm: text('criado_em').notNull().default(sql`(datetime('now'))`),
+  atualizadoEm: text('atualizado_em').notNull().default(sql`(datetime('now'))`),
+}, (t) => ({
+  telIdx: uniqueIndex('uq_agenda_contatos_telefone').on(t.telefone),
 }))

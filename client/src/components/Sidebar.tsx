@@ -358,6 +358,7 @@ export const EXTRAS_CATALOGO: { to: string; label: string }[] = [
   { to: '/admin/whatsapp-captura', label: 'WhatsApp → leads' },
   { to: '/admin/beemotik', label: 'WhatsApp (Beemotik)' },
   { to: '/meu-whatsapp', label: 'Meu WhatsApp' },
+  { to: '/agenda-contatos', label: 'Agenda de contatos' },
   { to: '/admin/sidebar-grupos', label: 'Grupos da Sidebar' },
   { to: '/admin/piloto-financeiro', label: 'Piloto do financeiro' },
   { to: '/painel-financeiro', label: 'Painel Financeiro' },
@@ -655,6 +656,8 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
       icon: MessageCircle,
       visivel: !!meuWhatsapp?.temNumero,
     },
+    // Agenda de contatos (2026-12-14): fornecedores, transportadoras, internos — todo mundo.
+    { to: '/agenda-contatos', label: 'Agenda de contatos', icon: BookUser, visivel: !!user && user.role !== 'gestor' },
     { to: '/admin/beemotik', label: 'WhatsApp (Beemotik)', icon: Smartphone, visivel: !!user?.superAdmin },
     { to: '/admin/sidebar-grupos', label: 'Grupos da Sidebar', icon: Layers, visivel: !!user?.superAdmin },
     { to: '/admin/piloto-financeiro', label: 'Piloto do financeiro', icon: FlaskConical, visivel: !!user?.superAdmin },

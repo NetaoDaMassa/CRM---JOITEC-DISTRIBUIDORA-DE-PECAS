@@ -331,7 +331,12 @@ export async function registrarConversa(sessaoId: string): Promise<void> {
     return void (await marcar({ userId: num.userId, empresaId: lead.empresaId, leadId: lead.id, motivo: null }))
   }
 
-  await marcar({ userId: num.userId, motivo: 'cliente_nao_encontrado' })
+  // Fornecedor / transportadora / contato interno (Agenda de contatos):
+  // não é cliente — fica marcado com o tipo e não vira pendência.
+  const agenda = await acharNaAgenda(c.contatoTelefone)
+  if (agenda) return void (await marcar({ userId: num.userId, agendaContatoId: agenda.id, motivo: agenda.tipo }))
+
+  await marcar({ userId: num.userId, agendaContatoId: null, motivo: 'cliente_nao_encontrado' })
 }
 
 // Mesmo telefone em mais de um cadastro: da carteira do vendedor > com card
@@ -366,6 +371,29 @@ export const ROTULO_MOTIVO_BEEMOTIK: Record<string, string> = {
   telefone_invalido: 'Telefone do cliente inválido',
   cliente_nao_encontrado: 'Telefone não está em nenhum cliente/lead deste vendedor',
   cliente_sem_card_no_mes: 'Cliente sem card neste mês',
+  fornecedor: 'Fornecedor',
+  transportadora: 'Transportadora',
+  interno: 'Contato interno (Grupo Odin)',
+}
+
+// Motivos que NÃO são pendência: a conversa é com quem não é cliente.
+export const TIPOS_AGENDA = ['fornecedor', 'transportadora', 'interno'] as const
+export type TipoAgenda = (typeof TIPOS_AGENDA)[number]
+
+export async function acharNaAgenda(telefone: string) {
+  const chave = chaveTelefone(telefone)
+  if (!chave) return null
+  const todos = await db.query.agendaContatos.findMany({ columns: { id: true, tipo: true, telefone: true } })
+  return todos.find((a) => chaveTelefone(a.telefone) === chave) ?? null
+}
+
+// "+55 (47) 99999-8888", "47999998888" → "+5547999998888" (sem DDI assume Brasil).
+export function telefoneE164(v: string): string | null {
+  const d = v.replace(/\D/g, '')
+  if (v.trim().startsWith('+')) return d.length >= 8 ? `+${d}` : null
+  if (d.length === 10 || d.length === 11) return `+55${d}`
+  if ((d.length === 12 || d.length === 13) && d.startsWith('55')) return `+${d}`
+  return null
 }
 
 export async function segredoBeemotik(): Promise<string | null> {

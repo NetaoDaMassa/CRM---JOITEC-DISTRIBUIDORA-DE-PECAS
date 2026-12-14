@@ -205,6 +205,67 @@ const ONDE: Record<string, { label: string; classe: string }> = {
   lead: { label: 'Lead', classe: 'text-sky-300' },
 }
 
+export const TIPO_AGENDA: Record<string, { label: string; classe: string }> = {
+  fornecedor: { label: 'Fornecedor', classe: 'text-emerald-300' },
+  transportadora: { label: 'Transportadora', classe: 'text-sky-300' },
+  interno: { label: 'Contato interno (Grupo Odin)', classe: 'text-violet-300' },
+}
+
+// "Não é cliente" (João, 2026-12-14): marca como fornecedor/transportadora/
+// interno → vai pra Agenda de contatos e as conversas desse número saem da pendência.
+function NaoECliente({ sessaoId, nomeSugerido }: { sessaoId: string; nomeSugerido: string | null }) {
+  const utils = trpc.useUtils()
+  const [tipo, setTipo] = useState<'' | 'fornecedor' | 'transportadora' | 'interno'>('')
+  const [nome, setNome] = useState(nomeSugerido ?? '')
+  const [empresa, setEmpresa] = useState('')
+  const salvar = trpc.beemotik.classificarContato.useMutation({
+    onSuccess: () => {
+      toast.success('Salvo na Agenda de contatos')
+      utils.beemotik.conversas.invalidate()
+      utils.beemotik.minhasConversas.invalidate()
+      utils.beemotik.meuResumo.invalidate()
+      utils.agendaContatos.listar.invalidate()
+    },
+    onError: (e) => toast.error(e.message),
+  })
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2 text-xs text-dark-400">
+        Não é cliente? É
+        {(['fornecedor', 'transportadora', 'interno'] as const).map((t) => (
+          <button
+            key={t}
+            onClick={() => setTipo(tipo === t ? '' : t)}
+            className={`px-2.5 py-1 rounded-full border ${tipo === t ? 'border-gold-500 text-gold-300' : 'border-dark-600 text-dark-300'}`}
+          >
+            {TIPO_AGENDA[t].label}
+          </button>
+        ))}
+      </div>
+      {tipo && (
+        <form
+          className="flex flex-wrap items-end gap-2 max-w-3xl"
+          onSubmit={(e) => {
+            e.preventDefault()
+            salvar.mutate({ sessaoId, tipo, nome, empresa: empresa || undefined })
+          }}
+        >
+          <Input label="Nome da pessoa" value={nome} onChange={(e) => setNome(e.target.value)} />
+          <Input
+            label={tipo === 'interno' ? 'Empresa / setor' : tipo === 'transportadora' ? 'Transportadora' : 'Fornecedor'}
+            placeholder={tipo === 'interno' ? 'ex.: Odin Tubos · Expedição' : 'nome da empresa'}
+            value={empresa}
+            onChange={(e) => setEmpresa(e.target.value)}
+          />
+          <Button size="sm" type="submit" loading={salvar.isPending} disabled={nome.trim().length < 2}>
+            Salvar na agenda
+          </Button>
+        </form>
+      )}
+    </div>
+  )
+}
+
 function CriarLead({ sessaoId, nomeSugerido }: { sessaoId: string; nomeSugerido: string | null }) {
   const utils = trpc.useUtils()
   const [aberto, setAberto] = useState(false)
@@ -274,7 +335,7 @@ function VincularCliente({ sessaoId, telefoneCliente, nomeContato }: { sessaoId:
   return (
     <div className="mt-3 border-t border-dark-700 pt-3 space-y-2" onClick={(e) => e.stopPropagation()}>
       <p className="text-xs text-dark-400">
-        Esse telefone ({telefone(telefoneCliente)}) é de algum cliente? Busque e clique em <b>Vincular</b>. Se não for cliente ainda, use <b>Criar como lead</b> lá embaixo: o telefone entra no cadastro dele e a conversa conta. As próximas conversas desse
+        Esse telefone ({telefone(telefoneCliente)}) é de algum cliente? Busque e clique em <b>Vincular</b>. Se não for cliente ainda, use <b>Criar como lead</b>; se for fornecedor, transportadora ou alguém do grupo, marque lá embaixo: o telefone entra no cadastro dele e a conversa conta. As próximas conversas desse
         número já entram sozinhas.
       </p>
       <form
@@ -315,6 +376,7 @@ function VincularCliente({ sessaoId, telefoneCliente, nomeContato }: { sessaoId:
         </div>
       )}
       <CriarLead sessaoId={sessaoId} nomeSugerido={nomeContato} />
+      <NaoECliente sessaoId={sessaoId} nomeSugerido={nomeContato} />
     </div>
   )
 }
@@ -326,7 +388,7 @@ function hojeBr() {
 function Conversas({ modo = 'admin' }: { modo?: 'admin' | 'meu' }) {
   const meu = modo === 'meu'
   const utils = trpc.useUtils()
-  const [filtro, setFiltro] = useState<'todas' | 'registradas' | 'fora'>(meu ? 'fora' : 'todas')
+  const [filtro, setFiltro] = useState<'todas' | 'registradas' | 'fora' | 'outros'>(meu ? 'fora' : 'todas')
   const [empresaId, setEmpresaId] = useState('')
   const [userId, setUserId] = useState('')
   const [de, setDe] = useState(() => hojeBr().slice(0, 8) + '01')
@@ -398,13 +460,13 @@ function Conversas({ modo = 'admin' }: { modo?: 'admin' | 'meu' }) {
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        {(['todas', 'registradas', 'fora'] as const).map((f) => (
+        {(['todas', 'registradas', 'fora', 'outros'] as const).map((f) => (
           <button
             key={f}
             onClick={() => setFiltro(f)}
             className={`text-xs px-3 py-1 rounded-full border ${filtro === f ? 'border-gold-500 text-gold-300' : 'border-dark-600 text-dark-400'}`}
           >
-            {f === 'todas' ? 'Todas' : f === 'registradas' ? 'Registradas' : 'Ficaram de fora'}
+            {f === 'todas' ? 'Todas' : f === 'registradas' ? 'Registradas' : f === 'fora' ? 'Ficaram de fora' : 'Fornecedor / transportadora / interno'}
             {data && <span className="ml-1 font-semibold">{data.totais[f]}</span>}
           </button>
         ))}
@@ -449,7 +511,7 @@ function Conversas({ modo = 'admin' }: { modo?: 'admin' | 'meu' }) {
                       {c.onde ? (
                         <span className={ONDE[c.onde].classe}>✓ {ONDE[c.onde].label}</span>
                       ) : (
-                        <span className="text-amber-300 text-xs">{c.motivoTexto ?? 'aguardando'}</span>
+                        <span className={`text-xs ${TIPO_AGENDA[c.motivo ?? ''] ? TIPO_AGENDA[c.motivo!].classe : 'text-amber-300'}`}>{c.motivoTexto ?? 'aguardando'}</span>
                       )}
                       {!c.encerradaEm && <span className="block text-xs text-dark-500">conversa em andamento</span>}
                     </td>

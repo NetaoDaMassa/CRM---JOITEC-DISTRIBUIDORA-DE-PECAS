@@ -3,15 +3,15 @@ import { desc, eq, inArray, isNotNull, isNull, and, or, sql } from 'drizzle-orm'
 import { router, protectedProcedure, superAdminProcedure } from './_base.js'
 import { idsDaPessoa } from '../lib/metaLigacoes.js'
 import { db } from '../db/client.js'
-import { beemotikConversas, beemotikNumeros, clienteTelefones, clientes, empresas, leadHistory, leads, users } from '../db/schema.js'
+import { agendaContatos, beemotikConversas, beemotikNumeros, clienteTelefones, clientes, empresas, leadHistory, leads, users } from '../db/schema.js'
 import { getRegionIdByDDD } from '../lib/leadsRoundRobin.js'
 import { chaveTelefone, contasDaPessoa } from '../lib/pabxone360.js'
 import { registrarAuditoria } from '../lib/auditoria.js'
 import { getConfigBool, getConfigTexto, setConfig } from '../lib/configuracoes.js'
-import { CONFIG_LIGADA, CONFIG_SEGREDO, CONFIG_ULTIMO_AVISO, CONFIG_ULTIMO_TESTE, normalizarNumeroCanal, registrarConversa, ROTULO_MOTIVO_BEEMOTIK } from '../lib/beemotik.js'
+import { acharNaAgenda, TIPOS_AGENDA, telefoneE164, CONFIG_LIGADA, CONFIG_SEGREDO, CONFIG_ULTIMO_AVISO, CONFIG_ULTIMO_TESTE, normalizarNumeroCanal, registrarConversa, ROTULO_MOTIVO_BEEMOTIK } from '../lib/beemotik.js'
 
 const entradaConversas = z.object({
-        filtro: z.enum(['todas', 'registradas', 'fora']).default('todas'),
+        filtro: z.enum(['todas', 'registradas', 'fora', 'outros']).default('todas'),
         empresaId: z.number().nullable().optional(),
         userId: z.number().nullable().optional(),
         de: z.string().optional(), // YYYY-MM-DD (dia BR)
@@ -43,6 +43,8 @@ async function listarConversas(input: z.infer<typeof entradaConversas>, soDe: nu
       const empU = new Map(us.map((r) => [r.id, r.e]))
       const nomesC = new Map((cIds.length ? await db.select({ id: clientes.id, n: clientes.razaoSocial }).from(clientes).where(inArray(clientes.id, cIds)) : []).map((r) => [r.id, r.n]))
       const nomesL = new Map((lIds.length ? await db.select({ id: leads.id, n: leads.name }).from(leads).where(inArray(leads.id, lIds)) : []).map((r) => [r.id, r.n]))
+      const agIds = [...new Set(rows.map((r) => r.agendaContatoId).filter((x): x is number => !!x))]
+      const agenda = new Map((agIds.length ? await db.query.agendaContatos.findMany({ where: inArray(agendaContatos.id, agIds) }) : []).map((a) => [a.id, a]))
       const todasEmpresas = await db.select({ id: empresas.id, nome: empresas.nome }).from(empresas)
       const nomeEmp = new Map(todasEmpresas.map((e) => [e.id, e.nome]))
 
@@ -56,7 +58,13 @@ async function listarConversas(input: z.infer<typeof entradaConversas>, soDe: nu
           vendedor: vend ? nomesU.get(vend) ?? null : null,
           empresaId,
           empresa: empresaId ? nomeEmp.get(empresaId) ?? null : null,
-          cliente: r.clienteId ? nomesC.get(r.clienteId) ?? null : r.leadId ? nomesL.get(r.leadId) ?? null : null,
+          cliente: r.clienteId
+            ? nomesC.get(r.clienteId) ?? null
+            : r.leadId
+              ? nomesL.get(r.leadId) ?? null
+              : r.agendaContatoId && agenda.get(r.agendaContatoId)
+                ? [agenda.get(r.agendaContatoId)!.nome, agenda.get(r.agendaContatoId)!.empresa].filter(Boolean).join(' · ')
+                : null,
           onde,
           motivoTexto: r.motivo ? ROTULO_MOTIVO_BEEMOTIK[r.motivo] ?? r.motivo : null,
         }
@@ -79,12 +87,17 @@ async function listarConversas(input: z.infer<typeof entradaConversas>, soDe: nu
         .map(([id, nome]) => ({ id, nome }))
         .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
       const doVendedor = base.filter((c) => (!input.userId || c.vendedorId === input.userId) && (!soDe || (c.vendedorId != null && soDe.includes(c.vendedorId))))
+      // 'outros' = fornecedor/transportadora/interno (Agenda de contatos): não é pendência.
+      const ehOutro = (c: { onde: string | null; motivo: string | null }) => !c.onde && (TIPOS_AGENDA as readonly string[]).includes(c.motivo ?? '')
       const totais = {
         todas: doVendedor.length,
         registradas: doVendedor.filter((c) => c.onde).length,
-        fora: doVendedor.filter((c) => !c.onde).length,
+        fora: doVendedor.filter((c) => !c.onde && !ehOutro(c)).length,
+        outros: doVendedor.filter(ehOutro).length,
       }
-      const lista = doVendedor.filter((c) => (input.filtro === 'registradas' ? !!c.onde : input.filtro === 'fora' ? !c.onde : true))
+      const lista = doVendedor.filter((c) =>
+        input.filtro === 'registradas' ? !!c.onde : input.filtro === 'fora' ? !c.onde && !ehOutro(c) : input.filtro === 'outros' ? ehOutro(c) : true
+      )
       return { totais, opcoesEmpresas, opcoesVendedores, lista: lista.slice(0, 500), cortou: lista.length > 500 }
     }
 
@@ -350,6 +363,41 @@ export const beemotikRouter = router({
       for (const m of mesmas) await registrarConversa(m.sessaoId)
       const depois = await db.query.beemotikConversas.findFirst({ where: eq(beemotikConversas.sessaoId, input.sessaoId) })
       return { leadId: novo.id, registrada: !!depois?.leadId, conversas: mesmas.length }
+    }),
+
+  // "Não é cliente" (João, 2026-12-14): fornecedor, transportadora ou
+  // contato interno. Vai pra Agenda de contatos e as conversas desse número
+  // (essa e as próximas) ficam marcadas com o tipo, sem virar pendência.
+  classificarContato: protectedProcedure
+    .input(
+      z.object({
+        sessaoId: z.string(),
+        tipo: z.enum(TIPOS_AGENDA),
+        nome: z.string().trim().min(2, 'Escreva o nome do contato'),
+        empresa: z.string().trim().max(120).optional(),
+        observacao: z.string().trim().max(500).optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const { conv } = await conversaDaPessoa(input.sessaoId, ctx.user)
+      if (!conv.contatoTelefone) throw new Error('Essa conversa não tem telefone')
+      const tel = telefoneE164(conv.contatoTelefone) ?? conv.contatoTelefone
+      const ja = await acharNaAgenda(tel)
+      const campos = { tipo: input.tipo, nome: input.nome, empresa: input.empresa || null, observacao: input.observacao || null, atualizadoEm: sql`(datetime('now'))` }
+      let id: number
+      if (ja) {
+        await db.update(agendaContatos).set(campos).where(eq(agendaContatos.id, ja.id))
+        id = ja.id
+      } else {
+        const [n] = await db.insert(agendaContatos).values({ ...campos, telefone: tel, criadoPorId: ctx.user.id }).returning({ id: agendaContatos.id })
+        id = n.id
+      }
+      const mesmas = await db.query.beemotikConversas.findMany({
+        where: and(eq(beemotikConversas.contatoTelefone, conv.contatoTelefone), isNotNull(beemotikConversas.motivo)),
+        columns: { sessaoId: true },
+      })
+      for (const m of mesmas) await registrarConversa(m.sessaoId)
+      return { agendaContatoId: id, conversas: mesmas.length }
     }),
 
   // Tenta de novo as que ficaram de fora (ex.: depois de ligar a integração
