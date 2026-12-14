@@ -294,12 +294,21 @@ export const estoqueRouter = router({
       .map((e) => ({ itemCodigo: e.itemCodigo, itemNome: e.itemNome, codigoAntigo: e.codigoAntigo, quantidade: e.quantidade, disponivel: e.disponivel, porPallet: porPalletDe(mapa, e.itemCodigo), locais: onde.get(e.itemCodigo) ?? [] }))
       // Guardado na prateleira mas o SAP já não tem: aparece também (pra tirar).
       .concat([...onde.entries()].filter(([cod]) => !estoque.some((e) => e.itemCodigo === cod)).map(([cod, locais]) => ({ itemCodigo: cod, itemNome: guardadas.find((g) => g.itemCodigo === cod)?.itemNome ?? null, codigoAntigo: null, quantidade: 0, disponivel: 0, porPallet: porPalletDe(mapa, cod), locais })))
-      .filter((i) => input.filtro === 'todos' || (input.filtro === 'guardados' ? i.locais.length > 0 : i.locais.length === 0))
+      // Quanto já foi posto nas posições e quanto ainda falta guardar (João,
+      // 2026-12-14: guarda a quantia exata num pallet, o resto vai do lado).
+      // Posição sem quantidade anotada = não dá pra saber → conta como tudo.
+      .map((i) => {
+        const guardado = i.locais.reduce((s, l) => s + (l.quantidade ?? 0), 0)
+        const semQtd = i.locais.some((l) => l.quantidade == null)
+        return { ...i, guardado, falta: semQtd ? 0 : Math.max(0, Math.round((i.quantidade - guardado) * 1000) / 1000) }
+      })
+      .filter((i) => input.filtro === 'todos' || (input.filtro === 'guardados' ? i.locais.length > 0 : i.falta > 0))
       .filter((i) => !texto || [i.itemCodigo, i.codigoAntigo].some((c) => normModelo(c).includes(termo)) || (i.itemNome ?? '').toLowerCase().includes(texto))
       .sort((a, b) => (a.itemNome ?? a.itemCodigo).localeCompare(b.itemNome ?? b.itemCodigo, 'pt-BR'))
     const pagina = lista.slice(0, 300)
     const fotos = await fotosDosItens(pagina.map((i) => i.itemCodigo))
-    return { total: lista.length, itens: pagina.map((i) => ({ ...i, foto: fotos.get(i.itemCodigo)?.url ?? null })), semLugar: estoque.filter((e) => !onde.has(e.itemCodigo)).length, guardados: onde.size, totalSap: estoque.length }
+    return { total: lista.length, itens: pagina.map((i) => ({ ...i, foto: fotos.get(i.itemCodigo)?.url ?? null })), semLugar: estoque.filter((e) => !onde.has(e.itemCodigo)).length,
+      faltaGuardar: estoque.filter((e) => { const l = onde.get(e.itemCodigo) ?? []; return !l.some((x) => x.quantidade == null) && e.quantidade - l.reduce((s, x) => s + (x.quantidade ?? 0), 0) > 1e-6 }).length, guardados: onde.size, totalSap: estoque.length }
   }),
 
   // Catálogo de itens do SAP (todos os ativos) com o "cabem por pallet".

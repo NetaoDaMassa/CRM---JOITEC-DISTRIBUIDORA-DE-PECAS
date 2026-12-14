@@ -42,22 +42,33 @@ function HistoricoPeca({ item, onClose }: { item: { itemCodigo: string; itemNome
 }
 
 // Escolher porta-pallet → andar/vaga → pallet, pra guardar um item.
-function ModalGuardarItem({ item, onClose }: { item: { itemCodigo: string; itemNome: string | null; quantidade: number; porPallet: number }; onClose: () => void }) {
+function ModalGuardarItem({ item, onClose }: { item: { itemCodigo: string; itemNome: string | null; quantidade: number; porPallet: number; falta?: number; guardado?: number }; onClose: () => void }) {
   const utils = trpc.useUtils()
   const { data: racks } = trpc.estoque.listarRacks.useQuery()
   const [rackId, setRackId] = useState<number | null>(null)
   const [vagaId, setVagaId] = useState<number | null>(null)
-  const [qtd, setQtd] = useState(item.quantidade > 0 ? String(item.quantidade) : '')
+  // Começa com o que falta guardar; depois de guardar, se sobrou, fica
+  // aberto com o resto pra pôr na posição do lado.
+  const [falta, setFalta] = useState(item.falta ?? item.quantidade)
+  const [qtd, setQtd] = useState(falta > 0 ? String(falta) : '')
   const rack = (racks ?? []).find((r) => r.id === rackId) ?? null
   const vaga = rack?.vagas.find((v) => v.id === vagaId) ?? null
   const guardarMut = trpc.estoque.guardarPeca.useMutation({
-    onSuccess: (r) => { toast.success(`Guardado no pallet ${r.pallet}`); utils.estoque.invalidate(); onClose() },
+    onSuccess: (r, v) => {
+      utils.estoque.invalidate()
+      const resto = v.quantidade != null ? Math.max(0, Math.round((falta - v.quantidade) * 1000) / 1000) : 0
+      if (resto > 0) {
+        toast.success(`Guardado no pallet ${r.pallet} — faltam ${num(resto)} pra guardar`)
+        setFalta(resto); setQtd(String(resto)); setVagaId(null)
+      } else { toast.success(`Guardado no pallet ${r.pallet}`); onClose() }
+    },
     onError: (e) => toast.error(e.message),
   })
   return (
     <Modal open onClose={onClose} title={`Guardar ${item.itemCodigo}`} size="md">
       <div className="p-5 space-y-4 overflow-y-auto">
         <p className="text-sm text-dark-300">{item.itemNome}</p>
+        <p className="text-xs text-dark-400">SAP: <b className="text-dark-200">{num(item.quantidade)}</b> · já guardado: {num(item.quantidade - falta)} · <span className={falta > 0 ? 'text-amber-400' : 'text-green-400'}>falta guardar: <b>{num(falta)}</b></span></p>
         <Select label="Porta-pallet" value={rackId ? String(rackId) : ''} onChange={(e) => { setRackId(Number(e.target.value) || null); setVagaId(null) }} placeholder="Escolha..." options={(racks ?? []).map((r) => ({ value: String(r.id), label: r.codigo }))} />
         {rack && (
           <div>
@@ -77,7 +88,8 @@ function ModalGuardarItem({ item, onClose }: { item: { itemCodigo: string; itemN
             </div>
           </div>
         )}
-        <Input label="Quantidade guardada neste lugar" type="number" min={0} value={qtd} onChange={(e) => setQtd(e.target.value)} />
+        <Input label="Quantidade exata que vai neste lugar" type="number" min={0} value={qtd} onChange={(e) => setQtd(e.target.value)} />
+        {qtd !== '' && Number(qtd) < falta && <p className="text-xs text-amber-400 -mt-2">Sobram {num(Math.round((falta - Number(qtd)) * 1000) / 1000)} — depois de guardar, escolha a posição do lado pro resto.</p>}
         <Button className="w-full" disabled={!vaga} loading={guardarMut.isPending}
           onClick={() => vaga && guardarMut.mutate({ vagaId: vaga.id, itemCodigo: item.itemCodigo, quantidade: qtd === '' ? null : Number(qtd) })}>
           Guardar (o sistema escolhe o pallet com espaço)
@@ -90,7 +102,7 @@ function ModalGuardarItem({ item, onClose }: { item: { itemCodigo: string; itemN
 export function AbaPecas() {
   const [busca, setBusca] = usePersistedState('estoque:pecas:busca', '')
   const [filtro, setFiltro] = usePersistedState<'todos' | 'sem_lugar' | 'guardados'>('estoque:pecas:filtro', 'todos')
-  const [guardando, setGuardando] = useState<{ itemCodigo: string; itemNome: string | null; quantidade: number; porPallet: number } | null>(null)
+  const [guardando, setGuardando] = useState<{ itemCodigo: string; itemNome: string | null; quantidade: number; porPallet: number; falta?: number; guardado?: number } | null>(null)
   const [historico, setHistorico] = useState<{ itemCodigo: string; itemNome: string | null } | null>(null)
   const { data: modo } = trpc.estoque.modo.useQuery()
   const { data, isLoading } = trpc.estoque.pecasSap.useQuery({ q: busca || undefined, filtro })
@@ -98,7 +110,7 @@ export function AbaPecas() {
   return (
     <div>
       <div className="grid grid-cols-3 gap-2 mb-4 max-w-xl">
-        {([['Itens com estoque no SAP', data?.totalSap, 'text-dark-100'], ['Guardados nos porta-pallets', data?.guardados, 'text-green-400'], ['Sem lugar ainda', data?.semLugar, 'text-red-400']] as const).map(([r, v, c]) => (
+        {([['Itens com estoque no SAP', data?.totalSap, 'text-dark-100'], ['Guardados nos porta-pallets', data?.guardados, 'text-green-400'], ['Falta guardar (todo ou parte)', data?.faltaGuardar, 'text-red-400']] as const).map(([r, v, c]) => (
           <div key={r} className="rounded-xl border border-dark-600 bg-dark-800 px-3 py-2">
             <p className="text-[11px] text-dark-400">{r}</p>
             <p className={`text-xl font-bold ${c}`}>{v ?? '—'}</p>
@@ -107,7 +119,7 @@ export function AbaPecas() {
       </div>
       <div className="flex flex-wrap items-center gap-2 mb-3">
         <Input icon={<Search size={14} />} placeholder="Buscar código, código antigo ou descrição..." value={busca} onChange={(e) => setBusca(e.target.value)} className="w-72" />
-        <Select value={filtro} onChange={(e) => setFiltro(e.target.value as typeof filtro)} options={[{ value: 'todos', label: 'Todos' }, { value: 'sem_lugar', label: 'Sem lugar' }, { value: 'guardados', label: 'Já guardados' }]} className="w-40" />
+        <Select value={filtro} onChange={(e) => setFiltro(e.target.value as typeof filtro)} options={[{ value: 'todos', label: 'Todos' }, { value: 'sem_lugar', label: 'Falta guardar' }, { value: 'guardados', label: 'Já guardados' }]} className="w-40" />
         {modo?.fotoSapEm && <span className="text-xs text-dark-500">Estoque do SAP (Revenda) de {formatDateTime(modo.fotoSapEm)} — atualiza de hora em hora</span>}
       </div>
 
@@ -120,6 +132,7 @@ export function AbaPecas() {
                 <p><span className="font-medium text-dark-100">{i.itemCodigo}</span>{i.codigoAntigo && <span className="text-dark-500 ml-2 text-xs">antigo {i.codigoAntigo}</span>}</p>
                 <p className="text-xs text-dark-400">{i.itemNome}</p>
                 <p className="text-xs text-dark-500 mt-0.5">SAP: <b className="text-dark-200">{num(i.quantidade)}</b> em estoque · {num(i.disponivel)} disponível{i.porPallet > 1 ? ` · cabem ${i.porPallet} por pallet` : ''}</p>
+                {i.locais.length > 0 && i.falta > 0 && <p className="text-xs text-amber-400 mt-0.5">Guardado {num(i.guardado)} · <b>falta guardar {num(i.falta)}</b></p>}
                 {i.locais.length === 0 ? (
                   <p className="text-xs text-red-400 mt-0.5">Sem lugar nos porta-pallets</p>
                 ) : i.locais.map((l) => (
@@ -128,7 +141,7 @@ export function AbaPecas() {
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <button onClick={() => setHistorico(i)} title="Por onde passou" className="text-dark-400 hover:text-gold-400"><History size={14} /></button>
-                <Button size="sm" variant="secondary" onClick={() => setGuardando(i)}><PackagePlus size={14} className="mr-1" /> Guardar</Button>
+                <Button size="sm" variant="secondary" onClick={() => setGuardando(i)}><PackagePlus size={14} className="mr-1" /> {i.locais.length > 0 && i.falta > 0 ? 'Guardar o resto' : 'Guardar'}</Button>
               </div>
             </div>
           ))}
@@ -193,7 +206,7 @@ export function AbaCatalogoItens() {
 // pra guardar, igual às máquinas da Odin.
 export function ModalVagaPecas({ vaga, rackCodigo, onClose }: { vaga: Vaga; rackCodigo: string; onClose: () => void }) {
   const [busca, setBusca] = useState('')
-  const [escolhido, setEscolhido] = useState<{ itemCodigo: string; itemNome: string | null; quantidade: number; porPallet: number } | null>(null)
+  const [escolhido, setEscolhido] = useState<{ itemCodigo: string; itemNome: string | null; quantidade: number; porPallet: number; falta?: number; guardado?: number } | null>(null)
   const [qtd, setQtd] = useState('')
   const [pallet, setPallet] = useState<number | null>(null)
   const [editQtd, setEditQtd] = useState<Record<number, string>>({})
@@ -249,9 +262,10 @@ export function ModalVagaPecas({ vaga, rackCodigo, onClose }: { vaga: Vaga; rack
                 <button onClick={() => setEscolhido(null)} className="text-xs text-gold-400 hover:text-gold-300 flex items-center gap-1"><X size={12} /> Trocar</button>
               </div>
               <p className="text-xs text-dark-300">{escolhido.itemNome}</p>
-              <p className="text-xs text-dark-500 mt-1">SAP: {num(escolhido.quantidade)} em estoque · {escolhido.porPallet > 1 ? `cabem ${escolhido.porPallet} por pallet` : 'ocupa o pallet inteiro (muda no Catálogo de Itens)'}</p>
+              <p className="text-xs text-dark-500 mt-1">SAP: {num(escolhido.quantidade)} em estoque{escolhido.falta != null ? ` · falta guardar ${num(escolhido.falta)}` : ''} · {escolhido.porPallet > 1 ? `cabem ${escolhido.porPallet} por pallet` : 'ocupa o pallet inteiro (muda no Catálogo de Itens)'}</p>
             </div>
-            <Input label="Quantidade guardada aqui" type="number" min={0} value={qtd} onChange={(e) => setQtd(e.target.value)} />
+            <Input label="Quantidade exata que vai aqui" type="number" min={0} value={qtd} onChange={(e) => setQtd(e.target.value)} />
+            {escolhido.falta != null && qtd !== '' && Number(qtd) < escolhido.falta && <p className="text-xs text-amber-400 -mt-2">Sobram {num(Math.round((escolhido.falta - Number(qtd)) * 1000) / 1000)} — continuam em "Falta guardar" pra pôr na posição do lado.</p>}
             <div>
               <p className="text-xs text-dark-400 mb-1.5">Em qual pallet?</p>
               <div className="grid grid-cols-2 gap-2">
@@ -276,9 +290,9 @@ export function ModalVagaPecas({ vaga, rackCodigo, onClose }: { vaga: Vaga; rack
               <div className="mt-2 max-h-72 overflow-y-auto rounded-lg border border-dark-600 divide-y divide-dark-700">
                 {isFetching && !data && <p className="px-3 py-2 text-xs text-dark-500">Buscando...</p>}
                 {data?.itens.slice(0, 50).map((i) => (
-                  <button key={i.itemCodigo} onClick={() => { setEscolhido(i); setQtd(i.quantidade > 0 ? String(i.quantidade) : ''); setPallet(null) }} className="w-full text-left px-3 py-2 text-sm hover:bg-dark-700">
+                  <button key={i.itemCodigo} onClick={() => { setEscolhido(i); setQtd(i.falta > 0 ? String(i.falta) : ''); setPallet(null) }} className="w-full text-left px-3 py-2 text-sm hover:bg-dark-700">
                     <span className="font-medium text-dark-100">{i.itemCodigo}</span>
-                    <span className="block text-xs text-dark-400">{i.itemNome} · SAP {num(i.quantidade)}</span>
+                    <span className="block text-xs text-dark-400">{i.itemNome} · SAP {num(i.quantidade)}{i.locais.length > 0 ? ` · falta guardar ${num(i.falta)}` : ''}</span>
                     {i.locais.length > 0 && <span className="block text-xs text-amber-400">Já guardado em {i.locais.map((l) => l.local).join(' | ')}</span>}
                   </button>
                 ))}
