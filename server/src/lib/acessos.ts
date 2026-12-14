@@ -95,10 +95,10 @@ export async function congelarPessoa(userId: number, por: number | null): Promis
   const excecoes = await db.query.usuarioExcecoes.findMany({ where: eq(usuarioExcecoes.userId, userId) })
   const atuais = await chavesAtuais(userId)
   const finais = calcularChavesFinais({ atuais, funcao, excecoes, gerenciadas })
-  const novas = [
-    ...[...atuais].filter((c) => !finais.has(c)).map((feature) => ({ feature, modo: 'add' as const })),
-    ...[...finais].filter((c) => !atuais.has(c)).map((feature) => ({ feature, modo: 'remove' as const })),
-  ]
+  // Só congela o que a pessoa TEM a mais. O que a função dá e ela ainda não
+  // tem NÃO vira 'remove': é tela nova que a função acabou de ganhar (ex.
+  // Almoxarifado aberto pra Joitec/Odin Tubos travou p/ o Estoque, 2026-12-14).
+  const novas = [...atuais].filter((c) => !finais.has(c)).map((feature) => ({ feature, modo: 'add' as const }))
   if (!novas.length) return 0
   await db.delete(usuarioExcecoes).where(and(eq(usuarioExcecoes.userId, userId), inArray(usuarioExcecoes.feature, novas.map((n) => n.feature))))
   await db.insert(usuarioExcecoes).values(novas.map((n) => ({ userId, feature: n.feature, modo: n.modo, criadoPor: por })))
@@ -112,6 +112,7 @@ export async function congelarTodos(): Promise<{ pessoas: number; excecoes: numb
   let excecoes = 0
   for (const p of todos) {
     const n = await congelarPessoa(p.id, null)
+    await recalcularPessoa(p.id) // aplica o que a função ganhou de novo
     if (n) {
       pessoas++
       excecoes += n
