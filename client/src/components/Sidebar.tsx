@@ -705,7 +705,19 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
   // as outras usam o layout padrão (2026-10-23). Um grupo só aparece se
   // sobrar pelo menos 1 item visível pro usuário/empresa atual dentro dele.
   const { data: dadosGrupos } = trpc.sidebarGrupos.listar.useQuery({ empresaId: empresaAtiva?.id ?? null }, { enabled: !!user })
-  const grupos = dadosGrupos?.grupos
+  // Almoxarifado (João, 2026-12-14): na Odin Compressores fica na pasta dela;
+  // nas outras empresas (peças do SAP) vai pra pasta da Expedição.
+  const grupos = (() => {
+    const gs = dadosGrupos?.grupos
+    if (!gs || empresaAtiva?.slug === SO_ODIN_COMPRESSORES) return gs
+    const destino = gs.find((g) => g.itens.includes('/admin/expedicao'))
+    if (!destino) return gs
+    return gs.map((g) =>
+      g.id === destino.id
+        ? { ...g, itens: g.itens.includes('/admin/estoque') ? g.itens : [...g.itens.slice(0, g.itens.indexOf('/admin/expedicao') + 1), '/admin/estoque', ...g.itens.slice(g.itens.indexOf('/admin/expedicao') + 1)] }
+        : { ...g, itens: g.itens.filter((t) => t !== '/admin/estoque') }
+    )
+  })()
   const idsAgrupados = new Set(grupos?.flatMap((g) => g.itens) ?? [])
 
   // Só na Odin Compressores: a pasta CARTEIRA entra DENTRO da pasta ODIN
