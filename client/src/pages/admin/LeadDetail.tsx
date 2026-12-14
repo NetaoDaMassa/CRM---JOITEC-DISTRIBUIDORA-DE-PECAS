@@ -2,6 +2,7 @@ import GravacoesDoContato from '../../components/ui/GravacoesDoContato'
 import BotaoServico from '../../components/servicos/BotaoServico'
 import LojaVirtualLead from '../../components/LojaVirtualLead'
 import ConversaWhatsappLead from '../../components/ConversaWhatsappLead'
+import Observacoes from '../../components/Observacoes'
 import { useState, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
@@ -581,6 +582,8 @@ export default function LeadDetail() {
           </div>
         )}
       </div>
+
+      <Observacoes leadId={lead.id} />
 
       <DadosMetaEReceita metaDados={lead.metaDados} dadosReceita={lead.dadosReceita} cnpj={lead.cnpj} compressorAtual={lead.compressorAtual} />
 

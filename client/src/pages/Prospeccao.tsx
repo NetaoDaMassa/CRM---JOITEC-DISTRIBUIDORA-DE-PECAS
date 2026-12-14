@@ -19,6 +19,7 @@ import Button from '../components/ui/Button'
 import Modal from '../components/ui/Modal'
 import SeloWhatsappNovo, { useMensagensNovasWhatsapp } from '../components/SeloWhatsappNovo'
 import ConversaWhatsappLead from '../components/ConversaWhatsappLead'
+import Observacoes, { SeloSemObservacao, useObservacoesNoMes } from '../components/Observacoes'
 import { soDigitos, usePabxDiscar } from '../components/ui/ContatoButtons'
 import { hojeBrString, primeiroDiaMesString, timeAgo } from '../lib/utils'
 import GravacoesDoContato from '../components/ui/GravacoesDoContato'
@@ -333,6 +334,7 @@ function FichaProspect({
           {p.vendedorNome && <span>Vendedor: {p.vendedorNome}</span>}
           <span className="ml-auto"><BotaoServico clienteId={p.id} /></span>
         </div>
+        <Observacoes clienteId={p.id} />
         <ConversaWhatsappLead clienteId={p.id} />
         {p.prospeccaoInfo && p.prospeccaoOrigem !== 'banco' && (
           <div className="text-xs rounded-lg bg-gold-600/10 border border-gold-600/30 text-gold-300 px-3 py-2">{p.prospeccaoInfo}</div>
@@ -833,6 +835,7 @@ export default function Prospeccao() {
   const hoje = abertos.filter((p) => diasAte(p.prospeccaoProximoContato) === 0)
   const pendentes = abertos.filter((p) => p.pendentes.length)
   const whatsNovas = useMensagensNovasWhatsapp()
+  const obsMes = useObservacoesNoMes()
   const comMensagem = filtrados.filter((p) => whatsNovas.has(p.id))
   const ficha = fichaId ? (lista ?? []).find((p) => p.id === fichaId) ?? null : null
 
@@ -860,6 +863,7 @@ export default function Prospeccao() {
           {p.ultimoContato ? ` · último: ${p.ultimoContato.observacao}` : ''}
         </p>
         <SeloWhatsappNovo m={whatsNovas.get(p.id)} className="mt-1 inline-block" />
+        <SeloSemObservacao falta={obsMes.carregou && ABERTAS.includes(p.prospeccaoEtapa as Etapa) && !obsMes.clientes.has(p.id)} className="mt-1 inline-block" />
       </button>
       <div className="flex flex-col items-end gap-2">
         <BotoesContato p={p} onConfirmar={abrirConfirmar(p)} />
@@ -1006,6 +1010,7 @@ export default function Prospeccao() {
                         >
                           <p className="text-sm font-medium text-dark-100 leading-tight">{p.razaoSocial}</p>
                           <SeloWhatsappNovo m={whatsNovas.get(p.id)} />
+                          <SeloSemObservacao falta={obsMes.carregou && ABERTAS.includes(p.prospeccaoEtapa as Etapa) && !obsMes.clientes.has(p.id)} />
                           <p className="text-[11px] text-dark-400">
                             {[p.cidade, p.estado].filter(Boolean).join('/') || 'Sem cidade'}
                             {ehAdmin && p.vendedorNome ? ` · ${p.vendedorNome}` : ''}

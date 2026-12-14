@@ -82,6 +82,7 @@ import LojaRastreamento from './pages/admin/LojaRastreamento'
 import LigacoesPabx from './pages/admin/LigacoesPabx'
 import Beemotik, { MeuWhatsapp } from './pages/admin/Beemotik'
 import AgendaContatos from './pages/AgendaContatos'
+import ObservacoesDoMes from './pages/ObservacoesDoMes'
 import Servicos from './pages/Servicos'
 import GrupoOdin from './pages/admin/GrupoOdin'
 import LiberacaoCredito from './pages/admin/LiberacaoCredito'
@@ -472,6 +473,7 @@ export default function App() {
           <Route path="vendedor/recados" element={<Recados />} />
           <Route path="meu-whatsapp" element={<MeuWhatsapp />} />
           <Route path="agenda-contatos" element={<AgendaContatos />} />
+          <Route path="observacoes-do-mes" element={<ObservacoesDoMes />} />
           <Route path="vendedor/clientes" element={<Clientes />} />
           <Route path="vendedor/boletos-carteira" element={<BoletosCarteira />} />
           <Route path="vendedor/conferencia-sap" element={<ConferenciaSap />} />

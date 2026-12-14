@@ -6904,3 +6904,68 @@ export const agendaContatos = sqliteTable('agenda_contatos', {
 }, (t) => ({
   telIdx: uniqueIndex('uq_agenda_contatos_telefone').on(t.telefone),
 }))
+
+// Observações do cliente (João, 2026-12-14): agora que os contatos entram
+// sozinhos (Beemotik no WhatsApp + central telefônica), o vendedor precisa
+// de um lugar só pra ESCREVER como está a tratativa — uma linha do tempo de
+// observações. Vale pra cliente da carteira, prospect (os dois em `clientes`)
+// e lead. Cobrança: pelo menos 1 observação nova por mês de cada um
+// (selo no card + contador + relatório). Ninguém apaga: editar guarda o
+// texto antigo em `observacao_edicoes`.
+export const observacoes = sqliteTable('observacoes', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  empresaId: integer('empresa_id').notNull().references(() => empresas.id, { onDelete: 'cascade' }),
+  clienteId: integer('cliente_id').references(() => clientes.id, { onDelete: 'cascade' }),
+  leadId: integer('lead_id').references(() => leads.id, { onDelete: 'cascade' }),
+  texto: text('texto').notNull(),
+  autorId: integer('autor_id').references(() => users.id, { onDelete: 'set null' }),
+  criadoEm: text('criado_em').notNull().default(sql`(datetime('now'))`), // UTC
+  editadoEm: text('editado_em'),
+  editadoPorId: integer('editado_por_id').references(() => users.id, { onDelete: 'set null' }),
+}, (t) => ({
+  clienteIdx: index('idx_observacoes_cliente').on(t.clienteId, t.criadoEm),
+  leadIdx: index('idx_observacoes_lead').on(t.leadId, t.criadoEm),
+  empresaIdx: index('idx_observacoes_empresa_criado').on(t.empresaId, t.criadoEm),
+}))
+
+export const observacaoEdicoes = sqliteTable('observacao_edicoes', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  observacaoId: integer('observacao_id').notNull().references(() => observacoes.id, { onDelete: 'cascade' }),
+  textoAnterior: text('texto_anterior').notNull(),
+  textoNovo: text('texto_novo').notNull(),
+  editadoPorId: integer('editado_por_id').references(() => users.id, { onDelete: 'set null' }),
+  editadoEm: text('editado_em').notNull().default(sql`(datetime('now'))`),
+}, (t) => ({
+  obsIdx: index('idx_observacao_edicoes_obs').on(t.observacaoId),
+}))
+
+// Correção de vínculo no Meu WhatsApp (João, 2026-12-14): vendedor ligou a
+// conversa ao cliente/lead errado → desfaz, e fica registrado quem corrigiu,
+// quando, de onde saiu e por quê. O par telefone × cadastro errado vai pra
+// cá também, pra próxima conversa desse número não cair no mesmo lugar.
+export const beemotikCorrecoes = sqliteTable('beemotik_correcoes', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  sessaoId: text('sessao_id').notNull(),
+  telefone: text('telefone'), // E.164 do contato
+  clienteId: integer('cliente_id'), // cadastro errado (um dos três)
+  leadId: integer('lead_id'),
+  agendaContatoId: integer('agenda_contato_id'),
+  antes: text('antes').notNull(), // descrição legível: "Cliente X (Joitec)"
+  motivo: text('motivo'),
+  porId: integer('por_id').references(() => users.id, { onDelete: 'set null' }),
+  em: text('em').notNull().default(sql`(datetime('now'))`),
+}, (t) => ({
+  sessaoIdx: index('idx_beemotik_correcoes_sessao').on(t.sessaoId),
+  telIdx: index('idx_beemotik_correcoes_tel').on(t.telefone),
+}))
+
+export const observacoesRelations = relations(observacoes, ({ one, many }) => ({
+  autor: one(users, { fields: [observacoes.autorId], references: [users.id], relationName: 'observacaoAutor' }),
+  editadoPor: one(users, { fields: [observacoes.editadoPorId], references: [users.id], relationName: 'observacaoEditadoPor' }),
+  edicoes: many(observacaoEdicoes),
+}))
+
+export const observacaoEdicoesRelations = relations(observacaoEdicoes, ({ one }) => ({
+  observacao: one(observacoes, { fields: [observacaoEdicoes.observacaoId], references: [observacoes.id] }),
+  editadoPor: one(users, { fields: [observacaoEdicoes.editadoPorId], references: [users.id] }),
+}))

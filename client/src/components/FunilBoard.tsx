@@ -1,3 +1,4 @@
+import { primeiroDiaMesString } from '../lib/utils'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Paperclip } from 'lucide-react'
@@ -27,6 +28,7 @@ import HistoricoCliente from './HistoricoCliente'
 import BotaoServico from './servicos/BotaoServico'
 import HistoricoComprasCard from './HistoricoComprasCard'
 import SeloWhatsappNovo, { useMensagensNovasWhatsapp } from './SeloWhatsappNovo'
+import Observacoes, { SeloSemObservacao, useObservacoesNoMes } from './Observacoes'
 import ConversaWhatsappLead from './ConversaWhatsappLead'
 import InadimplenciaCliente from './InadimplenciaCliente'
 import JornadaPedidosCliente from './JornadaPedidosCliente'
@@ -592,6 +594,9 @@ export default function FunilBoard({
   const { data: inadimplentes } = trpc.sapFinanceiro.inadimplentes.useQuery(undefined, { staleTime: 5 * 60_000 })
   const devendo = useMemo(() => new Map((inadimplentes ?? []).map((d) => [d.clienteId, d])), [inadimplentes])
   const whatsNovas = useMensagensNovasWhatsapp()
+  // Pelo menos 1 observação por mês de cada cliente (João, 2026-12-14).
+  const obsMes = useObservacoesNoMes()
+  const mesAtualObs = primeiroDiaMesString()
   // Pedido do cliente andando no SAP/estoque (JornadaPedidosCliente) → etiqueta no card.
   const { data: jornadas } = trpc.expedicao.jornadaMapa.useQuery(undefined, { staleTime: 2 * 60_000 })
   const jornadaPor = useMemo(() => new Map((jornadas ?? []).map((j) => [j.clienteId, j])), [jornadas])
@@ -1093,6 +1098,7 @@ export default function FunilBoard({
                         )
                       })()}
                       <SeloWhatsappNovo m={whatsNovas.get(card.clienteId)} className="mb-2" />
+                      <SeloSemObservacao falta={obsMes.carregou && !card.clienteBalcao && card.mesReferencia === mesAtualObs && !obsMes.clientes.has(card.clienteId)} className="mb-2" />
                       {devendo.has(card.clienteId) && (
                         <p
                           className="text-xs font-semibold text-red-300 bg-red-900/20 border border-red-700/40 rounded-lg px-2 py-1 mb-2"
@@ -2359,6 +2365,7 @@ function CardModal({
           </p>
         ) : (
         <>
+        <Observacoes clienteId={card.clienteId} />
         <ConversaWhatsappLead clienteId={card.clienteId} />
         <ClienteInfoEditavel card={card} />
 

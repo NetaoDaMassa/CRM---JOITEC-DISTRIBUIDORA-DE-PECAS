@@ -11,6 +11,7 @@ import Button from './ui/Button'
 import { Badge } from './ui/Badge'
 import { AvatarIniciais } from './ui/Visual'
 import Modal from './ui/Modal'
+import { SeloSemObservacao, useObservacoesNoMes } from './Observacoes'
 import LeadChangeStatusModal from './LeadChangeStatusModal'
 import LeadContactAttemptForm from './LeadContactAttemptForm'
 import { formatarMoeda } from '../lib/moeda'
@@ -162,6 +163,7 @@ export default function LeadKanbanBoard({
   const navigate = useNavigate()
   const { user } = useAuth()
   const utils = trpc.useUtils()
+  const obsMes = useObservacoesNoMes()
   const colunas = LEAD_STATUS_VALUES.filter((s) => isLeadStatusAllowedForEmpresa(s, empresaSlug))
 
   // Arrastar o card pra outra coluna abre a mesma janela de "mudar etapa"
@@ -365,6 +367,7 @@ export default function LeadKanbanBoard({
                         <ChevronRight size={14} className="text-dark-600 group-hover:text-gold-400 transition-colors shrink-0 mt-0.5" />
                       </div>
 
+                      <SeloSemObservacao falta={obsMes.carregou && !!lead.vendor && !(LEAD_TERMINAL_STATUSES as string[]).includes(lead.status) && !obsMes.leads.has(lead.id)} className="mb-2 mt-1.5" />
                       {parado >= DIAS_ESFRIANDO && (
                         <div className="flex items-center gap-1.5 text-[11px] text-sky-300 bg-sky-500/10 border border-sky-500/20 rounded-lg px-2 py-1 mb-2 mt-1.5" title="Sem próximo contato marcado e ninguém mexeu nesse lead há dias">
                           <Snowflake size={11} /> esquecido: sem próximo contato, parado há {parado} dias

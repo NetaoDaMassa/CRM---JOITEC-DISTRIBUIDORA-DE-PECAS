@@ -42,6 +42,124 @@ function condProspectNovo(empresaId: number) {
   return and(eq(clientes.empresaId, empresaId), eq(clientes.emProspeccao, true), isNotNull(clientes.prospeccaoOrigem), isNull(clientes.deletedAt))
 }
 
+export async function verificarDocumentoProspect(empresaId: number, meusIds: number[], input: { documento: string; telefone?: string }) {
+    const doc = soDig(input.documento)
+    if (doc.length !== 11 && doc.length !== 14) throw new Error('Digite um CNPJ (14 números) ou CPF (11 números).')
+    const iguais = await db.query.clientes.findMany({
+      where: and(
+        isNull(clientes.deletedAt),
+        or(
+          sql`replace(replace(replace(replace(coalesce(${clientes.cnpj}, ''), '.', ''), '/', ''), '-', ''), ' ', '') = ${doc}`,
+          sql`replace(replace(replace(coalesce(${clientes.cpf}, ''), '.', ''), '-', ''), ' ', '') = ${doc}`
+        )
+      ),
+      columns: { id: true, empresaId: true, razaoSocial: true, vendedorAtualId: true, emProspeccao: true, prospeccaoOrigem: true, bancoDesqualificado: true },
+      with: { vendedorAtual: { columns: { name: true } } },
+    })
+    const receita = doc.length === 14 ? await buscarCnpj(doc).catch(() => null) : null
+    // + o mesmo cliente aqui sem CNPJ no cadastro (pelo código SAP ou pelo nome).
+    // (regra única: CNPJ, código SAP, nome e telefone — lib/clienteDuplicado.ts)
+    const aqui = await acharDuplicados(empresaId, { doc, nomes: [receita?.razaoSocial], telefones: [input.telefone, receita?.telefone] })
+    for (const c of aqui)
+      if (!iguais.some((x) => x.id === c.id))
+        iguais.push({ ...c, vendedorAtual: c.vendedorNome ? { name: c.vendedorNome } : null } as unknown as (typeof iguais)[number])
+    const infoAqui = new Map(aqui.map((d) => [d.id, d]))
+    const nomeEmp = new Map((await db.query.empresas.findMany({ columns: { id: true, nome: true } })).map((e) => [e.id, e.nome]))
+    const existentes = iguais.map((c) => ({
+      id: c.id,
+      aqui: c.empresaId === empresaId,
+      empresa: nomeEmp.get(c.empresaId) ?? '',
+      razaoSocial: c.razaoSocial,
+      situacao: c.vendedorAtualId
+        ? c.emProspeccao && c.prospeccaoOrigem
+          ? `em prospecção com ${c.vendedorAtual?.name ?? 'outro vendedor'}`
+          : `na carteira de ${c.vendedorAtual?.name ?? 'outro vendedor'}`
+        : c.bancoDesqualificado
+          ? `no Banco de Clientes (desqualificado: ${c.bancoDesqualificado})`
+          : 'no Banco de Clientes, sem vendedor',
+      semDono: !c.vendedorAtualId,
+      souEu: !!c.vendedorAtualId && meusIds.includes(c.vendedorAtualId),
+      motivos: infoAqui.get(c.id)?.motivos ?? (c.empresaId === empresaId ? ['cnpj'] : []),
+      filial: (infoAqui.get(c.id)?.filial || infoAqui.get(c.id)?.pessoaDiferente) ?? false,
+    }))
+    return { existentes, receita }
+}
+
+export const entradaCriarProspect = z.object({
+        razaoSocial: z.string().min(2),
+        telefoneWhatsapp: z.string().optional(),
+        observacoes: z.string().optional(),
+        canalOrigem: z.enum(CANAL_ORIGEM_VALUES),
+        documento: z.string().optional(),
+        cidade: z.string().optional(),
+        estado: z.string().max(2).optional(),
+        email: z.string().optional(),
+        nomeContato: z.string().optional(),
+        endereco: z.string().optional(),
+        bairro: z.string().optional(),
+        cep: z.string().optional(),
+        proximoContato: dataYmd.optional(),
+        // Só o admin: cadastrar em nome de um vendedor.
+        vendedorId: z.number().optional(),
+        // Gestor confirmou que é outro cliente (nome/telefone igual, CNPJ de outra raiz).
+        confirmarOutroCliente: z.boolean().optional(),
+      })
+
+// Também usado pelo "Criar prospecção" do Meu WhatsApp (beemotik.ts).
+export async function criarProspect(empresaId: number, quem: { id: number; role: string }, input: z.infer<typeof entradaCriarProspect>) {
+      const vendedorAtualId = quem.role !== 'vendor' && input.vendedorId ? input.vendedorId : quem.id
+      const vendedor = await db.query.users.findFirst({ where: eq(users.id, vendedorAtualId) })
+      const uf = input.estado?.trim().toUpperCase() || null
+      const regiao = (uf ? regiaoPorUf(uf) : null) ?? vendedor?.regiao ?? null
+      const doc = soDig(input.documento)
+      {
+        // Mesmo cliente já cadastrado AQUI — por CNPJ/CPF, código SAP do grupo ou nome igual.
+        // + telefone (João, 2026-11-26 — DIRECIONAL: mesmo telefone, CNPJ errado no cadastro antigo).
+        const iguaisAqui = await duplicadosQueBloqueiam(empresaId, { doc, nomes: [input.razaoSocial], telefones: [input.telefoneWhatsapp] })
+        const podeForcar = !!input.confirmarOutroCliente && quem.role !== 'vendor'
+        const forte = iguaisAqui.some((c) => c.motivos.includes('cnpj') || c.motivos.includes('codigo'))
+        const comDono = iguaisAqui.find((c) => c.vendedorAtualId)
+        if (comDono && !(podeForcar && !forte))
+          throw new Error(`Esse cliente já existe nesta empresa: ${descreverDuplicado(comDono)}. Não dá pra cadastrar de novo — se é outro cliente de verdade, peça ao gestor.`)
+        const jaAqui = podeForcar && !forte ? undefined : iguaisAqui[0]
+        if (jaAqui) {
+          // Já existe no banco daqui: em vez de duplicar, puxa esse cadastro.
+          const ok = await assumirParaProspeccao({ clienteId: jaAqui.id, vendedorId: vendedorAtualId, origem: 'banco', alteradoPor: quem.id })
+          if (!ok) throw new Error('Esse cliente acabou de ser pego por outro vendedor.')
+          if (input.proximoContato) await db.update(clientes).set({ prospeccaoProximoContato: input.proximoContato }).where(eq(clientes.id, jaAqui.id))
+          return { id: jaAqui.id, puxouDoBanco: true }
+        }
+      }
+      const result = await db.insert(clientes).values({
+        empresaId: empresaId,
+        razaoSocial: input.razaoSocial.trim(),
+        codigo: `P${Date.now()}`,
+        regiao,
+        cnpj: doc.length === 14 ? doc : null,
+        cpf: doc.length === 11 ? doc : null,
+        cidade: input.cidade?.trim() || null,
+        estado: uf,
+        email: input.email?.trim() || null,
+        nomeContato: input.nomeContato?.trim() || null,
+        endereco: input.endereco?.trim() || null,
+        bairro: input.bairro?.trim() || null,
+        cep: input.cep?.trim() || null,
+        telefoneWhatsapp: input.telefoneWhatsapp,
+        observacoes: input.observacoes,
+        canalOrigem: input.canalOrigem,
+        vendedorAtualId,
+        cadastradoPor: quem.id,
+        emProspeccao: true,
+        prospeccaoOrigem: 'manual',
+        prospeccaoEtapa: 'novo',
+        prospeccaoProximoContato: input.proximoContato ?? hojeBrString(),
+        prospeccaoDesde: agoraSqlite(),
+      })
+      const id = Number(result.lastInsertRowid)
+      await registrarEntrada(id, 'manual', vendedorAtualId, quem.id)
+      return { id, puxouDoBanco: false }
+}
+
 // Prospects que o próprio vendedor caçou (Google, indicação etc.) — ficam
 // fora do Kanban/funil normal até "enviar pra carteira". Nenhum
 // `funil_mensal` é criado enquanto `emProspeccao` for true.
@@ -143,124 +261,11 @@ export const prospeccaoRouter = router({
 
   // Confere um CNPJ/CPF antes de cadastrar: dados da Receita + se já existe
   // em alguma empresa do grupo (e com quem).
-  verificarDocumento: protectedProcedure.input(z.object({ documento: z.string().min(11), telefone: z.string().optional() })).mutation(async ({ ctx, input }) => {
-    const doc = soDig(input.documento)
-    if (doc.length !== 11 && doc.length !== 14) throw new Error('Digite um CNPJ (14 números) ou CPF (11 números).')
-    const iguais = await db.query.clientes.findMany({
-      where: and(
-        isNull(clientes.deletedAt),
-        or(
-          sql`replace(replace(replace(replace(coalesce(${clientes.cnpj}, ''), '.', ''), '/', ''), '-', ''), ' ', '') = ${doc}`,
-          sql`replace(replace(replace(coalesce(${clientes.cpf}, ''), '.', ''), '-', ''), ' ', '') = ${doc}`
-        )
-      ),
-      columns: { id: true, empresaId: true, razaoSocial: true, vendedorAtualId: true, emProspeccao: true, prospeccaoOrigem: true, bancoDesqualificado: true },
-      with: { vendedorAtual: { columns: { name: true } } },
-    })
-    const receita = doc.length === 14 ? await buscarCnpj(doc).catch(() => null) : null
-    // + o mesmo cliente aqui sem CNPJ no cadastro (pelo código SAP ou pelo nome).
-    // (regra única: CNPJ, código SAP, nome e telefone — lib/clienteDuplicado.ts)
-    const aqui = await acharDuplicados(ctx.empresaId, { doc, nomes: [receita?.razaoSocial], telefones: [input.telefone, receita?.telefone] })
-    for (const c of aqui)
-      if (!iguais.some((x) => x.id === c.id))
-        iguais.push({ ...c, vendedorAtual: c.vendedorNome ? { name: c.vendedorNome } : null } as unknown as (typeof iguais)[number])
-    const infoAqui = new Map(aqui.map((d) => [d.id, d]))
-    const nomeEmp = new Map((await db.query.empresas.findMany({ columns: { id: true, nome: true } })).map((e) => [e.id, e.nome]))
-    const existentes = iguais.map((c) => ({
-      id: c.id,
-      aqui: c.empresaId === ctx.empresaId,
-      empresa: nomeEmp.get(c.empresaId) ?? '',
-      razaoSocial: c.razaoSocial,
-      situacao: c.vendedorAtualId
-        ? c.emProspeccao && c.prospeccaoOrigem
-          ? `em prospecção com ${c.vendedorAtual?.name ?? 'outro vendedor'}`
-          : `na carteira de ${c.vendedorAtual?.name ?? 'outro vendedor'}`
-        : c.bancoDesqualificado
-          ? `no Banco de Clientes (desqualificado: ${c.bancoDesqualificado})`
-          : 'no Banco de Clientes, sem vendedor',
-      semDono: !c.vendedorAtualId,
-      souEu: c.vendedorAtualId === ctx.user.id,
-      motivos: infoAqui.get(c.id)?.motivos ?? (c.empresaId === ctx.empresaId ? ['cnpj'] : []),
-      filial: (infoAqui.get(c.id)?.filial || infoAqui.get(c.id)?.pessoaDiferente) ?? false,
-    }))
-    return { existentes, receita }
-  }),
+  verificarDocumento: protectedProcedure.input(z.object({ documento: z.string().min(11), telefone: z.string().optional() })).mutation(({ ctx, input }) => verificarDocumentoProspect(ctx.empresaId, [ctx.user.id], input)),
 
   criar: protectedProcedure
-    .input(
-      z.object({
-        razaoSocial: z.string().min(2),
-        telefoneWhatsapp: z.string().optional(),
-        observacoes: z.string().optional(),
-        canalOrigem: z.enum(CANAL_ORIGEM_VALUES),
-        documento: z.string().optional(),
-        cidade: z.string().optional(),
-        estado: z.string().max(2).optional(),
-        email: z.string().optional(),
-        nomeContato: z.string().optional(),
-        endereco: z.string().optional(),
-        bairro: z.string().optional(),
-        cep: z.string().optional(),
-        proximoContato: dataYmd.optional(),
-        // Só o admin: cadastrar em nome de um vendedor.
-        vendedorId: z.number().optional(),
-        // Gestor confirmou que é outro cliente (nome/telefone igual, CNPJ de outra raiz).
-        confirmarOutroCliente: z.boolean().optional(),
-      })
-    )
-    .mutation(async ({ ctx, input }) => {
-      const vendedorAtualId = ctx.user.role !== 'vendor' && input.vendedorId ? input.vendedorId : ctx.user.id
-      const vendedor = await db.query.users.findFirst({ where: eq(users.id, vendedorAtualId) })
-      const uf = input.estado?.trim().toUpperCase() || null
-      const regiao = (uf ? regiaoPorUf(uf) : null) ?? vendedor?.regiao ?? null
-      const doc = soDig(input.documento)
-      {
-        // Mesmo cliente já cadastrado AQUI — por CNPJ/CPF, código SAP do grupo ou nome igual.
-        // + telefone (João, 2026-11-26 — DIRECIONAL: mesmo telefone, CNPJ errado no cadastro antigo).
-        const iguaisAqui = await duplicadosQueBloqueiam(ctx.empresaId, { doc, nomes: [input.razaoSocial], telefones: [input.telefoneWhatsapp] })
-        const podeForcar = !!input.confirmarOutroCliente && ctx.user.role !== 'vendor'
-        const forte = iguaisAqui.some((c) => c.motivos.includes('cnpj') || c.motivos.includes('codigo'))
-        const comDono = iguaisAqui.find((c) => c.vendedorAtualId)
-        if (comDono && !(podeForcar && !forte))
-          throw new Error(`Esse cliente já existe nesta empresa: ${descreverDuplicado(comDono)}. Não dá pra cadastrar de novo — se é outro cliente de verdade, peça ao gestor.`)
-        const jaAqui = podeForcar && !forte ? undefined : iguaisAqui[0]
-        if (jaAqui) {
-          // Já existe no banco daqui: em vez de duplicar, puxa esse cadastro.
-          const ok = await assumirParaProspeccao({ clienteId: jaAqui.id, vendedorId: vendedorAtualId, origem: 'banco', alteradoPor: ctx.user.id })
-          if (!ok) throw new Error('Esse cliente acabou de ser pego por outro vendedor.')
-          if (input.proximoContato) await db.update(clientes).set({ prospeccaoProximoContato: input.proximoContato }).where(eq(clientes.id, jaAqui.id))
-          return { id: jaAqui.id, puxouDoBanco: true }
-        }
-      }
-      const result = await db.insert(clientes).values({
-        empresaId: ctx.empresaId,
-        razaoSocial: input.razaoSocial.trim(),
-        codigo: `P${Date.now()}`,
-        regiao,
-        cnpj: doc.length === 14 ? doc : null,
-        cpf: doc.length === 11 ? doc : null,
-        cidade: input.cidade?.trim() || null,
-        estado: uf,
-        email: input.email?.trim() || null,
-        nomeContato: input.nomeContato?.trim() || null,
-        endereco: input.endereco?.trim() || null,
-        bairro: input.bairro?.trim() || null,
-        cep: input.cep?.trim() || null,
-        telefoneWhatsapp: input.telefoneWhatsapp,
-        observacoes: input.observacoes,
-        canalOrigem: input.canalOrigem,
-        vendedorAtualId,
-        cadastradoPor: ctx.user.id,
-        emProspeccao: true,
-        prospeccaoOrigem: 'manual',
-        prospeccaoEtapa: 'novo',
-        prospeccaoProximoContato: input.proximoContato ?? hojeBrString(),
-        prospeccaoDesde: agoraSqlite(),
-      })
-      const id = Number(result.lastInsertRowid)
-      await registrarEntrada(id, 'manual', vendedorAtualId, ctx.user.id)
-      return { id, puxouDoBanco: false }
-    }),
+    .input(entradaCriarProspect)
+    .mutation(({ ctx, input }) => criarProspect(ctx.empresaId, ctx.user, input)),
 
   // Muda a etapa. Perdido/Desqualificado exigem motivo; prospect que veio do
   // Banco/SAP volta pro Banco de Clientes (nunca é apagado) — desqualificado

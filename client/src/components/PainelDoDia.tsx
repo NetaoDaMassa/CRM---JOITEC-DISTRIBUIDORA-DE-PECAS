@@ -7,6 +7,8 @@ import { useAuth } from '../contexts/AuthContext'
 import { formatarMoeda } from '../lib/moeda'
 import type { Card } from './FunilBoard'
 import { corTexto } from '../lib/corTexto'
+import { useObservacoesNoMes } from './Observacoes'
+import { primeiroDiaMesString } from '../lib/utils'
 
 // "Painel do dia" no topo do Kanban — substituiu o quadro "Cobertura de
 // contatos" (pedido do João, 2026-10-22, opção A do mockup). Três blocos:
@@ -108,6 +110,8 @@ export default function PainelDoDia({
   // Atualiza sozinho (a cobertura já atualizava a cada 10s — vendedor
   // reclamava que "não batia" sem dar F5).
   const { data } = trpc.funil.painelDoDia.useQuery({ vendedorId, todos, mesReferencia: mes }, { refetchInterval: 20_000 })
+  // Pelo menos 1 observação por mês de cada cliente (João, 2026-12-14).
+  const obsMes = useObservacoesNoMes()
   if (!data) return <div className="mb-4 h-56 rounded-2xl bg-dark-800 border border-dark-600 animate-pulse" />
 
   const admin = user?.role === 'admin'
@@ -123,6 +127,7 @@ export default function PainelDoDia({
   const idsAgenda = new Set(urgencias.clientesCompromissosAtrasados)
   const cardsAgenda = cards.filter((c) => idsAgenda.has(c.clienteId))
   const ids = (l: Card[]) => new Set(l.map((c) => c.funilMensalId))
+  const semObs = obsMes.carregou && mes.slice(0, 7) === primeiroDiaMesString().slice(0, 7) ? cards.filter((c) => !c.clienteBalcao && !obsMes.clientes.has(c.clienteId)) : []
 
   const base = admin ? '/admin' : '/vendedor'
   const lista: Urgencia[] = [
@@ -136,6 +141,7 @@ export default function PainelDoDia({
     },
     { chave: 'leadsAtrasados', n: urgencias.leadsAtrasados, texto: 'Leads com retorno atrasado', cor: '#f0555a', acao: { tipo: 'link', to: `${base}/leads` } },
     { chave: 'parados', n: parados.length, texto: `Orçamentos parados há ${DIAS_PARADO}+ dias sem contato`, cor: '#f2a516', acao: { tipo: 'filtro', cardIds: ids(parados) } },
+    { chave: 'obs', n: semObs.length, texto: 'Clientes sem observação este mês', cor: '#f0555a', acao: { tipo: 'filtro', cardIds: ids(semObs) } },
     { chave: 'whats', n: whatsPendentes.length, texto: 'Contatos clicados sem confirmar', cor: '#f2a516', acao: { tipo: 'filtro', cardIds: ids(whatsPendentes) } },
     { chave: 'pararam', n: cardsPararam.length, texto: 'Clientes que compravam e estão há 60+ dias sem comprar', cor: '#24aff4', acao: { tipo: 'filtro', cardIds: ids(cardsPararam) } },
   ].filter((u) => u.n > 0) as Urgencia[]

@@ -3,7 +3,9 @@ import { desc, eq, inArray, isNotNull, isNull, and, or, sql } from 'drizzle-orm'
 import { router, protectedProcedure, superAdminProcedure } from './_base.js'
 import { idsDaPessoa } from '../lib/metaLigacoes.js'
 import { db } from '../db/client.js'
-import { agendaContatos, beemotikConversas, beemotikNumeros, clienteTelefones, clientes, empresas, leadHistory, leads, users } from '../db/schema.js'
+import { agendaContatos, beemotikConversas, beemotikCorrecoes, beemotikNumeros, clienteTelefones, clientes, empresas, funilMensal, leadContactAttempts, leadHistory, leads, logAuditoria, observacoes, prospeccaoRegistros, registroContato, users } from '../db/schema.js'
+import { CANAL_ORIGEM_VALUES } from '../lib/canalOrigem.js'
+import { criarProspect, verificarDocumentoProspect } from './prospeccao.js'
 import { getRegionIdByDDD } from '../lib/leadsRoundRobin.js'
 import { chaveTelefone, contasDaPessoa } from '../lib/pabxone360.js'
 import { registrarAuditoria } from '../lib/auditoria.js'
@@ -46,6 +48,18 @@ async function listarConversas(input: z.infer<typeof entradaConversas>, soDe: nu
       const agIds = [...new Set(rows.map((r) => r.agendaContatoId).filter((x): x is number => !!x))]
       const agenda = new Map((agIds.length ? await db.query.agendaContatos.findMany({ where: inArray(agendaContatos.id, agIds) }) : []).map((a) => [a.id, a]))
       const todasEmpresas = await db.select({ id: empresas.id, nome: empresas.nome }).from(empresas)
+      // Correções de vínculo (quem desfez, quando, de onde saiu e por quê).
+      const sIds = rows.map((r) => r.sessaoId)
+      const corrRows = sIds.length
+        ? await db
+            .select({ sessaoId: beemotikCorrecoes.sessaoId, antes: beemotikCorrecoes.antes, motivo: beemotikCorrecoes.motivo, em: beemotikCorrecoes.em, por: users.name })
+            .from(beemotikCorrecoes)
+            .leftJoin(users, eq(users.id, beemotikCorrecoes.porId))
+            .where(inArray(beemotikCorrecoes.sessaoId, sIds))
+            .orderBy(desc(beemotikCorrecoes.em))
+        : []
+      const correcoesDe = new Map<string, typeof corrRows>()
+      for (const c of corrRows) correcoesDe.set(c.sessaoId, [...(correcoesDe.get(c.sessaoId) ?? []), c])
       const nomeEmp = new Map(todasEmpresas.map((e) => [e.id, e.nome]))
 
       const completas = rows.map((r) => {
@@ -66,6 +80,7 @@ async function listarConversas(input: z.infer<typeof entradaConversas>, soDe: nu
                 ? [agenda.get(r.agendaContatoId)!.nome, agenda.get(r.agendaContatoId)!.empresa].filter(Boolean).join(' · ')
                 : null,
           onde,
+          correcoes: correcoesDe.get(r.sessaoId) ?? [],
           motivoTexto: r.motivo ? ROTULO_MOTIVO_BEEMOTIK[r.motivo] ?? r.motivo : null,
         }
       })
@@ -100,6 +115,40 @@ async function listarConversas(input: z.infer<typeof entradaConversas>, soDe: nu
       )
       return { totais, opcoesEmpresas, opcoesVendedores, lista: lista.slice(0, 500), cortou: lista.length > 500 }
     }
+
+// "+5547996493773" → "(47) 99649-3773", igual o resto do cadastro.
+function telefoneBr(e164: string): string {
+  const d = e164.replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, '')
+  return d.length === 11 ? `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}` : d.length === 10 ? `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}` : e164
+}
+
+// Conta do vendedor da conversa na empresa escolhida (ou a principal dele).
+async function contaDoDono(dono: number, empresaId?: number) {
+  const contas = await contasDaPessoa(dono)
+  const conta = empresaId ? contas.find((c) => c.empresaId === empresaId) : contas.find((c) => c.id === dono) ?? contas[0]
+  if (!conta) throw new Error('O vendedor não tem conta nessa empresa')
+  return { conta, contas }
+}
+
+// Reprocessa esta e as outras conversas desse telefone que tinham ficado de fora.
+async function reprocessarMesmoTelefone(conv: { sessaoId: string; contatoTelefone: string | null }, ids: number[] | null) {
+  if (!conv.contatoTelefone) return 0
+  const mesmas = await db.query.beemotikConversas.findMany({
+    where: and(eq(beemotikConversas.contatoTelefone, conv.contatoTelefone), isNotNull(beemotikConversas.motivo), ids ? or(inArray(beemotikConversas.userId, ids), eq(beemotikConversas.sessaoId, conv.sessaoId)) : undefined),
+    columns: { sessaoId: true },
+  })
+  for (const m of mesmas) await registrarConversa(m.sessaoId)
+  return mesmas.length
+}
+
+// Cadastros que o vendedor já disse que NÃO são desse telefone ("vinculei
+// errado"): bater só pelo telefone com eles não conta como duplicado.
+async function semOsCorrigidos<T extends { id: number; motivos: string[] }>(telefone: string, existentes: T[]) {
+  const tel = telefoneE164(telefone) ?? telefone
+  const corr = new Set((await db.query.beemotikCorrecoes.findMany({ where: eq(beemotikCorrecoes.telefone, tel), columns: { clienteId: true } })).map((c) => c.clienteId))
+  const fora = existentes.filter((e) => corr.has(e.id) && e.motivos.length > 0 && e.motivos.every((m) => m === 'telefone'))
+  return { existentes: existentes.filter((e) => !fora.includes(e)), ignorouTelefone: fora.length > 0 }
+}
 
 // Quem pode mexer numa conversa: superAdmin, ou o vendedor dela.
 async function conversaDaPessoa(sessaoId: string, user: { id: number; superAdmin?: boolean | null }) {
@@ -281,6 +330,9 @@ export const beemotikRouter = router({
           await registrarAuditoria({ tabela: 'cliente_telefones', registroId: cli.id, acao: 'criar', campo: 'numero', valorNovo: `${formatado} (Beemotik)`, alteradoPor: ctx.user.id })
         }
       }
+      // Vincular de propósito a um cadastro que já tinha sido "desfeito" libera de novo.
+      const telE = telefoneE164(conv.contatoTelefone) ?? conv.contatoTelefone
+      await db.update(beemotikCorrecoes).set({ clienteId: null }).where(and(eq(beemotikCorrecoes.telefone, telE), eq(beemotikCorrecoes.clienteId, cli.id)))
       // Esta e as outras conversas desse telefone que tinham ficado de fora.
       const mesmas = await db.query.beemotikConversas.findMany({
         where: and(eq(beemotikConversas.contatoTelefone, conv.contatoTelefone), isNotNull(beemotikConversas.motivo), ids ? or(inArray(beemotikConversas.userId, ids), eq(beemotikConversas.sessaoId, conv.sessaoId)) : undefined),
@@ -392,12 +444,185 @@ export const beemotikRouter = router({
         const [n] = await db.insert(agendaContatos).values({ ...campos, telefone: tel, criadoPorId: ctx.user.id }).returning({ id: agendaContatos.id })
         id = n.id
       }
+      await db.update(beemotikCorrecoes).set({ agendaContatoId: null }).where(and(eq(beemotikCorrecoes.telefone, tel), eq(beemotikCorrecoes.agendaContatoId, id)))
       const mesmas = await db.query.beemotikConversas.findMany({
         where: and(eq(beemotikConversas.contatoTelefone, conv.contatoTelefone), isNotNull(beemotikConversas.motivo)),
         columns: { sessaoId: true },
       })
       for (const m of mesmas) await registrarConversa(m.sessaoId)
       return { agendaContatoId: id, conversas: mesmas.length }
+    }),
+
+  // "Criar prospecção" (João, 2026-12-14): pede o CNPJ/CPF pra conferir
+  // que esse cliente (ou esse telefone) não é de ninguém antes de cadastrar.
+  verificarProspect: protectedProcedure
+    .input(z.object({ sessaoId: z.string(), documento: z.string().min(11), empresaId: z.number().optional() }))
+    .mutation(async ({ ctx, input }) => {
+      const { conv, dono } = await conversaDaPessoa(input.sessaoId, ctx.user)
+      if (!dono) throw new Error('Ligue o número dessa conversa a um vendedor antes')
+      const { conta } = await contaDoDono(dono, input.empresaId)
+      const meus = await idsDaPessoa(dono)
+      const r = await verificarDocumentoProspect(conta.empresaId, meus, { documento: input.documento, telefone: conv.contatoTelefone ? telefoneBr(conv.contatoTelefone) : undefined })
+      if (!conv.contatoTelefone) return r
+      return { ...r, existentes: (await semOsCorrigidos(conv.contatoTelefone, r.existentes)).existentes }
+    }),
+
+  criarProspect: protectedProcedure
+    .input(
+      z.object({
+        sessaoId: z.string(),
+        empresaId: z.number().optional(),
+        documento: z.string().refine((v) => [11, 14].includes(v.replace(/\D/g, '').length), 'Digite o CNPJ (14 números) ou CPF (11 números)'),
+        razaoSocial: z.string().trim().min(2, 'Escreva o nome da empresa'),
+        nomeContato: z.string().trim().optional(),
+        canalOrigem: z.enum(CANAL_ORIGEM_VALUES),
+        cidade: z.string().trim().optional(),
+        estado: z.string().trim().max(2).optional(),
+        email: z.string().trim().optional(),
+        observacao: z.string().trim().max(4000).optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const { conv, dono, ids } = await conversaDaPessoa(input.sessaoId, ctx.user)
+      if (!dono) throw new Error('Ligue o número dessa conversa a um vendedor antes')
+      if (!conv.contatoTelefone) throw new Error('Essa conversa não tem telefone do cliente')
+      const { conta } = await contaDoDono(dono, input.empresaId)
+      // Já é de alguém (outro vendedor) nesta empresa? criarProspect barra.
+      const conf0 = await verificarDocumentoProspect(conta.empresaId, await idsDaPessoa(dono), { documento: input.documento, telefone: telefoneBr(conv.contatoTelefone) })
+      const { existentes, ignorouTelefone } = await semOsCorrigidos(conv.contatoTelefone, conf0.existentes)
+      const conf = { ...conf0, existentes }
+      const deOutro = conf.existentes.find((e) => e.aqui && !e.semDono && !e.souEu)
+      if (deOutro) throw new Error(`Esse cliente já existe: ${deOutro.razaoSocial} (${deOutro.situacao}). Não dá pra cadastrar de novo — fale com o gestor.`)
+      const meu = conf.existentes.find((e) => e.aqui && e.souEu)
+      if (meu) throw new Error(`Esse cliente já é seu: ${meu.razaoSocial} (${meu.situacao}). Use "Vincular a cliente".`)
+      const r = await criarProspect(conta.empresaId, { id: conta.id, role: 'vendor' }, {
+        razaoSocial: input.razaoSocial,
+        documento: input.documento,
+        nomeContato: input.nomeContato || undefined,
+        canalOrigem: input.canalOrigem,
+        cidade: input.cidade || undefined,
+        estado: input.estado || undefined,
+        email: input.email || undefined,
+        // Telefone igual ao de um cadastro que já foi "desfeito": não deixa o
+        // criarProspect puxar aquele cadastro; o telefone entra logo abaixo.
+        telefoneWhatsapp: ignorouTelefone ? undefined : telefoneBr(conv.contatoTelefone),
+      })
+      // Cadastro puxado do Banco já pode ter outro telefone: garante este.
+      const cli = await db.query.clientes.findFirst({ where: eq(clientes.id, r.id) })
+      const chave = chaveTelefone(conv.contatoTelefone)
+      if (cli && chave) {
+        const extras = await db.query.clienteTelefones.findMany({ where: eq(clienteTelefones.clienteId, cli.id) })
+        const jaTem = [cli.telefoneWhatsapp, ...extras.map((e) => e.numero)].some((n) => n && chaveTelefone(n) === chave)
+        if (!jaTem) {
+          if (!cli.telefoneWhatsapp?.trim()) await db.update(clientes).set({ telefoneWhatsapp: telefoneBr(conv.contatoTelefone) }).where(eq(clientes.id, cli.id))
+          else await db.insert(clienteTelefones).values({ clienteId: cli.id, numero: telefoneBr(conv.contatoTelefone), rotulo: 'WhatsApp (Beemotik)' })
+        }
+      }
+      if (input.observacao) await db.insert(observacoes).values({ empresaId: conta.empresaId, clienteId: r.id, texto: input.observacao, autorId: ctx.user.id })
+      await registrarAuditoria({ tabela: 'clientes', registroId: r.id, acao: 'criar', campo: 'prospeccao', valorNovo: `Prospect criado pelo Meu WhatsApp (Beemotik)${r.puxouDoBanco ? ' — puxado do Banco de Clientes' : ''}`, alteradoPor: ctx.user.id })
+      const conversas = await reprocessarMesmoTelefone(conv, ids)
+      const depois = await db.query.beemotikConversas.findFirst({ where: eq(beemotikConversas.sessaoId, input.sessaoId) })
+      return { clienteId: r.id, puxouDoBanco: r.puxouDoBanco, registrada: !!(depois?.prospeccaoRegistroId || depois?.registroContatoId), conversas }
+    }),
+
+  // Vinculou errado (João, 2026-12-14): desfaz o vínculo e deixa registrado
+  // quem corrigiu, quando, de onde saiu e por quê. O contato que tinha
+  // contado sai; o par telefone × cadastro errado fica bloqueado pra próxima
+  // conversa desse número; a conversa volta pra pendência pra vincular certo.
+  desfazerVinculo: protectedProcedure
+    .input(z.object({ sessaoId: z.string(), motivo: z.string().trim().min(5, 'Escreva por que está corrigindo') }))
+    .mutation(async ({ ctx, input }) => {
+      const { conv, ids } = await conversaDaPessoa(input.sessaoId, ctx.user)
+      if (!conv.clienteId && !conv.leadId && !conv.agendaContatoId) throw new Error('Essa conversa não está vinculada a nada')
+      const tel = conv.contatoTelefone ? telefoneE164(conv.contatoTelefone) ?? conv.contatoTelefone : null
+      const chave = conv.contatoTelefone ? chaveTelefone(conv.contatoTelefone) : null
+      let antes = ''
+      if (conv.clienteId) {
+        const c = await db.query.clientes.findFirst({ where: eq(clientes.id, conv.clienteId), columns: { razaoSocial: true, emProspeccao: true, empresaId: true } })
+        const emp = c ? await db.query.empresas.findFirst({ where: eq(empresas.id, c.empresaId), columns: { nome: true } }) : null
+        antes = `${c?.emProspeccao ? 'Prospect' : 'Cliente'} ${c?.razaoSocial ?? `#${conv.clienteId}`}${emp?.nome ? ` (${emp.nome})` : ''}`
+      } else if (conv.leadId) {
+        const l = await db.query.leads.findFirst({ where: eq(leads.id, conv.leadId), columns: { name: true } })
+        antes = `Lead ${l?.name ?? `#${conv.leadId}`}`
+      } else if (conv.agendaContatoId) {
+        const a = await db.query.agendaContatos.findFirst({ where: eq(agendaContatos.id, conv.agendaContatoId) })
+        antes = `Agenda: ${a?.nome ?? '?'} (${a?.tipo ?? conv.motivo})`
+      }
+
+      // 1) Tira o contato que tinha contado.
+      if (conv.registroContatoId) {
+        const reg = await db.query.registroContato.findFirst({ where: eq(registroContato.id, conv.registroContatoId) })
+        if (reg && !reg.deletedAt) {
+          if (reg.origem === 'beemotik') await db.update(registroContato).set({ deletedAt: new Date().toISOString().replace('T', ' ').slice(0, 19) }).where(eq(registroContato.id, reg.id))
+          // Era o clique do vendedor confirmado pela Beemotik: volta a ser só o clique.
+          else await db.update(registroContato).set({ resultado: null, observacao: reg.observacao.split('\n— Beemotik —\n')[0] }).where(eq(registroContato.id, reg.id))
+          await db
+            .update(funilMensal)
+            .set({ qtdTentativasContato: sql`max(${funilMensal.qtdTentativasContato} - 1, 0)` })
+            .where(eq(funilMensal.id, reg.funilMensalId))
+        }
+      }
+      if (conv.prospeccaoRegistroId) await db.delete(prospeccaoRegistros).where(eq(prospeccaoRegistros.id, conv.prospeccaoRegistroId))
+      if (conv.leadId && conv.iniciadaEm) {
+        await db
+          .delete(leadContactAttempts)
+          .where(and(eq(leadContactAttempts.leadId, conv.leadId), eq(leadContactAttempts.channel, 'whatsapp'), eq(leadContactAttempts.result, 'confirmado'), eq(leadContactAttempts.createdAt, conv.iniciadaEm)))
+        await db.update(leads).set({ attemptCount: sql`max(coalesce(${leads.attemptCount}, 0) - 1, 0)` }).where(eq(leads.id, conv.leadId))
+        const l = await db.query.leads.findFirst({ where: eq(leads.id, conv.leadId), columns: { empresaId: true } })
+        if (l) await db.insert(leadHistory).values({ empresaId: l.empresaId, leadId: conv.leadId, userId: ctx.user.id, action: 'tentativa_contato', details: `Conversa do WhatsApp desvinculada deste lead (correção): ${input.motivo}` })
+      }
+
+      // 2) Telefone que o vínculo (Beemotik) tinha gravado no cadastro errado sai.
+      if (conv.clienteId && chave) {
+        const extras = await db.query.clienteTelefones.findMany({ where: eq(clienteTelefones.clienteId, conv.clienteId) })
+        for (const e of extras)
+          if (e.rotulo === 'WhatsApp (Beemotik)' && chaveTelefone(e.numero) === chave) {
+            await db.delete(clienteTelefones).where(eq(clienteTelefones.id, e.id))
+            await registrarAuditoria({ tabela: 'cliente_telefones', registroId: conv.clienteId, acao: 'excluir', campo: 'numero', valorAnterior: `${e.numero} (Beemotik)`, valorNovo: `removido na correção: ${input.motivo}`, alteradoPor: ctx.user.id })
+          }
+        const cli = await db.query.clientes.findFirst({ where: eq(clientes.id, conv.clienteId), columns: { telefoneWhatsapp: true } })
+        if (cli?.telefoneWhatsapp && chaveTelefone(cli.telefoneWhatsapp) === chave) {
+          const veioDaBeemotik = await db.query.logAuditoria.findFirst({
+            where: and(eq(logAuditoria.tabela, 'clientes'), eq(logAuditoria.registroId, conv.clienteId), eq(logAuditoria.campo, 'telefoneWhatsapp'), sql`${logAuditoria.valorNovo} like '% (Beemotik)'`),
+          })
+          if (veioDaBeemotik) {
+            await db.update(clientes).set({ telefoneWhatsapp: veioDaBeemotik.valorAnterior || null }).where(eq(clientes.id, conv.clienteId))
+            await registrarAuditoria({ tabela: 'clientes', registroId: conv.clienteId, acao: 'editar', campo: 'telefoneWhatsapp', valorAnterior: cli.telefoneWhatsapp, valorNovo: `${veioDaBeemotik.valorAnterior ?? ''} (correção Beemotik: ${input.motivo})`, alteradoPor: ctx.user.id })
+          }
+        }
+      }
+
+      // 3) Registro da correção + bloqueio do par telefone × cadastro errado.
+      await db.insert(beemotikCorrecoes).values({
+        sessaoId: conv.sessaoId,
+        telefone: tel,
+        clienteId: conv.clienteId,
+        leadId: conv.clienteId ? null : conv.leadId,
+        agendaContatoId: conv.clienteId || conv.leadId ? null : conv.agendaContatoId,
+        antes,
+        motivo: input.motivo,
+        porId: ctx.user.id,
+      })
+      await db
+        .update(beemotikConversas)
+        .set({ clienteId: null, leadId: null, registroContatoId: null, prospeccaoRegistroId: null, agendaContatoId: null, motivo: 'cliente_nao_encontrado' })
+        .where(eq(beemotikConversas.sessaoId, conv.sessaoId))
+      await registrarConversa(conv.sessaoId)
+      // Outras conversas desse número que tinham caído no mesmo cadastro errado também voltam.
+      const iguais = await db.query.beemotikConversas.findMany({
+        where: and(
+          eq(beemotikConversas.contatoTelefone, conv.contatoTelefone ?? ''),
+          conv.clienteId ? eq(beemotikConversas.clienteId, conv.clienteId) : conv.leadId ? eq(beemotikConversas.leadId, conv.leadId) : eq(beemotikConversas.agendaContatoId, conv.agendaContatoId!),
+          ids ? inArray(beemotikConversas.userId, ids) : undefined
+        ),
+        columns: { sessaoId: true },
+      })
+      const depois = await db.query.beemotikConversas.findFirst({ where: eq(beemotikConversas.sessaoId, conv.sessaoId) })
+      return {
+        antes,
+        outrasNoMesmoCadastro: iguais.length,
+        agora: depois?.motivo ? ROTULO_MOTIVO_BEEMOTIK[depois.motivo] ?? depois.motivo : 'registrada',
+      }
     }),
 
   // Tenta de novo as que ficaram de fora (ex.: depois de ligar a integração

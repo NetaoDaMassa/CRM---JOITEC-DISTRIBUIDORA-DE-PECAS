@@ -81,6 +81,7 @@ import { lojaRastreamentoRouter } from './lojaRastreamento.js'
 import { pabxRouter } from './pabx.js'
 import { beemotikRouter } from './beemotik.js'
 import { agendaContatosRouter } from './agendaContatos.js'
+import { observacoesRouter } from './observacoes.js'
 import { motivosPerdaRouter } from './motivosPerda.js'
 import { clientesDuplicadosRouter } from './clientesDuplicados.js'
 import { devolucoesRouter } from './devolucoes.js'
@@ -196,6 +197,7 @@ export const appRouter = router({
   pabx: pabxRouter,
   beemotik: beemotikRouter,
   agendaContatos: agendaContatosRouter,
+  observacoes: observacoesRouter,
   motivosPerda: motivosPerdaRouter,
   clientesDuplicados: clientesDuplicadosRouter,
   devolucoes: devolucoesRouter,

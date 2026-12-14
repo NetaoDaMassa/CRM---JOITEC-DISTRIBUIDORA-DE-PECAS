@@ -315,6 +315,187 @@ function CriarLead({ sessaoId, nomeSugerido }: { sessaoId: string; nomeSugerido:
   )
 }
 
+// "Criar prospecção" (João, 2026-12-14): pede o CNPJ/CPF pra conferir que
+// esse cliente (e esse telefone) não é de ninguém antes de cadastrar.
+const CANAIS = [
+  { value: 'google', label: 'Google' },
+  { value: 'indicacao', label: 'Indicação' },
+  { value: 'redes_sociais', label: 'Redes sociais' },
+  { value: 'porta_a_porta', label: 'Porta a porta' },
+  { value: 'outro', label: 'Outro (chegou pelo WhatsApp)' },
+]
+const MOTIVO_DUP: Record<string, string> = { cnpj: 'mesmo CNPJ', codigo: 'mesmo código SAP', nome: 'mesmo nome', telefone: 'mesmo telefone' }
+
+function CriarProspeccao({ sessaoId, nomeSugerido }: { sessaoId: string; nomeSugerido: string | null }) {
+  const utils = trpc.useUtils()
+  const [aberto, setAberto] = useState(false)
+  const vazio = { documento: '', razaoSocial: '', contato: nomeSugerido ?? '', cidade: '', estado: '', email: '', canal: 'outro', obs: '', empresaId: '' }
+  const [f, setF] = useState(vazio)
+  const set = (p: Partial<typeof vazio>) => setF((x) => ({ ...x, ...p }))
+  const { data: ops } = trpc.beemotik.opcoesLead.useQuery({ sessaoId }, { enabled: aberto })
+  const verificar = trpc.beemotik.verificarProspect.useMutation({
+    onSuccess: (r) => {
+      if (r.receita)
+        set({
+          razaoSocial: r.receita.razaoSocial || f.razaoSocial,
+          cidade: r.receita.municipio || f.cidade,
+          estado: r.receita.uf || f.estado,
+          email: f.email || r.receita.email || '',
+        })
+    },
+    onError: (e) => toast.error(e.message),
+  })
+  const criar = trpc.beemotik.criarProspect.useMutation({
+    onSuccess: (r) => {
+      toast.success(`${r.puxouDoBanco ? 'Já existia no Banco de Clientes — foi puxado pra sua prospecção' : 'Prospecção criada'}${r.registrada ? ' e a conversa contou como contato.' : '.'}`)
+      setAberto(false)
+      setF(vazio)
+      verificar.reset()
+      utils.beemotik.conversas.invalidate()
+      utils.beemotik.minhasConversas.invalidate()
+      utils.beemotik.meuResumo.invalidate()
+    },
+    onError: (e) => toast.error(e.message),
+  })
+  if (!aberto)
+    return (
+      <p className="text-xs text-dark-400">
+        É uma empresa nova pra prospectar?{' '}
+        <button className="text-gold-300 underline" onClick={() => setAberto(true)}>
+          Criar prospecção
+        </button>
+      </p>
+    )
+  const empresasOp = ops?.empresas ?? []
+  const empresaId = f.empresaId ? Number(f.empresaId) : empresasOp[0]?.id
+  const existentes = verificar.data?.existentes ?? []
+  const bloqueado = existentes.some((e) => e.aqui && !e.semDono && !e.filial)
+  const docOk = [11, 14].includes(f.documento.replace(/\D/g, '').length)
+  return (
+    <div className="rounded-lg border border-sky-700/40 bg-sky-900/10 p-3 space-y-2 max-w-3xl">
+      <p className="text-xs text-sky-200">
+        <b>Criar prospecção.</b> Digite o CNPJ (ou CPF) e clique em <b>Conferir</b>: o CRM busca na Receita e confere se esse cliente ou esse telefone já é de alguém no grupo.
+      </p>
+      <div className="flex flex-wrap items-end gap-2">
+        {empresasOp.length > 1 && (
+          <div className="w-56">
+            <Select label="Empresa" options={empresasOp.map((e) => ({ value: String(e.id), label: e.nome }))} value={String(empresaId ?? '')} onChange={(e) => (set({ empresaId: e.target.value }), verificar.reset())} />
+          </div>
+        )}
+        <div className="w-60">
+          <Input label="CNPJ ou CPF" placeholder="00.000.000/0000-00" value={f.documento} onChange={(e) => (set({ documento: e.target.value }), verificar.reset())} />
+        </div>
+        <Button size="sm" variant="secondary" disabled={!docOk} loading={verificar.isPending} onClick={() => verificar.mutate({ sessaoId, documento: f.documento, empresaId })}>
+          Conferir
+        </Button>
+      </div>
+      {verificar.data && (
+        <div className="space-y-1">
+          {existentes.length === 0 ? (
+            <div className="text-sm rounded-lg bg-green-500/10 text-green-400 px-3 py-2">Não existe em nenhuma empresa do grupo, nem com esse telefone. Pode cadastrar.</div>
+          ) : (
+            existentes.map((e) => (
+              <div key={e.id} className={`text-sm rounded-lg px-3 py-2 ${e.aqui && !e.semDono && !e.filial ? 'bg-red-500/10 text-red-300' : 'bg-amber-500/10 text-amber-300'}`}>
+                <b>{e.empresa}:</b> {e.razaoSocial} — {e.situacao}
+                {e.aqui && e.motivos.length > 0 && <span className="opacity-75"> ({e.motivos.map((m) => MOTIVO_DUP[m] ?? m).join(', ')})</span>}
+                {e.aqui && e.semDono && ' · ao cadastrar, esse cadastro é puxado pra sua prospecção (sem duplicar).'}
+                {e.aqui && e.souEu && ' · já é seu: use "Buscar cliente" e Vincular.'}
+              </div>
+            ))
+          )}
+          {verificar.data.receita?.situacao && verificar.data.receita.situacao.toUpperCase() !== 'ATIVA' && (
+            <div className="text-sm rounded-lg bg-red-500/10 text-red-300 px-3 py-2">Situação na Receita: {verificar.data.receita.situacao}</div>
+          )}
+        </div>
+      )}
+      {verificar.data && !bloqueado && (
+        <form
+          className="space-y-2"
+          onSubmit={(e) => {
+            e.preventDefault()
+            criar.mutate({
+              sessaoId,
+              empresaId,
+              documento: f.documento,
+              razaoSocial: f.razaoSocial,
+              nomeContato: f.contato || undefined,
+              canalOrigem: f.canal as 'outro',
+              cidade: f.cidade || undefined,
+              estado: f.estado || undefined,
+              email: f.email || undefined,
+              observacao: f.obs || undefined,
+            })
+          }}
+        >
+          <Input label="Nome / Razão social" value={f.razaoSocial} onChange={(e) => set({ razaoSocial: e.target.value })} />
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+            <Input label="Contato (pessoa)" value={f.contato} onChange={(e) => set({ contato: e.target.value })} />
+            <Input label="Cidade" value={f.cidade} onChange={(e) => set({ cidade: e.target.value })} />
+            <Input label="UF" maxLength={2} value={f.estado} onChange={(e) => set({ estado: e.target.value.toUpperCase() })} />
+            <Select label="De onde veio" options={CANAIS} value={f.canal} onChange={(e) => set({ canal: e.target.value })} />
+          </div>
+          <Input label="Observação (como foi a conversa) — opcional" value={f.obs} onChange={(e) => set({ obs: e.target.value })} />
+          <div className="flex gap-2 items-center">
+            <Button size="sm" type="submit" loading={criar.isPending} disabled={f.razaoSocial.trim().length < 2}>
+              Criar prospecção
+            </Button>
+            <button type="button" className="text-xs text-dark-500 underline" onClick={() => setAberto(false)}>
+              cancelar
+            </button>
+          </div>
+        </form>
+      )}
+      {(!verificar.data || bloqueado) && (
+        <button type="button" className="text-xs text-dark-500 underline" onClick={() => setAberto(false)}>
+          cancelar
+        </button>
+      )}
+    </div>
+  )
+}
+
+// Vinculou errado (João, 2026-12-14): desfaz e fica registrado quem, quando,
+// de onde saiu e por quê. A conversa volta pra vincular certo.
+function CorrigirVinculo({ sessaoId, onde }: { sessaoId: string; onde: string }) {
+  const utils = trpc.useUtils()
+  const [aberto, setAberto] = useState(false)
+  const [motivo, setMotivo] = useState('')
+  const desfazer = trpc.beemotik.desfazerVinculo.useMutation({
+    onSuccess: (r) => {
+      toast.success(`Vínculo com ${r.antes} desfeito e registrado. Agora: ${r.agora}.`)
+      setAberto(false)
+      setMotivo('')
+      utils.beemotik.conversas.invalidate()
+      utils.beemotik.minhasConversas.invalidate()
+      utils.beemotik.meuResumo.invalidate()
+    },
+    onError: (e) => toast.error(e.message),
+  })
+  if (!aberto)
+    return (
+      <button type="button" className="mt-2 text-xs text-amber-300 underline" onClick={() => setAberto(true)}>
+        Vinculei errado — corrigir
+      </button>
+    )
+  return (
+    <div className="mt-2 rounded-lg border border-amber-700/50 bg-amber-900/10 p-3 space-y-2 max-w-2xl">
+      <p className="text-xs text-amber-200">
+        Vai desfazer o vínculo com <b>{onde}</b>: o contato que contou sai, o telefone que entrou no cadastro errado sai, e a conversa volta pra você vincular no lugar certo.
+        Fica registrado que <b>você</b> corrigiu, quando e o motivo.
+      </p>
+      <Input label="Por que está corrigindo?" placeholder="Ex.: era o Mercado do João, não o Mercado São João" value={motivo} onChange={(e) => setMotivo(e.target.value)} />
+      <div className="flex gap-2 items-center">
+        <Button size="sm" variant="danger" loading={desfazer.isPending} disabled={motivo.trim().length < 5} onClick={() => desfazer.mutate({ sessaoId, motivo: motivo.trim() })}>
+          Desfazer vínculo
+        </Button>
+        <button type="button" className="text-xs text-dark-500 underline" onClick={() => setAberto(false)}>
+          cancelar
+        </button>
+      </div>
+    </div>
+  )
+}
+
 function VincularCliente({ sessaoId, telefoneCliente, nomeContato }: { sessaoId: string; telefoneCliente: string | null; nomeContato: string | null }) {
   const utils = trpc.useUtils()
   const [termo, setTermo] = useState('')
@@ -335,7 +516,7 @@ function VincularCliente({ sessaoId, telefoneCliente, nomeContato }: { sessaoId:
   return (
     <div className="mt-3 border-t border-dark-700 pt-3 space-y-2" onClick={(e) => e.stopPropagation()}>
       <p className="text-xs text-dark-400">
-        Esse telefone ({telefone(telefoneCliente)}) é de algum cliente? Busque e clique em <b>Vincular</b>. Se não for cliente ainda, use <b>Criar como lead</b>; se for fornecedor, transportadora ou alguém do grupo, marque lá embaixo: o telefone entra no cadastro dele e a conversa conta. As próximas conversas desse
+        Esse telefone ({telefone(telefoneCliente)}) é de algum cliente? Busque e clique em <b>Vincular</b>. Se não for cliente ainda, use <b>Criar como lead</b> ou <b>Criar prospecção</b>; se for fornecedor, transportadora ou alguém do grupo, marque lá embaixo: o telefone entra no cadastro dele e a conversa conta. As próximas conversas desse
         número já entram sozinhas.
       </p>
       <form
@@ -376,6 +557,7 @@ function VincularCliente({ sessaoId, telefoneCliente, nomeContato }: { sessaoId:
         </div>
       )}
       <CriarLead sessaoId={sessaoId} nomeSugerido={nomeContato} />
+      <CriarProspeccao sessaoId={sessaoId} nomeSugerido={nomeContato} />
       <NaoECliente sessaoId={sessaoId} nomeSugerido={nomeContato} />
     </div>
   )
@@ -514,6 +696,7 @@ function Conversas({ modo = 'admin' }: { modo?: 'admin' | 'meu' }) {
                         <span className={`text-xs ${TIPO_AGENDA[c.motivo ?? ''] ? TIPO_AGENDA[c.motivo!].classe : 'text-amber-300'}`}>{c.motivoTexto ?? 'aguardando'}</span>
                       )}
                       {!c.encerradaEm && <span className="block text-xs text-dark-500">conversa em andamento</span>}
+                      {c.correcoes.length > 0 && <span className="block text-xs text-amber-300">✏️ vínculo corrigido</span>}
                     </td>
                   </tr>
                   {aberta === c.sessaoId && (
@@ -526,6 +709,19 @@ function Conversas({ modo = 'admin' }: { modo?: 'admin' | 'meu' }) {
                               Tentar registrar esta
                             </Button>
                           </div>
+                        )}
+                        {c.correcoes.length > 0 && (
+                          <div className="mt-2 space-y-1">
+                            {c.correcoes.map((k, i) => (
+                              <p key={i} className="text-xs text-amber-300">
+                                ✏️ Corrigido por {k.por ?? '—'} em {dataHoraBr(k.em)} — estava em: {k.antes}
+                                {k.motivo ? ` · motivo: ${k.motivo}` : ''}
+                              </p>
+                            ))}
+                          </div>
+                        )}
+                        {(c.clienteId || c.leadId || c.agendaContatoId) && (
+                          <CorrigirVinculo sessaoId={c.sessaoId} onde={c.cliente ?? (c.leadId ? 'o lead' : 'o cliente')} />
                         )}
                         {!c.onde && c.motivo === 'cliente_nao_encontrado' && (
                           <VincularCliente sessaoId={c.sessaoId} telefoneCliente={c.contatoTelefone} nomeContato={c.contatoNome} />

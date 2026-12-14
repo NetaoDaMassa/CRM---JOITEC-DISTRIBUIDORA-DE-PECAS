@@ -19,7 +19,7 @@
 import crypto from 'node:crypto'
 import { and, desc, eq, gte, inArray, isNull } from 'drizzle-orm'
 import { db } from '../db/client.js'
-import { beemotikConversas, beemotikEventos, beemotikNumeros, funilMensal, prospeccaoRegistros, registroContato } from '../db/schema.js'
+import { beemotikConversas, beemotikCorrecoes, beemotikEventos, beemotikNumeros, funilMensal, prospeccaoRegistros, registroContato } from '../db/schema.js'
 import { mesReferenciaAtual } from './dataBr.js'
 import { getConfigBool, getConfigTexto } from './configuracoes.js'
 import { TERMINAL_STATUSES } from './leadsStatus.js'
@@ -254,7 +254,14 @@ export async function registrarConversa(sessaoId: string): Promise<void> {
   const { porTelCliente, porTelLead } = await montarIndiceTelefones(empresaIds)
   const dataHora = c.iniciadaEm ?? new Date().toISOString().replace('T', ' ').slice(0, 19)
 
-  const cliente = await escolherCliente(porTelCliente.get(chave) ?? [], contas.map((x) => x.id))
+  // Cadastros que alguém já desfez pra esse telefone ("vinculou errado").
+  const tel = telefoneE164(c.contatoTelefone) ?? c.contatoTelefone
+  const corrigidos = await db.query.beemotikCorrecoes.findMany({ where: eq(beemotikCorrecoes.telefone, tel) })
+  const naoCliente = new Set(corrigidos.map((x) => x.clienteId).filter(Boolean))
+  const naoLead = new Set(corrigidos.map((x) => x.leadId).filter(Boolean))
+  const naoAgenda = new Set(corrigidos.map((x) => x.agendaContatoId).filter(Boolean))
+
+  const cliente = await escolherCliente((porTelCliente.get(chave) ?? []).filter((x) => !naoCliente.has(x.id)), contas.map((x) => x.id))
   if (cliente) {
     const quem = contaNaEmpresa(cliente.empresaId) ?? num.userId
     const funil = await db.query.funilMensal.findFirst({
@@ -324,7 +331,7 @@ export async function registrarConversa(sessaoId: string): Promise<void> {
     return void (await marcar({ userId: num.userId, empresaId: cliente.empresaId, clienteId: cliente.id, registroContatoId: registroId, motivo: null }))
   }
 
-  const lead = escolherLead(porTelLead.get(chave) ?? [])
+  const lead = escolherLead((porTelLead.get(chave) ?? []).filter((x) => !naoLead.has(x.id)))
   if (lead) {
     const quem = contaNaEmpresa(lead.empresaId) ?? num.userId
     await registrarLigacaoEfetivaNoLead(lead.id, quem, dataHora, `Conversa no WhatsApp confirmada pela Beemotik${c.resumo ? ` — ${c.resumo}` : ''}`, 'whatsapp')
@@ -334,7 +341,7 @@ export async function registrarConversa(sessaoId: string): Promise<void> {
   // Fornecedor / transportadora / contato interno (Agenda de contatos):
   // não é cliente — fica marcado com o tipo e não vira pendência.
   const agenda = await acharNaAgenda(c.contatoTelefone)
-  if (agenda) return void (await marcar({ userId: num.userId, agendaContatoId: agenda.id, motivo: agenda.tipo }))
+  if (agenda && !naoAgenda.has(agenda.id)) return void (await marcar({ userId: num.userId, agendaContatoId: agenda.id, motivo: agenda.tipo }))
 
   await marcar({ userId: num.userId, agendaContatoId: null, motivo: 'cliente_nao_encontrado' })
 }

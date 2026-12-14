@@ -1,3 +1,4 @@
+import Observacoes from '../components/Observacoes'
 import { useState } from 'react'
 import { AvisoClienteParado } from '../components/ClientesParados'
 import { useParams, useNavigate, Link } from 'react-router-dom'
@@ -653,6 +654,8 @@ export default function ClienteDetail() {
 
       <AvisoClienteParado clienteId={cliente.id} />
       <ResumoCliente clienteId={cliente.id} />
+
+      <Observacoes clienteId={cliente.id} />
 
       <InadimplenciaCliente clienteId={cliente.id} />
       <ConversaWhatsappLead clienteId={cliente.id} />
