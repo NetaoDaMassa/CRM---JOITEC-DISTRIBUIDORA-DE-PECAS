@@ -129,6 +129,84 @@ export const marketingRouter = router({
       .sort((a, b) => a.caminho.localeCompare(b.caminho, 'pt-BR'))
   }),
 
+  // Busca por nome (pedido do João, 2026-12-14: "barra de pesquisa em
+  // arquivos/midia para poder pesquisar as pastas e fotos"). Procura em
+  // TODAS as pastas da empresa, não só na aberta. Ignora acento e
+  // maiúscula. Respeita o acesso por pasta: pasta restrita esconde também
+  // tudo que está dentro dela (subpastas e arquivos), igual a navegar.
+  buscar: protectedProcedure.input(z.object({ texto: z.string().min(1).max(100) })).query(async ({ ctx, input }) => {
+    const norm = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    const termos = norm(input.texto).split(/\s+/).filter(Boolean)
+    if (termos.length === 0) return { pastas: [], arquivos: [], maisResultados: false }
+    const casa = (nome: string) => {
+      const n = norm(nome)
+      return termos.every((t) => n.includes(t))
+    }
+
+    const todas = await db.query.marketingPastas.findMany({ where: eq(marketingPastas.empresaId, ctx.empresaId) })
+    const porId = new Map(todas.map((p) => [p.id, p]))
+    const acessos = todas.length
+      ? await db.query.marketingPastaAcessos.findMany({ where: inArray(marketingPastaAcessos.pastaId, todas.map((p) => p.id)) })
+      : []
+    const usuariosPorPasta = new Map<number, number[]>()
+    for (const a of acessos) usuariosPorPasta.set(a.pastaId, [...(usuariosPorPasta.get(a.pastaId) ?? []), a.userId])
+
+    // Pasta visível = ela e todas acima dela liberadas pra esse usuário.
+    const visivelCache = new Map<number, boolean>()
+    function visivel(id: number): boolean {
+      if (ctx.user.superAdmin) return true
+      const c = visivelCache.get(id)
+      if (c !== undefined) return c
+      const p = porId.get(id)
+      let ok = !!p
+      if (p) {
+        const lista = usuariosPorPasta.get(id)
+        if (lista?.length && !lista.includes(ctx.user.id)) ok = false
+        else if (p.pastaPaiId) ok = visivel(p.pastaPaiId)
+      }
+      visivelCache.set(id, ok)
+      return ok
+    }
+    function caminhoDe(id: number | null): string {
+      const partes: string[] = []
+      let atual = id
+      while (atual) {
+        const p = porId.get(atual)
+        if (!p) break
+        partes.unshift(p.nome)
+        atual = p.pastaPaiId
+      }
+      return partes.length ? partes.join(' / ') : 'Raiz'
+    }
+
+    const LIMITE = 60
+    const pastasAchadas = todas
+      .filter((p) => casa(p.nome) && visivel(p.id))
+      .map((p) => ({ id: p.id, nome: p.nome, caminho: caminhoDe(p.pastaPaiId), restrita: (usuariosPorPasta.get(p.id)?.length ?? 0) > 0 }))
+      .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
+
+    const arquivosEmpresa = await db.query.marketingArquivos.findMany({
+      where: eq(marketingArquivos.empresaId, ctx.empresaId),
+      columns: { id: true, nomeOriginal: true, nomeArmazenado: true, tipoArquivo: true, pastaId: true, somenteVisualizacao: true, tamanhoBytes: true },
+      orderBy: (a, { desc }) => [desc(a.createdAt)],
+    })
+    const souAdmin = ctx.user.role === 'admin' || ctx.user.superAdmin
+    const arquivosAchados = arquivosEmpresa
+      .filter((a) => casa(a.nomeOriginal) && (a.pastaId == null || visivel(a.pastaId)))
+      .map((a) => ({
+        ...a,
+        // mesma proteção de listarArquivos: "somente visualização" não entrega o nome em disco
+        nomeArmazenado: !souAdmin && a.somenteVisualizacao ? null : a.nomeArmazenado,
+        caminho: caminhoDe(a.pastaId),
+      }))
+
+    return {
+      pastas: pastasAchadas.slice(0, LIMITE),
+      arquivos: arquivosAchados.slice(0, LIMITE),
+      maisResultados: pastasAchadas.length > LIMITE || arquivosAchados.length > LIMITE,
+    }
+  }),
+
   criarPasta: adminProcedure
     .input(z.object({ nome: z.string().min(1), pastaPaiId: z.number().optional() }))
     .mutation(async ({ ctx, input }) => {

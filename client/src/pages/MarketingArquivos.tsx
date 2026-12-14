@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import {
   Folder, FolderPlus, FolderUp, FolderInput, Upload, Download, Trash2, ChevronRight, Home,
-  FileImage, FileVideo, FileText, File as FileIcon, Users, Pencil, Eye, EyeOff, Lock, MessageCircle, ExternalLink, CloudUpload, HardDrive, CheckSquare, Square, X,
+  FileImage, FileVideo, FileText, File as FileIcon, Users, Pencil, Eye, EyeOff, Lock, MessageCircle, ExternalLink, CloudUpload, HardDrive, CheckSquare, Square, X, Search,
 } from 'lucide-react'
 import { trpc } from '../lib/trpc'
 import { useAuth } from '../contexts/AuthContext'
@@ -289,6 +289,25 @@ export default function MarketingArquivos() {
   const [progressoUpload, setProgressoUpload] = useState<{ atual: number; total: number } | null>(null)
   const [notificando, setNotificando] = useState<{ nomeOriginal: string; enviadoPorUser: { name: string } | null } | null>(null)
   const folderInputRef = useRef<HTMLInputElement>(null)
+  // Barra de pesquisa (pedido do João, 2026-12-14): procura pastas e
+  // arquivos em todas as pastas da empresa, não só na aberta. Espera parar
+  // de digitar 300 ms antes de buscar.
+  const [busca, setBusca] = useState('')
+  const [buscaAtiva, setBuscaAtiva] = useState('')
+  useEffect(() => {
+    const t = setTimeout(() => setBuscaAtiva(busca.trim()), 300)
+    return () => clearTimeout(t)
+  }, [busca])
+  const buscando = buscaAtiva.length >= 2
+  const { data: resultadoBusca, isFetching: procurando } = trpc.marketing.buscar.useQuery(
+    { texto: buscaAtiva },
+    { enabled: buscando, placeholderData: (anterior) => anterior }
+  )
+  function irParaPasta(id: number | null) {
+    setBusca('')
+    setBuscaAtiva('')
+    setPastaAtualId(id)
+  }
 
   // `webkitdirectory`/`directory` não são atributos reconhecidos pelo React
   // (não fazem parte do HTML padrão, embora todo navegador grande os
@@ -680,7 +699,106 @@ export default function MarketingArquivos() {
         ))}
       </div>
 
-      {!carregando && (arquivosSelecionaveis.length > 0 || (isAdmin && (pastas?.length ?? 0) > 0)) && (
+      <div className="relative mb-4 max-w-xl">
+        <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-dark-400 pointer-events-none" />
+        <input
+          type="search"
+          value={busca}
+          onChange={(e) => setBusca(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Escape') setBusca('') }}
+          placeholder="Pesquisar pastas e arquivos (em todas as pastas)..."
+          className="w-full pl-9 pr-9 py-2 rounded-lg bg-dark-800 border border-dark-600 text-sm text-dark-100 placeholder:text-dark-500 focus:outline-none focus:border-gold-500"
+        />
+        {busca && (
+          <button onClick={() => setBusca('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-dark-400 hover:text-dark-100 p-1" title="Limpar pesquisa">
+            <X size={15} />
+          </button>
+        )}
+      </div>
+
+      {busca.trim().length === 1 && <p className="text-xs text-dark-500 -mt-2 mb-4">Digite pelo menos 2 letras.</p>}
+
+      {buscando && (
+        <div className="space-y-5">
+          {!resultadoBusca ? (
+            <p className="text-dark-400 text-sm">Procurando...</p>
+          ) : resultadoBusca.pastas.length === 0 && resultadoBusca.arquivos.length === 0 ? (
+            <p className="text-dark-400 text-sm">Nada encontrado com "{buscaAtiva}".</p>
+          ) : (
+            <>
+              <p className="text-xs text-dark-400">
+                {resultadoBusca.pastas.length} {resultadoBusca.pastas.length === 1 ? 'pasta' : 'pastas'} e {resultadoBusca.arquivos.length}{' '}
+                {resultadoBusca.arquivos.length === 1 ? 'arquivo' : 'arquivos'} com "{buscaAtiva}"
+                {resultadoBusca.maisResultados && ' — mostrando só os primeiros 60; escreva mais para afinar'}
+                {procurando && ' · atualizando...'}
+              </p>
+              {resultadoBusca.pastas.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                  {resultadoBusca.pastas.map((p) => (
+                    <button
+                      key={p.id}
+                      onClick={() => irParaPasta(p.id)}
+                      className="bg-dark-800 border border-dark-600 rounded-xl p-4 flex items-center gap-3 hover:border-gold-600/40 transition-colors text-left"
+                    >
+                      <Folder size={26} className="text-gold-400 shrink-0" />
+                      <span className="min-w-0 flex-1">
+                        <span className="text-sm text-dark-100 font-medium flex items-center gap-1.5">
+                          <span className="truncate">{p.nome}</span>
+                          {p.restrita && <Lock size={11} className="text-amber-400 shrink-0" />}
+                        </span>
+                        <span className="block text-xs text-dark-500 truncate" title={p.caminho}>em {p.caminho}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {resultadoBusca.arquivos.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                  {resultadoBusca.arquivos.map((a) => (
+                    <div key={a.id} className="bg-dark-800 border border-dark-600 rounded-xl p-4 flex flex-col gap-2">
+                      <div className="flex items-center gap-3">
+                        <MiniaturaArquivo
+                          tipo={a.tipoArquivo}
+                          nomeArmazenado={a.nomeArmazenado}
+                          nomeOriginal={a.nomeOriginal}
+                          onClick={() => setVisualizando({ id: a.id, nomeOriginal: a.nomeOriginal, tipoArquivo: a.tipoArquivo })}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm text-dark-100 font-medium truncate" title={a.nomeOriginal}>{a.nomeOriginal}</p>
+                          <p className="text-xs text-dark-500">{formatarTamanho(a.tamanhoBytes)}</p>
+                        </div>
+                      </div>
+                      <button onClick={() => irParaPasta(a.pastaId)} className="text-xs text-dark-400 hover:text-gold-400 text-left truncate flex items-center gap-1" title={`Abrir a pasta ${a.caminho}`}>
+                        <Folder size={12} className="shrink-0" /> <span className="truncate">{a.caminho}</span>
+                      </button>
+                      <div className="flex items-center gap-3 mt-1">
+                        <button
+                          onClick={() => setVisualizando({ id: a.id, nomeOriginal: a.nomeOriginal, tipoArquivo: a.tipoArquivo })}
+                          className="flex items-center gap-1 text-xs font-semibold text-gold-400 hover:text-gold-300"
+                        >
+                          <Eye size={13} /> Ver
+                        </button>
+                        {!(a.somenteVisualizacao && !isAdmin) && (
+                          <button onClick={() => baixar(a)} className="flex items-center gap-1 text-xs font-semibold text-gold-400 hover:text-gold-300">
+                            <Download size={13} /> Baixar
+                          </button>
+                        )}
+                        {a.somenteVisualizacao && (
+                          <span className="flex items-center gap-1 text-[11px] text-amber-400 ml-auto">
+                            <Lock size={11} /> Somente visualização
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {!buscando && !carregando && (arquivosSelecionaveis.length > 0 || (isAdmin && (pastas?.length ?? 0) > 0)) && (
         <div
           className={`sticky top-0 z-20 mb-3 flex items-center gap-2 flex-wrap rounded-xl border px-3 py-2 text-sm ${
             totalSelecionado ? 'bg-dark-800 border-gold-600/50 shadow-lg' : 'border-transparent'
@@ -729,7 +847,7 @@ export default function MarketingArquivos() {
         </div>
       )}
 
-      {carregando ? (
+      {buscando ? null : carregando ? (
         <p className="text-dark-400 text-sm">Carregando...</p>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
