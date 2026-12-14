@@ -21,7 +21,7 @@ import {
   funilMensal,
   leadContactAttempts,
   leadHistory,
-  leads,
+  leads, leadTelefones,
   pabxLigacoesProcessadas,
   pabxRamais,
   registroContato,
@@ -403,6 +403,13 @@ export async function montarIndiceTelefones(empresaIds: number[]) {
   // casos — sem juntar os dois, nenhuma ligação achava o lead (758 em 2
   // semanas caíam em "cliente_nao_encontrado"; João, 2026-11-17).
   for (const l of ls) add(porTelLead, telefoneLeadCompleto(l.ddd, l.phone), { id: l.id, empresaId: l.empresaId, vendorId: l.vendorId, status: l.status, createdAt: l.createdAt })
+  // Telefones a mais do lead (vinculados no Meu WhatsApp, 2026-12-14).
+  const porId = new Map(ls.map((l) => [l.id, l]))
+  const extras = ls.length ? await db.select({ leadId: leadTelefones.leadId, numero: leadTelefones.numero }).from(leadTelefones).where(inArray(leadTelefones.leadId, ls.map((l) => l.id))) : []
+  for (const e of extras) {
+    const l = porId.get(e.leadId)
+    if (l) add(porTelLead, e.numero, { id: l.id, empresaId: l.empresaId, vendorId: l.vendorId, status: l.status, createdAt: l.createdAt })
+  }
   return { porTelCliente, porTelLead }
 }
 

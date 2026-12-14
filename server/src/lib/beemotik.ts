@@ -243,12 +243,14 @@ export async function registrarConversa(sessaoId: string): Promise<void> {
   if (!(await getConfigBool(CONFIG_LIGADA, true))) return void (await marcar({ motivo: 'integracao_desligada' }))
   if (!c.canalNumero) return void (await marcar({ motivo: 'sem_numero_do_vendedor' }))
   const num = await db.query.beemotikNumeros.findFirst({ where: eq(beemotikNumeros.numero, c.canalNumero) })
-  if (!num?.userId) return void (await marcar({ motivo: 'numero_sem_vendedor' }))
-  if (!c.contatoTelefone) return void (await marcar({ userId: num.userId, motivo: 'sem_telefone_do_cliente' }))
+  // Transferida (2026-12-14): é de quem recebeu, não do dono do número.
+  const donoId = c.transferidoParaId ?? num?.userId ?? null
+  if (!donoId) return void (await marcar({ motivo: 'numero_sem_vendedor' }))
+  if (!c.contatoTelefone) return void (await marcar({ userId: donoId, motivo: 'sem_telefone_do_cliente' }))
   const chave = chaveTelefone(c.contatoTelefone)
-  if (!chave) return void (await marcar({ userId: num.userId, motivo: 'telefone_invalido' }))
+  if (!chave) return void (await marcar({ userId: donoId, motivo: 'telefone_invalido' }))
 
-  const contas = await contasDaPessoa(num.userId)
+  const contas = await contasDaPessoa(donoId)
   const empresaIds = [...new Set(contas.map((x) => x.empresaId))]
   const contaNaEmpresa = (empresaId: number) => contas.find((x) => x.empresaId === empresaId)?.id ?? null
   const { porTelCliente, porTelLead } = await montarIndiceTelefones(empresaIds)
@@ -263,7 +265,7 @@ export async function registrarConversa(sessaoId: string): Promise<void> {
 
   const cliente = await escolherCliente((porTelCliente.get(chave) ?? []).filter((x) => !naoCliente.has(x.id)), contas.map((x) => x.id))
   if (cliente) {
-    const quem = contaNaEmpresa(cliente.empresaId) ?? num.userId
+    const quem = contaNaEmpresa(cliente.empresaId) ?? donoId
     const funil = await db.query.funilMensal.findFirst({
       where: and(eq(funilMensal.clienteId, cliente.id), eq(funilMensal.mesReferencia, mesReferenciaAtual()), isNull(funilMensal.deletedAt)),
       orderBy: desc(funilMensal.dataUltimoContato),
@@ -285,9 +287,9 @@ export async function registrarConversa(sessaoId: string): Promise<void> {
           })
           .returning({ id: prospeccaoRegistros.id })
         await avancarEtapaPorContato(cliente.id, respondeu)
-        return void (await marcar({ userId: num.userId, empresaId: cliente.empresaId, clienteId: cliente.id, prospeccaoRegistroId: r.id, motivo: null }))
+        return void (await marcar({ userId: donoId, empresaId: cliente.empresaId, clienteId: cliente.id, prospeccaoRegistroId: r.id, motivo: null }))
       }
-      return void (await marcar({ userId: num.userId, empresaId: cliente.empresaId, clienteId: cliente.id, motivo: 'cliente_sem_card_no_mes' }))
+      return void (await marcar({ userId: donoId, empresaId: cliente.empresaId, clienteId: cliente.id, motivo: 'cliente_sem_card_no_mes' }))
     }
 
     // Vendedor clicou no WhatsApp desse card e não confirmou (até 24h antes
@@ -328,22 +330,27 @@ export async function registrarConversa(sessaoId: string): Promise<void> {
     }
     // Mesma contagem do botão Confirmar (tentativas, "Atrasado").
     await contarTentativaSePendente(funil.id, 'whatsapp')
-    return void (await marcar({ userId: num.userId, empresaId: cliente.empresaId, clienteId: cliente.id, registroContatoId: registroId, motivo: null }))
+    return void (await marcar({ userId: donoId, empresaId: cliente.empresaId, clienteId: cliente.id, registroContatoId: registroId, motivo: null }))
   }
 
-  const lead = escolherLead((porTelLead.get(chave) ?? []).filter((x) => !naoLead.has(x.id)))
+  const lead = escolherLead((porTelLead.get(chave) ?? []).filter((x) => !naoLead.has(x.id)), contas.map((x) => x.id))
   if (lead) {
-    const quem = contaNaEmpresa(lead.empresaId) ?? num.userId
+    // Lead de outro vendedor chegou no WhatsApp deste (equipe de leads,
+    // João 2026-12-14 — antes repassavam num grupo): vai sozinha pro dono
+    // do lead e conta pra ele. Transferência feita à mão não é desfeita.
+    const deOutro = !!lead.vendorId && !contas.some((x) => x.id === lead.vendorId) && !c.transferidoParaId
+    if (deOutro) await db.update(beemotikConversas).set({ transferidoParaId: lead.vendorId, transferidoEm: new Date().toISOString().replace('T', ' ').slice(0, 19) }).where(eq(beemotikConversas.sessaoId, c.sessaoId))
+    const quem = deOutro ? lead.vendorId! : contaNaEmpresa(lead.empresaId) ?? donoId
     await registrarLigacaoEfetivaNoLead(lead.id, quem, dataHora, `Conversa no WhatsApp confirmada pela Beemotik${c.resumo ? ` — ${c.resumo}` : ''}`, 'whatsapp')
-    return void (await marcar({ userId: num.userId, empresaId: lead.empresaId, leadId: lead.id, motivo: null }))
+    return void (await marcar({ userId: deOutro ? lead.vendorId! : donoId, empresaId: lead.empresaId, leadId: lead.id, motivo: null }))
   }
 
   // Fornecedor / transportadora / contato interno (Agenda de contatos):
   // não é cliente — fica marcado com o tipo e não vira pendência.
   const agenda = await acharNaAgenda(c.contatoTelefone)
-  if (agenda && !naoAgenda.has(agenda.id)) return void (await marcar({ userId: num.userId, agendaContatoId: agenda.id, motivo: agenda.tipo }))
+  if (agenda && !naoAgenda.has(agenda.id)) return void (await marcar({ userId: donoId, agendaContatoId: agenda.id, motivo: agenda.tipo }))
 
-  await marcar({ userId: num.userId, agendaContatoId: null, motivo: 'cliente_nao_encontrado' })
+  await marcar({ userId: donoId, agendaContatoId: null, motivo: 'cliente_nao_encontrado' })
 }
 
 // Mesmo telefone em mais de um cadastro: da carteira do vendedor > com card
@@ -363,10 +370,13 @@ async function escolherCliente(lista: ClienteIdx[], idsDoVendedor: number[]): Pr
   return [...candidatos].sort((a, b) => Number(comCard.has(b.id)) - Number(comCard.has(a.id)) || a.id - b.id)[0]
 }
 
-function escolherLead(lista: LeadIdx[]): LeadIdx | null {
+// Mesmo telefone em mais de um lead: do vendedor da conversa > aberto > o mais novo.
+function escolherLead(lista: LeadIdx[], idsDoVendedor: number[] = []): LeadIdx | null {
   if (!lista.length) return null
+  const meu = (l: LeadIdx) => Number(!!l.vendorId && idsDoVendedor.includes(l.vendorId))
   return [...lista].sort(
-    (a, b) => Number(TERMINAL_STATUSES.includes(a.status)) - Number(TERMINAL_STATUSES.includes(b.status)) || (a.createdAt < b.createdAt ? 1 : -1)
+    (a, b) =>
+      meu(b) - meu(a) || Number(TERMINAL_STATUSES.includes(a.status)) - Number(TERMINAL_STATUSES.includes(b.status)) || (a.createdAt < b.createdAt ? 1 : -1)
   )[0]
 }
 

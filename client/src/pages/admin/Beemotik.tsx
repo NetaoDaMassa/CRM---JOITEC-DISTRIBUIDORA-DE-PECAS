@@ -526,9 +526,9 @@ function VincularCliente({ sessaoId, telefoneCliente, nomeContato }: { sessaoId:
           setBusca(termo)
         }}
       >
-        <Input placeholder="Nome, código ou CNPJ do cliente" value={termo} onChange={(e) => setTermo(e.target.value)} />
+        <Input placeholder="Nome, código, CNPJ ou telefone" value={termo} onChange={(e) => setTermo(e.target.value)} />
         <Button size="sm" type="submit" variant="secondary" loading={isFetching}>
-          Buscar cliente
+          Buscar cliente ou prospecção
         </Button>
       </form>
       {data && !data.clientes.length && (
@@ -544,6 +544,7 @@ function VincularCliente({ sessaoId, telefoneCliente, nomeContato }: { sessaoId:
               <div className="min-w-0">
                 <p className="text-sm text-dark-100 truncate">
                   {cl.razaoSocial} {cl.codigo && <span className="text-xs text-dark-500">· {cl.codigo}</span>}
+                  {cl.emProspeccao && <span className="ml-1.5 rounded bg-violet-900/40 px-1.5 py-0.5 text-[10px] text-violet-300">Prospecção</span>}
                 </p>
                 <p className="text-xs text-dark-500 truncate">
                   {[cl.empresa, cl.vendedor ? `vendedor ${cl.vendedor}` : 'sem vendedor', [cl.cidade, cl.estado].filter(Boolean).join('/'), cl.telefone ? `tel. ${cl.telefone}` : null].filter(Boolean).join(' · ')}
@@ -556,9 +557,96 @@ function VincularCliente({ sessaoId, telefoneCliente, nomeContato }: { sessaoId:
           ))}
         </div>
       )}
+      <VincularLead sessaoId={sessaoId} />
       <CriarLead sessaoId={sessaoId} nomeSugerido={nomeContato} />
       <CriarProspeccao sessaoId={sessaoId} nomeSugerido={nomeContato} />
       <NaoECliente sessaoId={sessaoId} nomeSugerido={nomeContato} />
+    </div>
+  )
+}
+
+// Vincular a um lead que já existe (João, 2026-12-14): o lead pode ter mais
+// de um telefone — este entra como telefone a mais e a conversa conta.
+function VincularLead({ sessaoId }: { sessaoId: string }) {
+  const utils = trpc.useUtils()
+  const [aberto, setAberto] = useState(false)
+  const [termo, setTermo] = useState('')
+  const [busca, setBusca] = useState('')
+  const { data, isFetching } = trpc.beemotik.buscarLeads.useQuery({ sessaoId, termo: busca }, { enabled: busca.trim().length >= 2 })
+  const vincular = trpc.beemotik.vincularLead.useMutation({
+    onSuccess: (r) => {
+      const tel = r.telefoneGravado ? 'Telefone gravado no lead.' : 'O lead já tinha esse telefone.'
+      if (r.registrada) toast.success(`${tel} Conversa registrada no lead${r.conversas > 1 ? ` (${r.conversas} conversas desse número)` : ''}.`)
+      else toast(`${tel} Ainda não registrou: ${r.motivo ?? 'motivo desconhecido'}`, { icon: '⚠️' })
+      utils.beemotik.invalidate()
+    },
+    onError: (e) => toast.error(e.message),
+  })
+  if (!aberto)
+    return (
+      <p className="text-xs text-dark-400">
+        É de um lead que já existe (com outro número)?{' '}
+        <button className="text-gold-400 hover:underline" onClick={() => setAberto(true)}>Vincular a lead</button>
+      </p>
+    )
+  return (
+    <div className="space-y-2 rounded-lg border border-dark-700 p-2.5 max-w-3xl">
+      <form className="flex items-end gap-2 max-w-xl" onSubmit={(e) => { e.preventDefault(); setBusca(termo) }}>
+        <Input autoFocus placeholder="Nome, empresa, e-mail ou telefone do lead" value={termo} onChange={(e) => setTermo(e.target.value)} />
+        <Button size="sm" type="submit" variant="secondary" loading={isFetching}>Buscar lead</Button>
+      </form>
+      {data && !data.leads.length && <p className="text-xs text-dark-500">Nenhum lead encontrado{data.soMeus ? ' entre os seus. Se o lead é de outro vendedor, use Transferir conversa' : ''}.</p>}
+      {data?.leads.map((l) => (
+        <div key={l.id} className="flex items-center justify-between gap-3 rounded-lg bg-dark-800 border border-dark-700 px-3 py-1.5">
+          <div className="min-w-0">
+            <p className="text-sm text-dark-100 truncate">{l.name}{l.company ? <span className="text-xs text-dark-500"> · {l.company}</span> : null}</p>
+            <p className="text-xs text-dark-500 truncate">{[l.empresa, l.vendedor ? `vendedor ${l.vendedor}` : 'sem vendedor', l.telefone ? `tel. ${l.telefone}` : null, l.status].filter(Boolean).join(' · ')}</p>
+          </div>
+          <Button size="sm" loading={vincular.isPending && vincular.variables?.leadId === l.id} onClick={() => vincular.mutate({ sessaoId, leadId: l.id })}>Vincular</Button>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+// Transferir conversa (João, 2026-12-14): chegou no WhatsApp de um, mas o
+// cliente/lead é de outro — passa pra ele (sem o grupo do WhatsApp). Sai da
+// lista de quem tem o número e conta pra quem recebeu.
+function TransferirConversa({ sessaoId }: { sessaoId: string }) {
+  const utils = trpc.useUtils()
+  const [aberto, setAberto] = useState(false)
+  const [para, setPara] = useState('')
+  const [obs, setObs] = useState('')
+  const { data } = trpc.beemotik.opcoesTransferir.useQuery({ sessaoId }, { enabled: aberto })
+  const escolhido = para || (data?.sugestao ? String(data.sugestao) : '')
+  const transferir = trpc.beemotik.transferirConversa.useMutation({
+    onSuccess: (r) => {
+      toast.success(`Conversa transferida para ${r.para}${r.registrada ? ' e registrada pra ele(a)' : ` — ${r.motivo ?? 'aparece no Meu WhatsApp dele(a)'}`}.`)
+      setAberto(false)
+      utils.beemotik.invalidate()
+    },
+    onError: (e) => toast.error(e.message),
+  })
+  return (
+    <div className="mt-3 border-t border-dark-700 pt-3" onClick={(e) => e.stopPropagation()}>
+      {!aberto ? (
+        <button className="text-xs text-sky-300 hover:underline" onClick={() => setAberto(true)}>↪ Transferir conversa para outro vendedor</button>
+      ) : (
+        <div className="space-y-2 max-w-xl">
+          <p className="text-xs text-dark-400">A conversa sai daqui e vai pro Meu WhatsApp de quem você escolher; o contato passa a contar pra ele(a). Se já tinha contado pra você, sai da sua conta.</p>
+          <Select
+            value={escolhido}
+            onChange={(e) => setPara(e.target.value)}
+            placeholder={data ? 'Escolha quem recebe' : 'Carregando...'}
+            options={(data?.pessoas ?? []).map((p) => ({ value: String(p.id), label: `${p.nome}${p.id === data?.sugestao ? ' — dono desse telefone' : p.temWhatsapp ? ' · tem WhatsApp ligado' : ''} (${p.empresa})` }))}
+          />
+          <Input placeholder="Observação (opcional)" value={obs} onChange={(e) => setObs(e.target.value)} />
+          <div className="flex gap-2">
+            <Button size="sm" variant="secondary" onClick={() => setAberto(false)}>Cancelar</Button>
+            <Button size="sm" disabled={!escolhido} loading={transferir.isPending} onClick={() => transferir.mutate({ sessaoId, paraId: Number(escolhido), observacao: obs || undefined })}>Transferir</Button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -680,6 +768,7 @@ function Conversas({ modo = 'admin' }: { modo?: 'admin' | 'meu' }) {
                     <td className="py-1.5 pr-3">
                       {c.vendedor ?? <span className="text-dark-500">{telefone(c.canalNumero)}</span>}
                       {c.empresa && <span className="block text-xs text-dark-500">{c.empresa}</span>}
+                      {c.transferencia && <span className="block text-xs text-sky-300">↪ veio do WhatsApp de {c.transferencia.de ?? '—'}{c.transferencia.por ? '' : ' (lead é dele)'}</span>}
                     </td>
                     <td className="py-1.5 pr-3">
                       {c.cliente ?? c.contatoNome ?? '—'}
@@ -714,8 +803,9 @@ function Conversas({ modo = 'admin' }: { modo?: 'admin' | 'meu' }) {
                           <div className="mt-2 space-y-1">
                             {c.correcoes.map((k, i) => (
                               <p key={i} className="text-xs text-amber-300">
-                                ✏️ Corrigido por {k.por ?? '—'} em {dataHoraBr(k.em)} — estava em: {k.antes}
-                                {k.motivo ? ` · motivo: ${k.motivo}` : ''}
+                                {k.motivo?.startsWith('Transferida para')
+                                  ? `↪ ${k.motivo} por ${k.por ?? '—'} em ${dataHoraBr(k.em)} (era: ${k.antes})`
+                                  : `✏️ Corrigido por ${k.por ?? '—'} em ${dataHoraBr(k.em)} — estava em: ${k.antes}${k.motivo ? ` · motivo: ${k.motivo}` : ''}`}
                               </p>
                             ))}
                           </div>
@@ -726,6 +816,7 @@ function Conversas({ modo = 'admin' }: { modo?: 'admin' | 'meu' }) {
                         {!c.onde && c.motivo === 'cliente_nao_encontrado' && (
                           <VincularCliente sessaoId={c.sessaoId} telefoneCliente={c.contatoTelefone} nomeContato={c.contatoNome} />
                         )}
+                        {c.vendedorId && <TransferirConversa sessaoId={c.sessaoId} />}
                       </td>
                     </tr>
                   )}
@@ -771,7 +862,7 @@ export function MeuWhatsapp() {
         </h1>
         <p className="text-sm text-dark-400">
           Suas conversas de WhatsApp que a Beemotik leu. Cada uma conta como contato no card do cliente, sozinha. Quando o telefone não está em nenhum cliente seu, ela fica em
-          <b> Ficaram de fora</b>: clique na conversa, busque o cliente e clique em <b>Vincular</b> — o telefone entra no cadastro e as próximas conversas já contam sozinhas. Se ainda não é cliente, clique em <b>Criar como lead</b>.
+          <b> Ficaram de fora</b>: clique na conversa, busque o cliente e clique em <b>Vincular</b> — o telefone entra no cadastro e as próximas conversas já contam sozinhas. Também dá pra <b>Vincular a lead</b> ou a uma <b>prospecção</b> que já existe (o número entra como telefone a mais). Se ainda não é cliente, clique em <b>Criar como lead</b>. Chegou no seu WhatsApp mas o cliente é de outro vendedor? Abra a conversa e clique em <b>Transferir conversa</b>.
         </p>
       </div>
       {data && !data.temNumero ? (

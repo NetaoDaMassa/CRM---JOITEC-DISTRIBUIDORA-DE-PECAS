@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { criarFiltroLead } from '../lib/leadBusca.js'
 import fs from 'fs'
 import path from 'path'
 import { eq, and, isNull, isNotNull, inArray, sql } from 'drizzle-orm'
@@ -8,7 +9,7 @@ import { db } from '../db/client.js'
 import {
   leads,
   leadNotes,
-  leadHistory,
+  leadHistory, leadTelefones,
   leadAttachments,
   leadContactAttempts,
   leadTrackingVisitors,
@@ -256,13 +257,12 @@ export const leadsRouter = router({
       if (fromEmailMarketing) filtered = filtered.filter((l) => l.fromEmailMarketing)
 
       if (search) {
-        const s = search.toLowerCase()
-        filtered = filtered.filter(
-          (l) =>
-            l.name.toLowerCase().includes(s) ||
-            (l.phone?.includes(s) ?? false) ||
-            (l.company?.toLowerCase().includes(s) ?? false)
-        )
+        // Busca revisada (João, 2026-12-14): número inteiro, com/sem DDD,
+        // máscara ou +55; telefones a mais do lead também (lib/leadBusca.ts).
+        const combina = criarFiltroLead(search)
+        const extras = new Map<number, string[]>()
+        for (const t of await db.select({ leadId: leadTelefones.leadId, numero: leadTelefones.numero }).from(leadTelefones)) extras.set(t.leadId, [...(extras.get(t.leadId) ?? []), t.numero])
+        filtered = filtered.filter((l) => combina(l, extras.get(l.id)))
       }
 
       // Busca ignora o filtro de data de propósito — pedido do João

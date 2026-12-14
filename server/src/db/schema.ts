@@ -6859,6 +6859,16 @@ export const beemotikEventos = sqliteTable('beemotik_eventos', {
 
 // Uma linha por conversa. `revisao` = maior revision já aplicada (os avisos
 // podem chegar fora de ordem). Quando não deu pra registrar, `motivo` diz
+// Telefones a mais do lead (0221) — o principal continua em leads.ddd/phone.
+export const leadTelefones = sqliteTable('lead_telefones', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  leadId: integer('lead_id').notNull().references(() => leads.id, { onDelete: 'cascade' }),
+  numero: text('numero').notNull(),
+  rotulo: text('rotulo'),
+  criadoPorId: integer('criado_por_id').references(() => users.id, { onDelete: 'set null' }),
+  criadoEm: text('criado_em').notNull().default(sql`(datetime('now'))`),
+})
+
 // por quê (aparece na tela pra alguém resolver).
 export const beemotikConversas = sqliteTable('beemotik_conversas', {
   sessaoId: text('sessao_id').primaryKey(),
@@ -6880,6 +6890,10 @@ export const beemotikConversas = sqliteTable('beemotik_conversas', {
   prospeccaoRegistroId: integer('prospeccao_registro_id').references(() => prospeccaoRegistros.id, { onDelete: 'set null' }),
   // Telefone da Agenda de contatos (fornecedor/transportadora/interno) — 0218.
   agendaContatoId: integer('agenda_contato_id'),
+  // Transferida pra outro vendedor (0221): passa a ser dele e conta pra ele.
+  transferidoParaId: integer('transferido_para_id').references(() => users.id, { onDelete: 'set null' }),
+  transferidoPorId: integer('transferido_por_id').references(() => users.id, { onDelete: 'set null' }),
+  transferidoEm: text('transferido_em'),
   motivo: text('motivo'),
   criadoEm: text('criado_em').notNull().default(sql`(datetime('now'))`),
   atualizadoEm: text('atualizado_em').notNull().default(sql`(datetime('now'))`),
