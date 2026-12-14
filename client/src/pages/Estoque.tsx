@@ -95,8 +95,8 @@ function HistoricoMaquina({ maquina, onClose }: { maquina: { id: number; numeroS
   )
 }
 
-type MaquinaForm = { numeroSerie: string; modelo: string; voltagem: string; pressaoBar: string; porte: 'pequeno' | 'grande'; dataEntrada: string; container: string; observacoes: string }
-const MAQUINA_VAZIA: MaquinaForm = { numeroSerie: '', modelo: '', voltagem: '', pressaoBar: '', porte: 'pequeno', dataEntrada: '', container: '', observacoes: '' }
+type MaquinaForm = { numeroSerie: string; modelo: string; voltagem: string; pressaoBar: string; porte: Porte; dataEntrada: string; container: string; observacoes: string }
+const MAQUINA_VAZIA: MaquinaForm = { numeroSerie: '', modelo: '', voltagem: '', pressaoBar: '', porte: 'medio', dataEntrada: '', container: '', observacoes: '' }
 
 function AbaMaquinas() {
   const [busca, setBusca] = usePersistedState('estoque:maquinas:busca', '')
@@ -117,7 +117,7 @@ function AbaMaquinas() {
   function fechar() { setModalAberto(false); setEditando(null); setForm(MAQUINA_VAZIA) }
   function abrirEdicao(m: NonNullable<typeof maquinas>[number]) {
     setEditando(m.id)
-    setForm({ numeroSerie: m.numeroSerie, modelo: m.modelo ?? '', voltagem: m.voltagem ?? '', pressaoBar: m.pressaoBar ?? '', porte: m.porte as 'pequeno' | 'grande', dataEntrada: m.dataEntrada ?? '', container: m.container ?? '', observacoes: m.observacoes ?? '' })
+    setForm({ numeroSerie: m.numeroSerie, modelo: m.modelo ?? '', voltagem: m.voltagem ?? '', pressaoBar: m.pressaoBar ?? '', porte: m.porte as Porte, dataEntrada: m.dataEntrada ?? '', container: m.container ?? '', observacoes: m.observacoes ?? '' })
     setModalAberto(true)
   }
   function salvar() {
@@ -151,7 +151,7 @@ function AbaMaquinas() {
                 {m.ordem && <span className="text-dark-500 ml-2">· Pedido #{m.ordem.id}</span>}
                 {m.vaga && (
                   <span className="flex items-center gap-1 text-dark-500 text-xs mt-0.5">
-                    <MapPin size={11} /> {m.vaga.portaPallet.codigo} · Andar {m.vaga.andar} · Vaga {m.vaga.posicao}
+                    <MapPin size={11} /> <b className="text-dark-300">{m.local}</b> · Porta-palete {m.vaga.portaPallet.codigo} · Andar {m.vaga.andar} · Vaga {String(m.vaga.posicao).padStart(2, '0')}{m.pallet ? ` · Palete ${String(m.pallet).padStart(2, '0')}` : ' · vaga inteira'}
                   </span>
                 )}
               </div>
@@ -174,7 +174,7 @@ function AbaMaquinas() {
             <Input label="Modelo" value={form.modelo} onChange={(e) => setForm({ ...form, modelo: e.target.value })} />
             <Input label="Voltagem" value={form.voltagem} onChange={(e) => setForm({ ...form, voltagem: e.target.value })} />
             <Input label="Pressão (bar)" value={form.pressaoBar} onChange={(e) => setForm({ ...form, pressaoBar: e.target.value })} />
-            <Select label="Porte" value={form.porte} onChange={(e) => setForm({ ...form, porte: e.target.value as 'pequeno' | 'grande' })} options={[{ value: 'pequeno', label: 'Pequeno' }, { value: 'grande', label: 'Grande' }]} />
+            <Select label="Porte" value={form.porte} onChange={(e) => setForm({ ...form, porte: e.target.value as Porte })} options={PORTES} />
             <Input label="Container de origem" value={form.container} onChange={(e) => setForm({ ...form, container: e.target.value })} />
             <Input label="Data de entrada" type="date" value={form.dataEntrada} onChange={(e) => setForm({ ...form, dataEntrada: e.target.value })} />
           </div>
@@ -250,7 +250,7 @@ function AbaCatalogo() {
               </div>
               <div className="text-xs text-dark-400">{c.categoria}{c.linha ? ` · ${c.linha}` : ''}</div>
               {c.especificacoes && <div className="text-xs text-dark-500 mt-1.5">{c.especificacoes}</div>}
-              <div className="text-xs text-gold-400 mt-1.5">Cabe{(c.porPallet ?? 1) > 1 ? 'm' : ''} {c.porPallet ?? 1} por pallet</div>
+              
             </div>
           ))}
           {(!catalogo || catalogo.length === 0) && <p className="text-dark-500 text-sm col-span-full">Nenhum modelo encontrado</p>}
@@ -265,7 +265,7 @@ function AbaCatalogo() {
           </div>
           <Input label="Modelo" value={form.modelo} onChange={(e) => setForm({ ...form, modelo: e.target.value })} />
           <Input label="Especificações" value={form.especificacoes} onChange={(e) => setForm({ ...form, especificacoes: e.target.value })} />
-          <Input label="Quantas cabem por pallet" type="number" min={1} max={50} value={form.porPallet} onChange={(e) => setForm({ ...form, porPallet: e.target.value })} />
+          
           <p className="text-xs text-dark-500 -mt-2">Cada vaga tem 2 pallets. Ex.: SEC30 = 3 (cabem 6 na vaga). Máquina grande ocupa a vaga inteira.</p>
           <Button className="w-full" disabled={!form.categoria.trim() || !form.modelo.trim()} loading={criarMut.isPending || atualizarMut.isPending} onClick={salvar}>{editando ? 'Salvar' : 'Cadastrar'}</Button>
         </div>
@@ -296,28 +296,53 @@ export type MaquinaNaVaga = {
 export type Vaga = { id: number; andar: number; posicao: number; capacidade: number; maquinas: MaquinaNaVaga[] }
 export type Rack = { id: number; codigo: string; andaresCount: number; observacoes: string | null; vagas: Vaga[] }
 
-// Quanto de cada pallet da vaga está usado (0 a 1). Mesma conta do servidor
-// (lib/estoqueVagas.ts usoPallets): grande enche todos; pequena usa
-// 1/porPallet do pallet dela (SEC30 cabe 3 → cada uma usa 1/3).
+// Portes (João, 2026-12-14): grande = vaga inteira (os 2 paletes);
+// média = 1 palete; pequena (secadores...) = quantas couberem no palete,
+// sem limite fixo. Peças (Joitec/Odin Tubos) seguem 1/porPallet do Catálogo.
+export const PORTES = [
+  { value: 'pequeno', label: 'Pequena — agrupa várias no mesmo palete (secadores...)' },
+  { value: 'medio', label: 'Média — ocupa 1 palete' },
+  { value: 'grande', label: 'Grande — ocupa a vaga inteira (os 2 paletes)' },
+]
+export type Porte = 'pequeno' | 'medio' | 'grande'
+export const PORTE_CURTO: Record<string, string> = { pequeno: 'Pequena', medio: 'Média', grande: 'Grande' }
+
+// Quanto de cada palete está ocupado fisicamente (0 a 1): grande enche
+// todos; média e palete com pequenas contam como palete usado; peça usa
+// 1/porPallet. Serve pra contagem/cores — se cabe mais é cabeNoPalete().
 export function usoPallets(v: Vaga, ignorar?: number): number[] {
   const uso = Array.from({ length: v.capacidade }, () => 0)
   for (const m of v.maquinas) {
     if (m.id === ignorar) continue
     if (m.porte === 'grande') { uso.fill(1); continue }
-    uso[indicePallet(m, v)] += 1 / Math.max(m.porPallet ?? 1, 1)
+    const i = indicePallet(m, v)
+    uso[i] = m.porte === 'peca' ? uso[i] + 1 / Math.max(m.porPallet ?? 1, 1) : 1
   }
   return uso
 }
 export const indicePallet = (m: MaquinaNaVaga, v: Vaga) => Math.min(Math.max((m.pallet ?? 1) - 1, 0), v.capacidade - 1)
 export const EPS = 1e-6
-// Pallets usados (pode ser fração, ex.: 1,67 de 2).
+// Paletes usados (pode ser fração nas peças, ex.: 1,67 de 2).
 export function ocupacaoVaga(v: Vaga) {
   return usoPallets(v).reduce((s, u) => s + Math.min(u, 1), 0)
 }
 export function vagaCheia(v: Vaga) {
   return usoPallets(v).every((u) => u >= 1 - EPS)
 }
-// "P1: 2/3 · P2: livre" — o que tem em cada pallet.
+// Máquina de porte `porte` cabe no palete i (0-based)? Mesma regra do
+// servidor (lib/estoqueVagas.ts definirVaga).
+export function cabeNoPalete(v: Vaga, i: number, porte: Porte, ignorar?: number): boolean {
+  const outras = v.maquinas.filter((m) => m.id !== ignorar)
+  if (porte === 'grande') return outras.length === 0
+  if (outras.some((m) => m.porte === 'grande')) return false
+  const nele = outras.filter((m) => indicePallet(m, v) === i)
+  return porte === 'medio' ? nele.length === 0 : nele.every((m) => m.porte === 'pequeno')
+}
+// Código curto: A-1-01-P1 (porta-palete, andar, vaga, palete).
+export function codigoLocal(rack: string, andar: number, vaga: number, pallet?: number | null) {
+  return `${rack}-${andar}-${String(vaga).padStart(2, '0')}${pallet ? `-P${pallet}` : ''}`
+}
+// "P1: 3 itens · P2: livre" — o que tem em cada palete.
 export function resumoPallets(v: Vaga): string {
   if (v.maquinas.some((m) => m.porte === 'grande')) return 'Máquina grande (vaga inteira)'
   const uso = usoPallets(v)
@@ -325,9 +350,12 @@ export function resumoPallets(v: Vaga): string {
     .map((u, i) => {
       const nele = v.maquinas.filter((m) => indicePallet(m, v) === i)
       if (nele.length === 0) return `P${i + 1}: livre`
-      const k = nele[0].porPallet ?? 1
-      const mesmoModelo = nele.every((m) => (m.porPallet ?? 1) === k)
-      return `P${i + 1}: ${mesmoModelo ? `${nele.length}/${k}` : `${Math.round(u * 100)}%`}`
+      if (nele.some((m) => m.porte === 'peca')) {
+        const k = nele[0].porPallet ?? 1
+        return `P${i + 1}: ${nele.every((m) => (m.porPallet ?? 1) === k) ? `${nele.length}/${k}` : `${Math.round(u * 100)}%`}`
+      }
+      if (nele.some((m) => m.porte === 'medio')) return `P${i + 1}: máquina média`
+      return `P${i + 1}: ${nele.length} ${nele.length === 1 ? 'item' : 'itens'}`
     })
     .join(' · ')
 }
@@ -355,13 +383,14 @@ export function ModalVaga(props: { vaga: Vaga; rackCodigo: string; onClose: () =
 }
 
 function ModalVagaMaquinas({ vaga, rackCodigo, onClose }: { vaga: Vaga; rackCodigo: string; onClose: () => void }) {
+  // Palete onde está adicionando (1, 2...) — null = só olhando a vaga.
+  const [adicionandoEm, setAdicionandoEm] = useState<number | null>(null)
   const [busca, setBusca] = useState('')
   const [escolhida, setEscolhida] = useState<number | null>(null)
-  const [porte, setPorte] = useState<'pequeno' | 'grande'>('pequeno')
-  const [pallet, setPallet] = useState<number | null>(null)
+  const [porte, setPorte] = useState<Porte>('pequeno')
   const utils = trpc.useUtils()
-  const livre = vagaCheia(vaga) ? 0 : vaga.capacidade - ocupacaoVaga(vaga)
-  const { data: maquinas, isLoading } = trpc.estoque.listarMaquinas.useQuery({}, { enabled: livre > 0 })
+  const temGrande = vaga.maquinas.some((m) => m.porte === 'grande')
+  const { data: maquinas, isLoading } = trpc.estoque.listarMaquinas.useQuery({}, { enabled: adicionandoEm != null })
 
   const termo = busca.trim().toLowerCase()
   const opcoes = (maquinas ?? [])
@@ -371,108 +400,117 @@ function ModalVagaMaquinas({ vaga, rackCodigo, onClose }: { vaga: Vaga; rackCodi
     .filter((m) => !termo || [m.numeroSerie, m.modelo, m.container].some((t) => t?.toLowerCase().includes(termo)))
     .sort((a, b) => Number(a.vagaId != null) - Number(b.vagaId != null))
   const maquina = (maquinas ?? []).find((m) => m.id === escolhida) ?? null
-  // Pallets onde a escolhida cabe (pequena: 1/porPallet de espaço).
-  const usoSem = usoPallets(vaga, maquina?.id)
-  const fatia = 1 / Math.max(maquina?.porPallet ?? 1, 1)
-  const cabeNoPallet = (i: number) => usoSem[i] + fatia <= 1 + EPS
-  const vagaLivreInteira = usoSem.every((u) => u <= EPS)
-  const palletEscolhido = pallet != null && cabeNoPallet(pallet - 1) ? pallet : (usoSem.findIndex((_, i) => cabeNoPallet(i)) + 1 || null)
+  const cabe = adicionandoEm != null && cabeNoPalete(vaga, adicionandoEm - 1, porte, maquina?.id)
 
   const alocarMut = trpc.estoque.alocarVaga.useMutation({
     onSuccess: (_r, v) => {
-      toast.success(v.vagaId ? 'Máquina guardada na vaga' : 'Máquina tirada da vaga')
+      toast.success(v.vagaId ? 'Produto adicionado ao palete' : 'Produto tirado da vaga')
+      // Continua aberto no mesmo palete pra já adicionar o próximo.
       setEscolhida(null); setBusca('')
+      if (v.vagaId && v.porte === 'grande') setAdicionandoEm(null)
       utils.estoque.invalidate()
-      if (v.vagaId) onClose()
     },
     onError: (e) => toast.error(e.message),
   })
 
-  return (
-    <Modal open onClose={onClose} title={`${rackCodigo} · Andar ${vaga.andar} · Vaga ${vaga.posicao}`} size="md">
-      <div className="p-5 space-y-4 overflow-y-auto">
-        {vaga.maquinas.map((m) => (
-          <div key={m.id} className="flex items-start justify-between gap-3 rounded-lg border border-dark-600 p-3 text-sm">
-            <div>
-              <p className="font-medium text-dark-100">{m.numeroSerie}</p>
-              <p className="text-xs text-dark-400">{fichaMaquina(m)}</p>
-              <p className="text-[11px] text-dark-500">{m.porte === 'grande' ? 'Vaga inteira' : `Pallet ${m.pallet ?? 1}`}{(m.porPallet ?? 1) > 1 ? ` · cabem ${m.porPallet} por pallet` : ''}</p>
-              {reservada(m) && <p className="text-xs text-amber-400 mt-0.5">Reservada — Pedido #{m.ordem!.id}{m.ordem!.cliente ? ` · ${m.ordem!.cliente.razaoSocial}` : ''}</p>}
-            </div>
-            <Button size="sm" variant="secondary" loading={alocarMut.isPending} onClick={() => alocarMut.mutate({ id: m.id, vagaId: null })}>Tirar da vaga</Button>
-          </div>
-        ))}
+  const linhaProduto = (m: MaquinaNaVaga, n: number) => (
+    <div key={m.id} className="flex items-start justify-between gap-2 rounded-lg border border-dark-600 bg-dark-800/60 p-2 text-sm">
+      <div className="min-w-0">
+        <p className="text-[11px] text-dark-500">Item {n} · {PORTE_CURTO[m.porte] ?? m.porte}</p>
+        <p className="font-medium text-dark-100 truncate">{m.modelo || '—'}</p>
+        <p className="text-xs text-dark-400">Série: {m.numeroSerie}</p>
+        {reservada(m) && <p className="text-xs text-amber-400 mt-0.5">Reservada — Pedido #{m.ordem!.id}{m.ordem!.cliente ? ` · ${m.ordem!.cliente.razaoSocial}` : ''}</p>}
+      </div>
+      <Button size="sm" variant="secondary" loading={alocarMut.isPending && alocarMut.variables?.id === m.id} onClick={() => alocarMut.mutate({ id: m.id, vagaId: null })}>Tirar</Button>
+    </div>
+  )
 
-        {vaga.maquinas.length > 0 && <p className="text-xs text-dark-400">{resumoPallets(vaga)}</p>}
-        {livre <= 0 ? (
-          <p className="text-xs text-dark-500">Vaga cheia.</p>
-        ) : maquina ? (
-          <div className="space-y-4">
-            <div className="rounded-lg border border-gold-700/50 p-3">
-              <div className="flex items-center justify-between mb-2">
-                <p className="font-semibold text-dark-100">{maquina.numeroSerie}</p>
-                <button onClick={() => setEscolhida(null)} className="text-xs text-gold-400 hover:text-gold-300">Trocar</button>
-              </div>
-              <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-sm">
-                {([['Modelo', maquina.modelo], ['Voltagem', maquina.voltagem], ['Pressão (bar)', maquina.pressaoBar], ['Container de origem', maquina.container]] as const).map(([rotulo, valor]) => (
-                  <div key={rotulo}>
-                    <p className="text-[11px] text-dark-500">{rotulo}</p>
-                    <p className="text-dark-200">{valor || '—'}</p>
-                  </div>
-                ))}
-              </div>
-              {maquina.vaga && <p className="text-xs text-amber-400 mt-2">Hoje está em {maquina.vaga.portaPallet.codigo} · Andar {maquina.vaga.andar} · Vaga {maquina.vaga.posicao} — vai mudar para cá.</p>}
-            </div>
-            <Select label="Porte" value={porte} onChange={(e) => setPorte(e.target.value as 'pequeno' | 'grande')} options={[{ value: 'pequeno', label: 'Pequeno (fica num pallet)' }, { value: 'grande', label: 'Grande (ocupa a vaga inteira, os 2 pallets)' }]} />
-            {porte === 'pequeno' && (
-              <div>
-                <p className="text-xs text-dark-400 mb-1.5">
-                  Em qual pallet? {(maquina.porPallet ?? 1) > 1 ? `Cabem ${maquina.porPallet} desse modelo por pallet.` : 'Cabe 1 desse modelo por pallet (muda no Catálogo de Modelos).'}
-                </p>
-                <div className="grid grid-cols-2 gap-2">
-                  {usoSem.map((u, i) => {
-                    const ok = cabeNoPallet(i)
-                    const ativo = palletEscolhido === i + 1
-                    return (
-                      <button
-                        key={i}
-                        type="button"
-                        disabled={!ok}
-                        onClick={() => setPallet(i + 1)}
-                        className={`rounded-lg border px-3 py-2 text-sm text-left transition-colors ${ativo ? 'border-gold-500 bg-gold-900/20 text-gold-300' : 'border-dark-600 text-dark-200 hover:border-dark-400'} disabled:opacity-40 disabled:cursor-not-allowed`}
-                      >
-                        <span className="font-semibold">Pallet {i + 1}</span>
-                        <span className="block text-[11px] text-dark-400">{u <= EPS ? 'livre' : ok ? `${Math.round(u * 100)}% usado` : 'sem espaço'}</span>
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-            )}
-            <Button
-              className="w-full"
-              disabled={porte === 'grande' ? !vagaLivreInteira : palletEscolhido == null}
-              loading={alocarMut.isPending}
-              onClick={() => alocarMut.mutate({ id: maquina.id, vagaId: vaga.id, porte, pallet: porte === 'grande' ? null : palletEscolhido })}
-            >
-              {porte === 'grande' && !vagaLivreInteira ? 'Máquina grande precisa da vaga vazia' : palletEscolhido == null && porte === 'pequeno' ? 'Não cabe nesta vaga' : 'Guardar nesta vaga'}
-            </Button>
+  const paletes = Array.from({ length: vaga.capacidade }, (_, i) => i + 1)
+  return (
+    <Modal open onClose={onClose} title={`${codigoLocal(rackCodigo, vaga.andar, vaga.posicao)} · Porta-palete ${rackCodigo} · Andar ${vaga.andar} · Vaga ${String(vaga.posicao).padStart(2, '0')}`} size="lg">
+      <div className="p-5 space-y-4 overflow-y-auto">
+        {temGrande ? (
+          <div className="rounded-xl border border-dark-600 p-3 space-y-2">
+            <p className="text-sm font-semibold text-dark-100">{codigoLocal(rackCodigo, vaga.andar, vaga.posicao)} · Vaga inteira (os {vaga.capacidade} paletes)</p>
+            {vaga.maquinas.map((m, i) => linhaProduto(m, i + 1))}
           </div>
         ) : (
-          <div>
-            <Input icon={<Search size={14} />} autoFocus label="Adicionar máquina" placeholder="Buscar por série, modelo ou container..." value={busca} onChange={(e) => setBusca(e.target.value)} />
-            <div className="mt-2 max-h-72 overflow-y-auto rounded-lg border border-dark-600 divide-y divide-dark-700">
-              {isLoading && <p className="px-3 py-2 text-xs text-dark-500">Carregando...</p>}
-              {opcoes.slice(0, 50).map((m) => (
-                <button key={m.id} onClick={() => { setEscolhida(m.id); setPorte(m.porte); setPallet(null) }} className="w-full text-left px-3 py-2 text-sm hover:bg-dark-700">
-                  <span className="font-medium text-dark-100">{m.numeroSerie}</span>
-                  <span className="block text-xs text-dark-400">{fichaMaquina(m)}</span>
-                  {m.vaga && <span className="block text-xs text-amber-400">Já está em {m.vaga.portaPallet.codigo} · Andar {m.vaga.andar} · Vaga {m.vaga.posicao}</span>}
-                </button>
-              ))}
-              {!isLoading && opcoes.length === 0 && <p className="px-3 py-2 text-xs text-dark-500">Nenhuma máquina encontrada. Cadastre primeiro na aba Máquinas em Estoque.</p>}
+          <div className={`grid gap-3 ${vaga.capacidade > 1 ? 'sm:grid-cols-2' : ''}`}>
+            {paletes.map((p) => {
+              const nele = vaga.maquinas.filter((m) => indicePallet(m, vaga) === p - 1)
+              const temMedia = nele.some((m) => m.porte === 'medio')
+              const ativo = adicionandoEm === p
+              return (
+                <div key={p} className={`rounded-xl border p-3 space-y-2 ${ativo ? 'border-gold-500' : 'border-dark-600'}`}>
+                  <div className="flex items-baseline justify-between">
+                    <p className="text-sm font-semibold text-dark-100">Palete {String(p).padStart(2, '0')} <span className="text-dark-500 font-normal">· {codigoLocal(rackCodigo, vaga.andar, vaga.posicao, p)}</span></p>
+                    <span className="text-[11px] text-dark-400">{nele.length === 0 ? 'livre' : temMedia ? 'máquina média' : `${nele.length} ${nele.length === 1 ? 'item' : 'itens'}`}</span>
+                  </div>
+                  {nele.map((m, i) => linhaProduto(m, i + 1))}
+                  {!temMedia && !ativo && (
+                    <button onClick={() => { setAdicionandoEm(p); setEscolhida(null); setBusca('') }} className="w-full rounded-lg border border-dashed border-dark-500 py-2 text-sm text-gold-400 hover:border-gold-500 hover:bg-gold-900/10">
+                      <Plus size={13} className="inline -mt-0.5 mr-1" />Adicionar produto
+                    </button>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
+        {vaga.maquinas.length === 0 && <p className="text-xs text-dark-500">Vaga livre. Máquina grande ocupa os {vaga.capacidade} paletes — adicione em qualquer palete e escolha "Grande".</p>}
+
+        {adicionandoEm != null && (
+          <div className="rounded-xl border border-gold-700/50 p-3 space-y-3">
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-semibold text-gold-300">Adicionar no Palete {String(adicionandoEm).padStart(2, '0')} ({codigoLocal(rackCodigo, vaga.andar, vaga.posicao, adicionandoEm)})</p>
+              <button onClick={() => { setAdicionandoEm(null); setEscolhida(null) }} className="text-xs text-dark-400 hover:text-dark-200">Fechar</button>
             </div>
-            {opcoes.length > 50 && <p className="text-xs text-dark-500 mt-1">Mostrando 50 de {opcoes.length} — digite a série pra achar mais rápido.</p>}
+            {maquina ? (
+              <div className="space-y-3">
+                <div className="rounded-lg border border-dark-600 p-3">
+                  <div className="flex items-center justify-between mb-2">
+                    <p className="font-semibold text-dark-100">{maquina.modelo || '—'} · Série {maquina.numeroSerie}</p>
+                    <button onClick={() => setEscolhida(null)} className="text-xs text-gold-400 hover:text-gold-300">Trocar</button>
+                  </div>
+                  <div className="grid grid-cols-3 gap-x-3 gap-y-1.5 text-sm">
+                    {([['Voltagem', maquina.voltagem], ['Pressão (bar)', maquina.pressaoBar], ['Container', maquina.container]] as const).map(([rotulo, valor]) => (
+                      <div key={rotulo}>
+                        <p className="text-[11px] text-dark-500">{rotulo}</p>
+                        <p className="text-dark-200">{valor || '—'}</p>
+                      </div>
+                    ))}
+                  </div>
+                  {maquina.vaga && <p className="text-xs text-amber-400 mt-2">Hoje está em {maquina.local ?? maquina.vaga.portaPallet.codigo} — vai mudar para cá.</p>}
+                </div>
+                <Select label="Porte" value={porte} onChange={(e) => setPorte(e.target.value as Porte)} options={PORTES} />
+                <Button
+                  className="w-full"
+                  disabled={!cabe}
+                  loading={alocarMut.isPending}
+                  onClick={() => alocarMut.mutate({ id: maquina.id, vagaId: vaga.id, porte, pallet: porte === 'grande' ? null : adicionandoEm })}
+                >
+                  {cabe
+                    ? porte === 'grande' ? 'Guardar ocupando a vaga inteira' : `Adicionar ao Palete ${String(adicionandoEm).padStart(2, '0')}`
+                    : porte === 'grande' ? 'Máquina grande precisa da vaga vazia' : porte === 'medio' ? 'Máquina média precisa do palete vazio' : 'Palete ocupado por máquina média'}
+                </Button>
+              </div>
+            ) : (
+              <div>
+                <Input icon={<Search size={14} />} autoFocus placeholder="Buscar nas Máquinas em Estoque: série, modelo ou container..." value={busca} onChange={(e) => setBusca(e.target.value)} />
+                <div className="mt-2 max-h-72 overflow-y-auto rounded-lg border border-dark-600 divide-y divide-dark-700">
+                  {isLoading && <p className="px-3 py-2 text-xs text-dark-500">Carregando...</p>}
+                  {opcoes.slice(0, 50).map((m) => (
+                    <button key={m.id} onClick={() => { setEscolhida(m.id); setPorte(m.porte as Porte) }} className="w-full text-left px-3 py-2 text-sm hover:bg-dark-700">
+                      <span className="font-medium text-dark-100">{m.modelo || '—'}</span> <span className="text-dark-400">· Série {m.numeroSerie}</span>
+                      <span className="block text-xs text-dark-500">{PORTE_CURTO[m.porte] ?? m.porte}{fichaMaquina(m) ? ` · ${fichaMaquina(m)}` : ''}</span>
+                      {m.vaga && <span className="block text-xs text-amber-400">Já está em {m.local ?? m.vaga.portaPallet.codigo}</span>}
+                    </button>
+                  ))}
+                  {!isLoading && opcoes.length === 0 && <p className="px-3 py-2 text-xs text-dark-500">Nenhuma máquina encontrada. Cadastre primeiro na aba Máquinas em Estoque.</p>}
+                </div>
+                {opcoes.length > 50 && <p className="text-xs text-dark-500 mt-1">Mostrando 50 de {opcoes.length} — digite a série pra achar mais rápido.</p>}
+              </div>
+            )}
           </div>
         )}
       </div>

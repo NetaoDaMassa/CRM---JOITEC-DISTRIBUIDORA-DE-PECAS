@@ -548,7 +548,7 @@ function RelatorioMaquinas() {
     const linhas = ['Métrica,Valor', `Total em estoque cadastrado,${data.total}`, '', 'Status,Quantidade']
     for (const [status, qtd] of Object.entries(data.porStatus)) linhas.push(`${status},${qtd}`)
     linhas.push('', 'Porte,Quantidade')
-    for (const [porte, qtd] of Object.entries(data.porPorte)) linhas.push(`${porte === 'pequeno' ? 'Pequeno' : 'Grande'},${qtd}`)
+    for (const [porte, qtd] of Object.entries(data.porPorte)) linhas.push(`${({ pequeno: 'Pequeno', medio: 'Médio', grande: 'Grande' } as Record<string, string>)[porte] ?? porte},${qtd}`)
     baixarCsv(`relatorio_maquinas_${new Date().toISOString().slice(0, 10)}.csv`, linhas)
   }
   return (
@@ -565,7 +565,7 @@ function RelatorioMaquinas() {
         <div className="space-y-2">
           <h3 className="text-sm font-semibold text-dark-300 mb-2">Por porte</h3>
           {Object.entries(data.porPorte).map(([porte, qtd]) => (
-            <Barra key={porte} label={porte === 'pequeno' ? 'Pequeno' : 'Grande'} valor={qtd} total={data.total} />
+            <Barra key={porte} label={({ pequeno: 'Pequeno', medio: 'Médio', grande: 'Grande' } as Record<string, string>)[porte] ?? porte} valor={qtd} total={data.total} />
           ))}
         </div>
       </div>

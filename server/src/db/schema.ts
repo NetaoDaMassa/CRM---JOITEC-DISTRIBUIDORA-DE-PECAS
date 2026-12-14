@@ -3798,7 +3798,7 @@ export const estoqueMaquinas = sqliteTable(
     pressaoBar: text('pressao_bar'),
     // Container em que veio da China (2026-12-11).
     container: text('container'),
-    porte: text('porte', { enum: ['pequeno', 'grande'] }).notNull().default('pequeno'),
+    porte: text('porte', { enum: ['pequeno', 'medio', 'grande'] }).notNull().default('pequeno'),
     status: text('status', { enum: ['estoque', 'reservada', 'alocada', 'vendida'] }).notNull().default('estoque'),
     vagaId: integer('vaga_id').references(() => estoqueVagas.id, { onDelete: 'set null' }),
     // Em qual pallet da vaga ela está (1 ou 2). Máquina grande ocupa os dois → null.

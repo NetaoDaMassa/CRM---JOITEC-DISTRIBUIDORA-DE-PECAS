@@ -1534,6 +1534,13 @@
       "when": 1797060000000,
       "tag": "0218_agenda_contatos",
       "breakpoints": true
+    },
+    {
+      "idx": 219,
+      "version": "6",
+      "when": 1797060060000,
+      "tag": "0219_estoque_porte_medio",
+      "breakpoints": true
     }
   ]
 }

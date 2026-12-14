@@ -372,14 +372,17 @@ export default function Estoque3D() {
             continue
           }
           const i = indicePallet(m, v)
-          const k = Math.max(m.porPallet ?? 1, 1)
+          // Média = palete inteiro; pequenas dividem o palete entre elas
+          // (sem limite); peça = 1/porPallet do Catálogo.
+          const k = m.porte === 'medio' ? 1 : m.porte === 'pequeno'
+            ? Math.max(v.maquinas.filter((o) => o.porte === 'pequeno' && indicePallet(o, v) === i).length, 1)
+            : Math.max(m.porPallet ?? 1, 1)
           const w = larguraPallet / k
           caixas.push({ m, x: i * larguraPallet + usadoNoPallet[i] * larguraPallet, w })
           usadoNoPallet[i] += 1 / k
         }
         for (const { m, x, w } of caixas) {
-          const k = m.porte === 'grande' ? 1 : Math.max(m.porPallet ?? 1, 1)
-          const h = Math.min(m.porte === 'grande' ? 1.35 : k > 1 ? 0.8 : 1.0, ALT_ANDAR - 0.3)
+          const h = Math.min(m.porte === 'grande' ? 1.35 : m.porte === 'medio' ? 1.0 : 0.8, ALT_ANDAR - 0.3)
           const caixa = new THREE.Mesh(
             new THREE.BoxGeometry(Math.max(w - 0.05, 0.08), h, PROF - 0.2),
             new THREE.MeshStandardMaterial({ color: COR.guardada, roughness: 0.45, metalness: 0.1, transparent: true })
@@ -670,7 +673,7 @@ export default function Estoque3D() {
                         <p className="font-medium text-dark-100">{m.numeroSerie}</p>
                         <p className="text-xs text-dark-400">{fichaMaquina(m) || '—'}</p>
                         <p className="text-xs text-dark-500">
-                          {m.porte === 'grande' ? 'Grande · vaga inteira' : `Pallet ${m.pallet ?? 1}`}
+                          {m.porte === 'grande' ? 'Grande · vaga inteira' : `${m.porte === 'medio' ? 'Média · ' : ''}Palete ${String(m.pallet ?? 1).padStart(2, '0')}`}
                           {dias != null && ` · ${dias} ${dias === 1 ? 'dia' : 'dias'} ${pecas ? 'guardado' : 'no estoque'}`}
                         </p>
                         {reservada(m) && (

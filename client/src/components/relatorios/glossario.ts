@@ -302,7 +302,7 @@ export const GLOSSARIO: Record<string, Explicacao[]> = {
     { termo: 'Atrasados', texto: 'Em aberto com a data do próximo contato já passada.' },
     { termo: 'Concluídos', texto: 'Agendamentos fechados no período, separados pelo resultado (vendeu peça, foi para a revenda, sem interesse, outro).' },
   ],
-  'odin-maquinas': [{ termo: 'Total em estoque cadastrado', texto: 'Máquinas cadastradas no estoque, divididas por status e porte (pequeno/grande). Não usa filtro de data.' }],
+  'odin-maquinas': [{ termo: 'Total em estoque cadastrado', texto: 'Máquinas cadastradas no estoque, divididas por status e porte (pequeno/médio/grande). Não usa filtro de data.' }],
   'odin-pipeline': [{ termo: 'Total de pedidos', texto: 'Pedidos do período, divididos pela etapa em que estão agora, pelo status e por tipo (máquina ou peça).' }],
   'odin-propostas': [
     { termo: 'Total de propostas', texto: 'Propostas criadas no período.' },

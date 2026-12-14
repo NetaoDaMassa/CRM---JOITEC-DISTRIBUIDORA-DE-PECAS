@@ -20,7 +20,12 @@ export function etapaJaSaiu(stage: string): boolean {
 }
 
 export function textoVaga(v: { andar: number; posicao: number; portaPallet: { codigo: string } }): string {
-  return `${v.portaPallet.codigo} · Andar ${v.andar} · Vaga ${v.posicao}`
+  return `${v.portaPallet.codigo} · Andar ${v.andar} · Vaga ${String(v.posicao).padStart(2, '0')}`
+}
+
+// Código curto da localização: A-1-01-P1 (porta-palete, andar, vaga, palete).
+export function codigoLocal(v: { andar: number; posicao: number; portaPallet: { codigo: string } }, pallet?: number | null): string {
+  return `${v.portaPallet.codigo}-${v.andar}-${String(v.posicao).padStart(2, '0')}${pallet ? `-P${pallet}` : ''}`
 }
 
 async function buscarMaquina(id: number, empresaId: number) {
@@ -69,7 +74,7 @@ export function usoPallets(capacidade: number, maquinas: NaVaga[], mapa: Map<str
 }
 
 // Põe a máquina na vaga (ou tira, com vagaId null).
-export async function definirVaga(p: { maquinaId: number; vagaId: number | null; empresaId: number; userId: number; porte?: 'pequeno' | 'grande'; pallet?: number | null; motivo?: string }) {
+export async function definirVaga(p: { maquinaId: number; vagaId: number | null; empresaId: number; userId: number; porte?: 'pequeno' | 'medio' | 'grande'; pallet?: number | null; motivo?: string }) {
   const m = await buscarMaquina(p.maquinaId, p.empresaId)
   const porte = p.porte ?? m.porte
   let destino: string | null = null
@@ -80,26 +85,26 @@ export async function definirVaga(p: { maquinaId: number; vagaId: number | null;
       throw new TRPCError({ code: 'BAD_REQUEST', message: `A máquina ${m.numeroSerie} já saiu do estoque` })
     const vaga = await db.query.estoqueVagas.findFirst({ where: eq(estoqueVagas.id, p.vagaId), with: { portaPallet: true, maquinas: true } })
     if (!vaga || vaga.portaPallet.empresaId !== p.empresaId) throw new TRPCError({ code: 'NOT_FOUND', message: 'Vaga não encontrada' })
-    const mapa = await mapaPorPallet(p.empresaId)
-    const uso = usoPallets(vaga.capacidade, vaga.maquinas, mapa, m.id)
-    const EPS = 1e-6
+    // Regras (João, 2026-12-14): grande = vaga inteira (os 2 paletes);
+    // média = 1 palete inteiro; pequena (secadores etc.) = quantas couberem
+    // no palete, sem limite fixo, desde que não tenha média/grande nele.
+    const outras = vaga.maquinas.filter((x) => x.id !== m.id)
+    const noPallet = (i: number) => outras.filter((x) => x.porte !== 'grande' && (x.pallet ?? 1) === i)
+    const temGrande = outras.some((x) => x.porte === 'grande')
+    const cabe = (i: number) => !temGrande && (porte === 'medio' ? noPallet(i).length === 0 : noPallet(i).every((x) => x.porte === 'pequeno'))
     if (porte === 'grande') {
-      if (uso.some((u) => u > EPS)) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Máquina grande precisa da vaga inteira livre' })
+      if (outras.length > 0) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Máquina grande precisa da vaga inteira livre (os 2 paletes)' })
       pallet = null
+    } else if (p.pallet != null) {
+      if (p.pallet < 1 || p.pallet > vaga.capacidade) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Palete inválido' })
+      if (!cabe(p.pallet)) throw new TRPCError({ code: 'BAD_REQUEST', message: temGrande ? 'Essa vaga tem uma máquina grande ocupando os 2 paletes' : porte === 'medio' ? `O palete ${p.pallet} já tem produto — máquina média precisa do palete vazio` : `O palete ${p.pallet} já está ocupado por uma máquina média` })
+      pallet = p.pallet
     } else {
-      const fatia = 1 / porPalletDe(mapa, m.modelo)
-      const cabe = (i: number) => uso[i] + fatia <= 1 + EPS
-      if (p.pallet != null) {
-        if (p.pallet < 1 || p.pallet > vaga.capacidade) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Pallet inválido' })
-        if (!cabe(p.pallet - 1)) throw new TRPCError({ code: 'BAD_REQUEST', message: `O pallet ${p.pallet} dessa vaga não tem espaço para essa máquina` })
-        pallet = p.pallet
-      } else {
-        const livre = uso.findIndex((_, i) => cabe(i))
-        if (livre < 0) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Essa máquina não cabe nesta vaga' })
-        pallet = livre + 1
-      }
+      const livre = Array.from({ length: vaga.capacidade }, (_, i) => i + 1).find(cabe)
+      if (livre == null) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Essa máquina não cabe nesta vaga' })
+      pallet = livre
     }
-    destino = textoVaga(vaga) + (pallet ? ` · Pallet ${pallet}` : '')
+    destino = `${codigoLocal(vaga, pallet)} (${textoVaga(vaga)}${pallet ? ` · Palete ${pallet}` : ' · vaga inteira'})`
   }
 
   await db

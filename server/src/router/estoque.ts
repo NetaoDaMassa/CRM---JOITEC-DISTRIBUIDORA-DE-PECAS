@@ -10,7 +10,7 @@ import { router, adminProcedure } from './_base.js'
 import { db } from '../db/client.js'
 import { configuracoes, empresas, estoquePortaPallets, estoqueVagas, estoqueMaquinas, estoqueMovimentos, estoqueCatalogoModelos, estoquePecas, sapCatalogoItens, sapEstoqueItens, users } from '../db/schema.js'
 import { agoraSqlite } from '../lib/dataBr.js'
-import { anotarVinculoPedido, definirVaga, guardarPeca, mapaPorPallet, moverPeca, normModelo, porPalletDe, tirarPeca } from '../lib/estoqueVagas.js'
+import { anotarVinculoPedido, codigoLocal, definirVaga, guardarPeca, mapaPorPallet, moverPeca, normModelo, porPalletDe, tirarPeca } from '../lib/estoqueVagas.js'
 import { filialDaEmpresa } from '../lib/sapEstoque.js'
 import { getConfigTexto } from '../lib/configuracoes.js'
 
@@ -55,7 +55,7 @@ export const estoqueRouter = router({
           ...v,
           maquinas: pecas.map((p) => ({
             id: p.id, numeroSerie: p.itemCodigo, modelo: p.itemNome, voltagem: null as string | null, pressaoBar: null as string | null, container: null as string | null,
-            porte: 'pequeno' as const, pallet: p.pallet as number | null, dataEntrada: null as string | null, createdAt: p.createdAt, quantidade: p.quantidade,
+            porte: 'peca' as string, pallet: p.pallet as number | null, dataEntrada: null as string | null, createdAt: p.createdAt, quantidade: p.quantidade,
             observacoes: p.observacoes, porPallet: porPalletDe(mapa, p.itemCodigo), ordem: null as null | { id: number; stage: string; status: string; cliente: { razaoSocial: string } | null },
           })),
         })),
@@ -69,7 +69,7 @@ export const estoqueRouter = router({
     // porPallet: quantas desse modelo cabem num pallet (Catálogo de Modelos).
     return racks.map((r) => ({
       ...r,
-      vagas: r.vagas.map((v) => ({ ...v, maquinas: v.maquinas.map((m) => ({ ...m, quantidade: null as number | null, observacoes: null as string | null, porPallet: porPalletDe(mapa, m.modelo) })) })),
+      vagas: r.vagas.map((v) => ({ ...v, maquinas: v.maquinas.map((m) => ({ ...m, quantidade: null as number | null, observacoes: null as string | null, porPallet: porPalletDe(mapa, m.modelo), local: codigoLocal({ andar: v.andar, posicao: v.posicao, portaPallet: { codigo: r.codigo } }, m.pallet) })) })),
     }))
   }),
 
@@ -154,7 +154,7 @@ export const estoqueRouter = router({
       with: { vaga: { with: { portaPallet: true } }, ordem: { columns: { id: true, stage: true, status: true } } },
       orderBy: (m, { desc }) => [desc(m.createdAt)],
     }), mapaPorPallet(ctx.empresaId)])
-    const todas = lista.map((m) => ({ ...m, porPallet: porPalletDe(mapa, m.modelo) }))
+    const todas = lista.map((m) => ({ ...m, porPallet: porPalletDe(mapa, m.modelo), local: m.vaga ? codigoLocal(m.vaga, m.pallet) : null }))
     return todas.filter((m) => {
       if (input.status && m.status !== input.status) return false
       if (input.q) {
@@ -172,7 +172,7 @@ export const estoqueRouter = router({
         modelo: z.string().optional(),
         voltagem: z.string().optional(),
         pressaoBar: z.string().optional(),
-        porte: z.enum(['pequeno', 'grande']).optional(),
+        porte: z.enum(['pequeno', 'medio', 'grande']).optional(),
         dataEntrada: z.string().optional(),
         container: z.string().optional(),
         observacoes: z.string().optional(),
@@ -192,7 +192,7 @@ export const estoqueRouter = router({
         modelo: z.string().optional(),
         voltagem: z.string().optional(),
         pressaoBar: z.string().optional(),
-        porte: z.enum(['pequeno', 'grande']).optional(),
+        porte: z.enum(['pequeno', 'medio', 'grande']).optional(),
         status: z.enum(['estoque', 'reservada', 'alocada', 'vendida']).optional(),
         dataEntrada: z.string().optional(),
         container: z.string().optional(),
@@ -206,7 +206,7 @@ export const estoqueRouter = router({
       return { ok: true }
     }),
 
-  alocarVaga: adminProcedure.input(z.object({ id: z.number(), vagaId: z.number().nullable(), porte: z.enum(['pequeno', 'grande']).optional(), pallet: z.number().int().min(1).max(10).nullable().optional() })).mutation(async ({ ctx, input }) => {
+  alocarVaga: adminProcedure.input(z.object({ id: z.number(), vagaId: z.number().nullable(), porte: z.enum(['pequeno', 'medio', 'grande']).optional(), pallet: z.number().int().min(1).max(10).nullable().optional() })).mutation(async ({ ctx, input }) => {
     await assertEmpresaEstoque(ctx.empresaId)
     await definirVaga({ maquinaId: input.id, vagaId: input.vagaId, porte: input.porte, pallet: input.pallet, empresaId: ctx.empresaId, userId: ctx.user.id })
     return { ok: true }
