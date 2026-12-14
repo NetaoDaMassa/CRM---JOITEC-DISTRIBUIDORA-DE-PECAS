@@ -205,7 +205,56 @@ const ONDE: Record<string, { label: string; classe: string }> = {
   lead: { label: 'Lead', classe: 'text-sky-300' },
 }
 
-function VincularCliente({ sessaoId, telefoneCliente }: { sessaoId: string; telefoneCliente: string | null }) {
+function CriarLead({ sessaoId, nomeSugerido }: { sessaoId: string; nomeSugerido: string | null }) {
+  const utils = trpc.useUtils()
+  const [aberto, setAberto] = useState(false)
+  const [nome, setNome] = useState(nomeSugerido ?? '')
+  const [empresaId, setEmpresaId] = useState('')
+  const { data } = trpc.beemotik.opcoesLead.useQuery({ sessaoId }, { enabled: aberto })
+  const criar = trpc.beemotik.criarLead.useMutation({
+    onSuccess: (r) => {
+      toast.success(r.registrada ? 'Lead criado e a conversa contou como contato.' : 'Lead criado.')
+      utils.beemotik.conversas.invalidate()
+      utils.beemotik.minhasConversas.invalidate()
+      utils.beemotik.meuResumo.invalidate()
+    },
+    onError: (e) => toast.error(e.message),
+  })
+  if (!aberto)
+    return (
+      <p className="text-xs text-dark-400">
+        Não é cliente ainda?{' '}
+        <button className="text-gold-300 underline" onClick={() => setAberto(true)}>
+          Criar como lead
+        </button>
+      </p>
+    )
+  const empresasOp = data?.empresas ?? []
+  return (
+    <form
+      className="flex flex-wrap items-end gap-2 max-w-3xl"
+      onSubmit={(e) => {
+        e.preventDefault()
+        criar.mutate({ sessaoId, nome, empresaId: empresaId ? Number(empresaId) : undefined })
+      }}
+    >
+      <Input label="Nome do lead" placeholder="Nome da pessoa ou empresa" value={nome} onChange={(e) => setNome(e.target.value)} />
+      {empresasOp.length > 1 && (
+        <div className="w-64">
+          <Select label="Empresa" options={empresasOp.map((e) => ({ value: String(e.id), label: e.nome }))} value={empresaId || String(empresasOp[0].id)} onChange={(e) => setEmpresaId(e.target.value)} />
+        </div>
+      )}
+      <Button size="sm" type="submit" loading={criar.isPending} disabled={nome.trim().length < 2}>
+        Criar lead
+      </Button>
+      <button type="button" className="text-xs text-dark-500 underline" onClick={() => setAberto(false)}>
+        cancelar
+      </button>
+    </form>
+  )
+}
+
+function VincularCliente({ sessaoId, telefoneCliente, nomeContato }: { sessaoId: string; telefoneCliente: string | null; nomeContato: string | null }) {
   const utils = trpc.useUtils()
   const [termo, setTermo] = useState('')
   const [busca, setBusca] = useState('')
@@ -225,7 +274,7 @@ function VincularCliente({ sessaoId, telefoneCliente }: { sessaoId: string; tele
   return (
     <div className="mt-3 border-t border-dark-700 pt-3 space-y-2" onClick={(e) => e.stopPropagation()}>
       <p className="text-xs text-dark-400">
-        Esse telefone ({telefone(telefoneCliente)}) é de algum cliente? Busque e clique em <b>Vincular</b>: o telefone entra no cadastro dele e a conversa conta. As próximas conversas desse
+        Esse telefone ({telefone(telefoneCliente)}) é de algum cliente? Busque e clique em <b>Vincular</b>. Se não for cliente ainda, use <b>Criar como lead</b> lá embaixo: o telefone entra no cadastro dele e a conversa conta. As próximas conversas desse
         número já entram sozinhas.
       </p>
       <form
@@ -265,6 +314,7 @@ function VincularCliente({ sessaoId, telefoneCliente }: { sessaoId: string; tele
           ))}
         </div>
       )}
+      <CriarLead sessaoId={sessaoId} nomeSugerido={nomeContato} />
     </div>
   )
 }
@@ -416,7 +466,7 @@ function Conversas({ modo = 'admin' }: { modo?: 'admin' | 'meu' }) {
                           </div>
                         )}
                         {!c.onde && c.motivo === 'cliente_nao_encontrado' && (
-                          <VincularCliente sessaoId={c.sessaoId} telefoneCliente={c.contatoTelefone} />
+                          <VincularCliente sessaoId={c.sessaoId} telefoneCliente={c.contatoTelefone} nomeContato={c.contatoNome} />
                         )}
                       </td>
                     </tr>
@@ -463,7 +513,7 @@ export function MeuWhatsapp() {
         </h1>
         <p className="text-sm text-dark-400">
           Suas conversas de WhatsApp que a Beemotik leu. Cada uma conta como contato no card do cliente, sozinha. Quando o telefone não está em nenhum cliente seu, ela fica em
-          <b> Ficaram de fora</b>: clique na conversa, busque o cliente e clique em <b>Vincular</b> — o telefone entra no cadastro e as próximas conversas já contam sozinhas.
+          <b> Ficaram de fora</b>: clique na conversa, busque o cliente e clique em <b>Vincular</b> — o telefone entra no cadastro e as próximas conversas já contam sozinhas. Se ainda não é cliente, clique em <b>Criar como lead</b>.
         </p>
       </div>
       {data && !data.temNumero ? (

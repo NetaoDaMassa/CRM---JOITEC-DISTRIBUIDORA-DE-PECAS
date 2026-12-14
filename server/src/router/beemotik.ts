@@ -3,7 +3,8 @@ import { desc, eq, inArray, isNotNull, isNull, and, or, sql } from 'drizzle-orm'
 import { router, protectedProcedure, superAdminProcedure } from './_base.js'
 import { idsDaPessoa } from '../lib/metaLigacoes.js'
 import { db } from '../db/client.js'
-import { beemotikConversas, beemotikNumeros, clienteTelefones, clientes, empresas, leads, users } from '../db/schema.js'
+import { beemotikConversas, beemotikNumeros, clienteTelefones, clientes, empresas, leadHistory, leads, users } from '../db/schema.js'
+import { getRegionIdByDDD } from '../lib/leadsRoundRobin.js'
 import { chaveTelefone, contasDaPessoa } from '../lib/pabxone360.js'
 import { registrarAuditoria } from '../lib/auditoria.js'
 import { getConfigBool, getConfigTexto, setConfig } from '../lib/configuracoes.js'
@@ -280,6 +281,75 @@ export const beemotikRouter = router({
         registrada: !!(depois?.registroContatoId || depois?.prospeccaoRegistroId || depois?.leadId),
         motivo: depois?.motivo ? ROTULO_MOTIVO_BEEMOTIK[depois.motivo] ?? depois.motivo : null,
       }
+    }),
+
+  // "Criar como lead" (João, 2026-12-14): telefone que não é de cliente
+  // nenhum vira lead do vendedor da conversa — já com o contato contado.
+  opcoesLead: protectedProcedure.input(z.object({ sessaoId: z.string() })).query(async ({ ctx, input }) => {
+    const { dono } = await conversaDaPessoa(input.sessaoId, ctx.user)
+    if (!dono) return { empresas: [] as { id: number; nome: string }[] }
+    const contas = await contasDaPessoa(dono)
+    const es = await db.select({ id: empresas.id, nome: empresas.nome }).from(empresas).where(inArray(empresas.id, contas.map((c) => c.empresaId)))
+    const dele = (await db.query.users.findFirst({ where: eq(users.id, dono), columns: { empresaId: true } }))?.empresaId
+    return { empresas: es.sort((a, b) => Number(b.id === dele) - Number(a.id === dele) || a.nome.localeCompare(b.nome, 'pt-BR')) }
+  }),
+
+  criarLead: protectedProcedure
+    .input(z.object({ sessaoId: z.string(), nome: z.string().trim().min(2, 'Escreva o nome do lead'), empresaId: z.number().optional() }))
+    .mutation(async ({ ctx, input }) => {
+      const { conv, dono, ids } = await conversaDaPessoa(input.sessaoId, ctx.user)
+      if (!dono) throw new Error('Ligue o número dessa conversa a um vendedor antes')
+      if (!conv.contatoTelefone) throw new Error('Essa conversa não tem telefone do cliente')
+      const contas = await contasDaPessoa(dono)
+      const conta = input.empresaId ? contas.find((c) => c.empresaId === input.empresaId) : contas.find((c) => c.id === dono) ?? contas[0]
+      if (!conta) throw new Error('O vendedor não tem conta nessa empresa')
+      const d = conv.contatoTelefone.replace(/\D/g, '')
+      const br = d.startsWith('55') && (d.length === 12 || d.length === 13)
+      const ddd = br ? Number(d.slice(2, 4)) : null
+      const phone = br ? d.slice(4) : `+${d}`
+      // Mesmo telefone já em lead dessa empresa: não duplica.
+      const chave = chaveTelefone(conv.contatoTelefone)
+      const existentes = await db.query.leads.findMany({
+        where: and(eq(leads.empresaId, conta.empresaId), isNull(leads.deletedAt)),
+        columns: { id: true, ddd: true, phone: true, name: true },
+      })
+      const igual = existentes.find((l) => {
+        const t = l.phone ? (l.phone.replace(/\D/g, '').length <= 9 && l.ddd ? `${l.ddd}${l.phone}` : l.phone) : null
+        return t && chave && chaveTelefone(t) === chave
+      })
+      if (igual) throw new Error(`Esse telefone já é do lead "${igual.name}" — atualize a página que a conversa deve entrar sozinha.`)
+      const agoraIso = new Date().toISOString()
+      const [novo] = await db
+        .insert(leads)
+        .values({
+          empresaId: conta.empresaId,
+          name: input.nome,
+          phone,
+          ddd,
+          source: 'whatsapp',
+          observations: `Criado a partir de conversa no WhatsApp lida pela Beemotik.${conv.resumo ? `\nResumo: ${conv.resumo}` : ''}`,
+          status: 'novo',
+          vendorId: conta.id,
+          regionId: ddd ? await getRegionIdByDDD(ddd, conta.empresaId) : null,
+          assignedAt: agoraIso,
+          statusChangedAt: agoraIso,
+        })
+        .returning({ id: leads.id })
+      await db.insert(leadHistory).values({
+        empresaId: conta.empresaId,
+        leadId: novo.id,
+        userId: ctx.user.id,
+        action: 'criado',
+        toStatus: 'novo',
+        details: 'Lead criado a partir de conversa no WhatsApp (Beemotik)',
+      })
+      const mesmas = await db.query.beemotikConversas.findMany({
+        where: and(eq(beemotikConversas.contatoTelefone, conv.contatoTelefone), isNotNull(beemotikConversas.motivo), ids ? or(inArray(beemotikConversas.userId, ids), eq(beemotikConversas.sessaoId, conv.sessaoId)) : undefined),
+        columns: { sessaoId: true },
+      })
+      for (const m of mesmas) await registrarConversa(m.sessaoId)
+      const depois = await db.query.beemotikConversas.findFirst({ where: eq(beemotikConversas.sessaoId, input.sessaoId) })
+      return { leadId: novo.id, registrada: !!depois?.leadId, conversas: mesmas.length }
     }),
 
   // Tenta de novo as que ficaram de fora (ex.: depois de ligar a integração
