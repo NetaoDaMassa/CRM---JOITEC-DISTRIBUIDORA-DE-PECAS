@@ -9,7 +9,7 @@
 import { and, eq, isNotNull } from 'drizzle-orm'
 import { TRPCError } from '@trpc/server'
 import { db } from '../db/client.js'
-import { estoqueCatalogoModelos, estoqueMaquinas, estoqueMovimentos, estoqueVagas } from '../db/schema.js'
+import { estoqueCatalogoModelos, estoqueMaquinas, estoqueMovimentos, estoquePecas, estoqueVagas } from '../db/schema.js'
 import { agoraSqlite } from './dataBr.js'
 
 const ETAPAS_JA_SAIU = ['rastreio', 'qualidade', 'pos_venda', 'concluido']
@@ -138,4 +138,71 @@ export async function anotarVinculoPedido(maquinaId: number, empresaId: number, 
     tipo: ordemId ? 'reservada' : 'desvinculada',
     motivo: ordemId ? `Vinculada ao pedido #${ordemId}` : `Saiu do pedido #${m.ordemId} e voltou a ficar disponível`,
   })
+}
+
+// ── Peças (Joitec e Odin Tubos, João 2026-12-14) ───────────────────────
+// Mesma vaga/pallet das máquinas, mas na vaga vai um item do SAP com a
+// quantidade. "Cabem por pallet" do item fica no mesmo Catálogo (modelo =
+// código do item); sem cadastro = 1 (o item ocupa o pallet inteiro).
+async function vagaDaEmpresa(vagaId: number, empresaId: number) {
+  const vaga = await db.query.estoqueVagas.findFirst({ where: eq(estoqueVagas.id, vagaId), with: { portaPallet: true, pecas: true } })
+  if (!vaga || vaga.portaPallet.empresaId !== empresaId) throw new TRPCError({ code: 'NOT_FOUND', message: 'Vaga não encontrada' })
+  return vaga
+}
+
+const pecaComoNaVaga = (p: { id: number; pallet: number; itemCodigo: string }): NaVaga => ({ id: p.id, porte: 'pequeno', pallet: p.pallet, modelo: p.itemCodigo })
+
+export async function guardarPeca(p: { empresaId: number; userId: number; vagaId: number; itemCodigo: string; itemNome: string | null; quantidade: number | null; pallet?: number | null; observacoes?: string | null; motivo?: string | null; pecaId?: number }) {
+  const vaga = await vagaDaEmpresa(p.vagaId, p.empresaId)
+  const mapa = await mapaPorPallet(p.empresaId)
+  const uso = usoPallets(vaga.capacidade, vaga.pecas.map(pecaComoNaVaga), mapa, p.pecaId)
+  const fatia = 1 / porPalletDe(mapa, p.itemCodigo)
+  const cabe = (i: number) => uso[i] + fatia <= 1 + 1e-6
+  let pallet: number
+  if (p.pallet != null) {
+    if (p.pallet < 1 || p.pallet > vaga.capacidade) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Pallet inválido' })
+    if (!cabe(p.pallet - 1)) throw new TRPCError({ code: 'BAD_REQUEST', message: `O pallet ${p.pallet} dessa vaga não tem espaço para esse item` })
+    pallet = p.pallet
+  } else {
+    const livre = uso.findIndex((_, i) => cabe(i))
+    if (livre < 0) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Esse item não cabe nesta vaga' })
+    pallet = livre + 1
+  }
+  const local = `${textoVaga(vaga)} · Pallet ${pallet}`
+  let id = p.pecaId
+  if (id) {
+    await db.update(estoquePecas).set({ vagaId: vaga.id, pallet, updatedAt: agoraSqlite() }).where(and(eq(estoquePecas.id, id), eq(estoquePecas.empresaId, p.empresaId)))
+  } else {
+    const r = await db.insert(estoquePecas).values({ empresaId: p.empresaId, vagaId: vaga.id, pallet, itemCodigo: p.itemCodigo, itemNome: p.itemNome, quantidade: p.quantidade, observacoes: p.observacoes ?? null, criadoPor: p.userId })
+    id = Number(r.lastInsertRowid)
+  }
+  const qtd = p.quantidade != null ? ` (${p.quantidade} un.)` : ''
+  await db.insert(estoqueMovimentos).values({ empresaId: p.empresaId, numeroSerie: p.itemCodigo, userId: p.userId, tipo: 'entrada', local, motivo: p.motivo ?? (qtd ? `Guardado${qtd}` : null) })
+  return { id, pallet }
+}
+
+async function buscarPeca(id: number, empresaId: number) {
+  const peca = await db.query.estoquePecas.findFirst({ where: and(eq(estoquePecas.id, id), eq(estoquePecas.empresaId, empresaId)), with: { vaga: { with: { portaPallet: true } } } })
+  if (!peca) throw new TRPCError({ code: 'NOT_FOUND', message: 'Item não encontrado na vaga' })
+  return peca
+}
+
+export async function tirarPeca(p: { id: number; empresaId: number; userId: number; motivo?: string }) {
+  const peca = await buscarPeca(p.id, p.empresaId)
+  await db.delete(estoquePecas).where(eq(estoquePecas.id, peca.id))
+  const qtd = peca.quantidade != null ? ` (${peca.quantidade} un.)` : ''
+  await db.insert(estoqueMovimentos).values({ empresaId: p.empresaId, numeroSerie: peca.itemCodigo, userId: p.userId, tipo: 'saida', local: `${textoVaga(peca.vaga)} · Pallet ${peca.pallet}`, motivo: p.motivo ?? `Tirado da vaga${qtd}` })
+}
+
+export async function moverPeca(p: { id: number; empresaId: number; userId: number; vagaId: number; pallet?: number | null }) {
+  const peca = await buscarPeca(p.id, p.empresaId)
+  const de = `${textoVaga(peca.vaga)} · Pallet ${peca.pallet}`
+  // Saída antes da entrada no histórico; se não couber no destino, desfaz.
+  const [saida] = await db.insert(estoqueMovimentos).values({ empresaId: p.empresaId, numeroSerie: peca.itemCodigo, userId: p.userId, tipo: 'saida', local: de, motivo: 'Mudou de lugar' }).returning({ id: estoqueMovimentos.id })
+  try {
+    return await guardarPeca({ empresaId: p.empresaId, userId: p.userId, vagaId: p.vagaId, pallet: p.pallet, itemCodigo: peca.itemCodigo, itemNome: peca.itemNome, quantidade: peca.quantidade, pecaId: peca.id, motivo: `Veio de ${de}` })
+  } catch (e) {
+    await db.delete(estoqueMovimentos).where(eq(estoqueMovimentos.id, saida.id))
+    throw e
+  }
 }

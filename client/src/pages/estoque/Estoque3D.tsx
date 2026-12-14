@@ -121,7 +121,12 @@ export default function Estoque3D() {
   const utils = trpc.useUtils()
   const { data: racksData, isLoading } = trpc.estoque.listarRacks.useQuery()
   const { data: layoutSalvo } = trpc.estoque.layout3d.useQuery()
-  const { data: maquinasTodas } = trpc.estoque.listarMaquinas.useQuery({})
+  // Joitec/Odin Tubos: peças do SAP no lugar das máquinas (2026-12-14).
+  const { data: modoInfo } = trpc.estoque.modo.useQuery()
+  const pecas = modoInfo?.modo === 'pecas'
+  const { data: maquinasTodas } = trpc.estoque.listarMaquinas.useQuery({}, { enabled: modoInfo?.modo === 'maquinas' })
+  const { data: pecasSemLugar } = trpc.estoque.pecasSap.useQuery({ filtro: 'sem_lugar' }, { enabled: pecas })
+  const item = pecas ? { um: 'item', varios: 'itens', Um: 'Item', Varios: 'Itens' } : { um: 'máquina', varios: 'máquinas', Um: 'Máquina', Varios: 'Máquinas' }
   const salvarMut = trpc.estoque.salvarLayout3d.useMutation({
     onSuccess: () => {
       toast.success('Planta salva')
@@ -490,7 +495,7 @@ export default function Estoque3D() {
   const capTotal = todasVagas.reduce((s, v) => s + v.capacidade, 0)
   const capUsada = todasVagas.reduce((s, v) => s + ocupacaoVaga(v), 0)
   const maquinasNasVagas = todasVagas.reduce((s, v) => s + v.maquinas.length, 0)
-  const semVaga = (maquinasTodas ?? []).filter(
+  const semVaga = pecas ? pecasSemLugar?.semLugar ?? 0 : (maquinasTodas ?? []).filter(
     (m) => m.status !== 'vendida' && !m.vagaId && (!m.ordem || m.ordem.status === 'cancelado' || !['rastreio', 'qualidade', 'pos_venda', 'concluido'].includes(m.ordem.stage))
   ).length
   const achadas = termo ? todasVagas.flatMap((v) => v.maquinas.filter(combina)) : []
@@ -539,8 +544,8 @@ export default function Estoque3D() {
           { rotulo: 'Vagas ocupadas', valor: vagasOcupadas, cor: 'text-blue-400' },
           { rotulo: 'Vagas reservadas', valor: vagasReservadas, cor: 'text-amber-400' },
           { rotulo: 'Espaço usado', valor: capTotal ? `${Math.round((capUsada / capTotal) * 100)}%` : '—', cor: 'text-dark-100' },
-          { rotulo: 'Máquinas nos porta-pallets', valor: maquinasNasVagas, cor: 'text-dark-100' },
-          { rotulo: 'Máquinas sem vaga', valor: semVaga, cor: semVaga ? 'text-red-400' : 'text-dark-100', dica: 'Em estoque, mas sem vaga marcada no sistema' },
+          { rotulo: `${item.Varios} nos porta-pallets`, valor: maquinasNasVagas, cor: 'text-dark-100' },
+          { rotulo: `${item.Varios} sem vaga`, valor: semVaga, cor: semVaga ? 'text-red-400' : 'text-dark-100', dica: pecas ? 'Itens com estoque no SAP que ainda não foram guardados em nenhuma vaga' : 'Em estoque, mas sem vaga marcada no sistema' },
         ].map((c) => (
           <div key={c.rotulo} className="rounded-xl border border-dark-600 bg-dark-800 px-3 py-2" title={c.dica}>
             <p className="text-[11px] text-dark-400">{c.rotulo}</p>
@@ -559,7 +564,7 @@ export default function Estoque3D() {
               if (e.key === 'Enter') irParaAchadas()
               if (e.key === 'Escape') setBusca('')
             }}
-            placeholder="Achar máquina: série, modelo, container, cliente ou #pedido"
+            placeholder={pecas ? 'Achar item: código ou descrição' : 'Achar máquina: série, modelo, container, cliente ou #pedido'}
             className="w-full pl-9 pr-8 py-2 rounded-lg bg-dark-800 border border-dark-600 text-sm text-dark-100 placeholder:text-dark-500 focus:outline-none focus:border-gold-500"
           />
           {busca && (
@@ -571,7 +576,7 @@ export default function Estoque3D() {
         {termo && (
           <>
             <span className="text-xs text-dark-400">
-              {achadas.length} {achadas.length === 1 ? 'máquina encontrada' : 'máquinas encontradas'}
+              {achadas.length} {achadas.length === 1 ? `${item.um} encontrado(a)` : `${item.varios} encontrados(as)`}
             </span>
             {achadas.length > 0 && (
               <Button size="sm" variant="secondary" onClick={irParaAchadas}>
@@ -584,7 +589,7 @@ export default function Estoque3D() {
           value={diasParada}
           onChange={(e) => setDiasParada(Number(e.target.value))}
           className="py-2 px-2 rounded-lg bg-dark-800 border border-dark-600 text-sm text-dark-100"
-          title="Pinta de vermelho as máquinas que estão no estoque há mais tempo (reservadas não entram)"
+          title={`Pinta de vermelho ${pecas ? 'os itens guardados' : 'as máquinas que estão no estoque'} há mais tempo (reservadas não entram)`}
         >
           <option value={0}>Destacar paradas: não</option>
           <option value={30}>Paradas há +30 dias</option>
@@ -635,8 +640,8 @@ export default function Estoque3D() {
 
         <div className="absolute left-3 bottom-3 flex flex-wrap gap-3 rounded-lg bg-dark-900/85 px-3 py-2 text-[11px] text-dark-200">
           <Legenda cor="bg-green-500" texto="Espaço livre" />
-          <Legenda cor="bg-blue-500" texto="Máquina guardada" />
-          <Legenda cor="bg-amber-500" texto="Reservada p/ pedido" />
+          <Legenda cor="bg-blue-500" texto={`${item.Um} guardado(a)`} />
+          {!pecas && <Legenda cor="bg-amber-500" texto="Reservada p/ pedido" />}
           {diasParada > 0 && <Legenda cor="bg-red-500" texto={`Parada +${diasParada} dias`} />}
           <span className="text-dark-400">Arraste p/ girar · roda/pinça p/ zoom · botão direito p/ andar</span>
         </div>
@@ -666,7 +671,7 @@ export default function Estoque3D() {
                         <p className="text-xs text-dark-400">{fichaMaquina(m) || '—'}</p>
                         <p className="text-xs text-dark-500">
                           {m.porte === 'grande' ? 'Grande · vaga inteira' : `Pallet ${m.pallet ?? 1}`}
-                          {dias != null && ` · ${dias} ${dias === 1 ? 'dia' : 'dias'} no estoque`}
+                          {dias != null && ` · ${dias} ${dias === 1 ? 'dia' : 'dias'} ${pecas ? 'guardado' : 'no estoque'}`}
                         </p>
                         {reservada(m) && (
                           <p className="text-xs text-amber-400 mt-0.5">
@@ -679,7 +684,7 @@ export default function Estoque3D() {
                   })}
                 </div>
                 <Button size="sm" className="w-full mt-3" onClick={() => setVagaAberta({ vaga: vagaSel, rackCodigo: rackSel.codigo })}>
-                  {!vagaCheia(vagaSel) ? 'Guardar / tirar máquina' : 'Tirar máquina'}
+                  {!vagaCheia(vagaSel) ? `Guardar / tirar ${item.um}` : `Tirar ${item.um}`}
                 </Button>
               </>
             ) : (
@@ -713,9 +718,9 @@ function ResumoRack({ rack }: { rack: Rack }) {
   return (
     <div className="text-xs text-dark-300 space-y-1">
       <p>{andaresRack(rack)} andar(es) · {rack.vagas.length} vagas</p>
-      <p>{livres} livre(s) · {maquinas} máquina(s)</p>
+      <p>{livres} livre(s) · {maquinas} guardado(s)</p>
       {rack.observacoes && <p className="text-dark-400">{rack.observacoes}</p>}
-      <p className="text-dark-500 pt-1">Clique numa vaga ou máquina para ver o que tem nela.</p>
+      <p className="text-dark-500 pt-1">Clique numa vaga ou item para ver o que tem nela.</p>
     </div>
   )
 }

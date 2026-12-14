@@ -3851,6 +3851,27 @@ export const estoqueCatalogoModelos = sqliteTable(
   (t) => ({ empresaModeloUnique: unique().on(t.empresaId, t.modelo) })
 )
 
+// Almoxarifado de peças (Joitec e Odin Tubos, 2026-12-14): um item do SAP
+// guardado num pallet de uma vaga. Tirar da vaga apaga a linha (o histórico
+// fica em estoque_movimentos, com o código do item em numero_serie).
+export const estoquePecas = sqliteTable('estoque_pecas', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  empresaId: integer('empresa_id').notNull().references(() => empresas.id),
+  vagaId: integer('vaga_id').notNull().references(() => estoqueVagas.id, { onDelete: 'cascade' }),
+  pallet: integer('pallet').notNull().default(1),
+  itemCodigo: text('item_codigo').notNull(),
+  itemNome: text('item_nome'),
+  quantidade: real('quantidade'),
+  observacoes: text('observacoes'),
+  criadoPor: integer('criado_por').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
+  updatedAt: text('updated_at').notNull().default(sql`(datetime('now'))`),
+})
+
+export const estoquePecasRelations = relations(estoquePecas, ({ one }) => ({
+  vaga: one(estoqueVagas, { fields: [estoquePecas.vagaId], references: [estoqueVagas.id] }),
+}))
+
 export const estoquePortaPalletsRelations = relations(estoquePortaPallets, ({ one, many }) => ({
   empresa: one(empresas, { fields: [estoquePortaPallets.empresaId], references: [empresas.id] }),
   vagas: many(estoqueVagas),
@@ -3859,6 +3880,7 @@ export const estoquePortaPalletsRelations = relations(estoquePortaPallets, ({ on
 export const estoqueVagasRelations = relations(estoqueVagas, ({ one, many }) => ({
   portaPallet: one(estoquePortaPallets, { fields: [estoqueVagas.portaPalletId], references: [estoquePortaPallets.id] }),
   maquinas: many(estoqueMaquinas),
+  pecas: many(estoquePecas),
 }))
 
 export const estoqueMaquinasRelations = relations(estoqueMaquinas, ({ one }) => ({

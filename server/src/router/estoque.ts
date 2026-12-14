@@ -4,25 +4,63 @@
 // exceto o catálogo de modelos (leitura aberta pra qualquer autenticado —
 // usado pra sugerir o campo "modelo" em outras telas).
 import { z } from 'zod'
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, inArray, like, or } from 'drizzle-orm'
 import { TRPCError } from '@trpc/server'
 import { router, adminProcedure } from './_base.js'
 import { db } from '../db/client.js'
-import { configuracoes, empresas, estoquePortaPallets, estoqueVagas, estoqueMaquinas, estoqueMovimentos, estoqueCatalogoModelos, users } from '../db/schema.js'
+import { configuracoes, empresas, estoquePortaPallets, estoqueVagas, estoqueMaquinas, estoqueMovimentos, estoqueCatalogoModelos, estoquePecas, sapCatalogoItens, sapEstoqueItens, users } from '../db/schema.js'
 import { agoraSqlite } from '../lib/dataBr.js'
-import { anotarVinculoPedido, definirVaga, mapaPorPallet, porPalletDe } from '../lib/estoqueVagas.js'
+import { anotarVinculoPedido, definirVaga, guardarPeca, mapaPorPallet, moverPeca, normModelo, porPalletDe, tirarPeca } from '../lib/estoqueVagas.js'
+import { filialDaEmpresa } from '../lib/sapEstoque.js'
+import { getConfigTexto } from '../lib/configuracoes.js'
 
-const SLUG_ESTOQUE = 'odin-compressores'
+// Odin Compressores guarda máquinas (número de série); Joitec e Odin Tubos
+// guardam peças do SAP (João, 2026-12-14) — mesmos porta-pallets e 3D.
+const MODO_POR_SLUG: Record<string, 'maquinas' | 'pecas'> = { 'odin-compressores': 'maquinas', joitec: 'pecas', 'odin-tubos': 'pecas' }
 
 async function assertEmpresaEstoque(empresaId: number) {
   const empresa = await db.query.empresas.findFirst({ where: eq(empresas.id, empresaId) })
-  if (empresa?.slug !== SLUG_ESTOQUE) throw new TRPCError({ code: 'FORBIDDEN', message: 'Módulo disponível só pra Odin Compressores' })
+  const modo = empresa ? MODO_POR_SLUG[empresa.slug] : undefined
+  if (!empresa || !modo) throw new TRPCError({ code: 'FORBIDDEN', message: 'Almoxarifado disponível só pra Odin Compressores, Joitec e Odin Tubos' })
+  return { modo, slug: empresa.slug, filial: filialDaEmpresa(empresa.slug) }
+}
+
+async function assertPecas(empresaId: number) {
+  const e = await assertEmpresaEstoque(empresaId)
+  if (e.modo !== 'pecas' || e.filial == null) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Essa empresa guarda máquinas, não peças' })
+  return { ...e, filial: e.filial }
 }
 
 export const estoqueRouter = router({
   // ── Porta-pallets ──────────────────────────────────────────────────────
+  // Odin Compressores = máquinas; Joitec/Odin Tubos = peças do SAP.
+  modo: adminProcedure.query(async ({ ctx }) => {
+    const e = await assertEmpresaEstoque(ctx.empresaId)
+    return { modo: e.modo, filial: e.filial, fotoSapEm: e.modo === 'pecas' ? await getConfigTexto('sap_estoque_atualizado_em') : null }
+  }),
+
   listarRacks: adminProcedure.query(async ({ ctx }) => {
-    await assertEmpresaEstoque(ctx.empresaId)
+    const { modo } = await assertEmpresaEstoque(ctx.empresaId)
+    if (modo === 'pecas') {
+      // Mesmo formato das máquinas (a tela e o 3D são os mesmos): código do
+      // item no lugar da série, descrição no lugar do modelo.
+      const [racks, mapa] = await Promise.all([db.query.estoquePortaPallets.findMany({
+        where: eq(estoquePortaPallets.empresaId, ctx.empresaId),
+        with: { vagas: { with: { pecas: true } } },
+        orderBy: (r, { asc }) => [asc(r.codigo)],
+      }), mapaPorPallet(ctx.empresaId)])
+      return racks.map(({ vagas, ...r }) => ({
+        ...r,
+        vagas: vagas.map(({ pecas, ...v }) => ({
+          ...v,
+          maquinas: pecas.map((p) => ({
+            id: p.id, numeroSerie: p.itemCodigo, modelo: p.itemNome, voltagem: null as string | null, pressaoBar: null as string | null, container: null as string | null,
+            porte: 'pequeno' as const, pallet: p.pallet as number | null, dataEntrada: null as string | null, createdAt: p.createdAt, quantidade: p.quantidade,
+            observacoes: p.observacoes, porPallet: porPalletDe(mapa, p.itemCodigo), ordem: null as null | { id: number; stage: string; status: string; cliente: { razaoSocial: string } | null },
+          })),
+        })),
+      }))
+    }
     const [racks, mapa] = await Promise.all([db.query.estoquePortaPallets.findMany({
       where: eq(estoquePortaPallets.empresaId, ctx.empresaId),
       with: { vagas: { with: { maquinas: { columns: { id: true, numeroSerie: true, modelo: true, voltagem: true, pressaoBar: true, container: true, porte: true, pallet: true, dataEntrada: true, createdAt: true }, with: { ordem: { columns: { id: true, stage: true, status: true }, with: { cliente: { columns: { razaoSocial: true } } } } } } } } },
@@ -31,7 +69,7 @@ export const estoqueRouter = router({
     // porPallet: quantas desse modelo cabem num pallet (Catálogo de Modelos).
     return racks.map((r) => ({
       ...r,
-      vagas: r.vagas.map((v) => ({ ...v, maquinas: v.maquinas.map((m) => ({ ...m, porPallet: porPalletDe(mapa, m.modelo) })) })),
+      vagas: r.vagas.map((v) => ({ ...v, maquinas: v.maquinas.map((m) => ({ ...m, quantidade: null as number | null, observacoes: null as string | null, porPallet: porPalletDe(mapa, m.modelo) })) })),
     }))
   }),
 
@@ -56,6 +94,8 @@ export const estoqueRouter = router({
       with: { vagas: { with: { maquinas: { columns: { id: true } } } } },
     })
     if (!rack) throw new TRPCError({ code: 'NOT_FOUND', message: 'Porta-pallet não encontrado' })
+    const pecasNoRack = await db.select({ id: estoquePecas.id }).from(estoquePecas).where(and(eq(estoquePecas.empresaId, ctx.empresaId), inArray(estoquePecas.vagaId, rack.vagas.map((v) => v.id).concat(-1))))
+    for (const p of pecasNoRack) await tirarPeca({ id: p.id, empresaId: ctx.empresaId, userId: ctx.user.id, motivo: `Porta-pallet ${rack.codigo} excluído` })
     for (const m of rack.vagas.flatMap((v) => v.maquinas)) await definirVaga({ maquinaId: m.id, vagaId: null, empresaId: ctx.empresaId, userId: ctx.user.id, motivo: `Porta-pallet ${rack.codigo} excluído` })
     await db.delete(estoqueVagas).where(eq(estoqueVagas.portaPalletId, input.id))
     await db.delete(estoquePortaPallets).where(and(eq(estoquePortaPallets.id, input.id), eq(estoquePortaPallets.empresaId, ctx.empresaId)))
@@ -225,5 +265,93 @@ export const estoqueRouter = router({
     await assertEmpresaEstoque(ctx.empresaId)
     await db.delete(estoqueCatalogoModelos).where(and(eq(estoqueCatalogoModelos.id, input.id), eq(estoqueCatalogoModelos.empresaId, ctx.empresaId)))
     return { ok: true }
+  }),
+  // ── Peças (Joitec e Odin Tubos) ────────────────────────────────────────
+  // Tudo que o SAP tem no estoque de Revenda da filial (foto de hora em
+  // hora, lib/sapEstoque.ts) + onde cada item está guardado.
+  pecasSap: adminProcedure.input(z.object({ q: z.string().optional(), filtro: z.enum(['todos', 'sem_lugar', 'guardados']).default('todos') })).query(async ({ ctx, input }) => {
+    const { filial } = await assertPecas(ctx.empresaId)
+    const [estoque, guardadas, mapa] = await Promise.all([
+      db.select().from(sapEstoqueItens).where(eq(sapEstoqueItens.filial, filial)),
+      db.query.estoquePecas.findMany({ where: eq(estoquePecas.empresaId, ctx.empresaId), with: { vaga: { with: { portaPallet: true } } } }),
+      mapaPorPallet(ctx.empresaId),
+    ])
+    const onde = new Map<string, { id: number; vagaId: number; local: string; quantidade: number | null }[]>()
+    for (const p of guardadas) {
+      const l = onde.get(p.itemCodigo) ?? []
+      l.push({ id: p.id, vagaId: p.vagaId, local: `${p.vaga.portaPallet.codigo} · Andar ${p.vaga.andar} · Vaga ${p.vaga.posicao} · Pallet ${p.pallet}`, quantidade: p.quantidade })
+      onde.set(p.itemCodigo, l)
+    }
+    const termo = normModelo(input.q)
+    const texto = (input.q ?? '').trim().toLowerCase()
+    const lista = estoque
+      .map((e) => ({ itemCodigo: e.itemCodigo, itemNome: e.itemNome, codigoAntigo: e.codigoAntigo, quantidade: e.quantidade, disponivel: e.disponivel, porPallet: porPalletDe(mapa, e.itemCodigo), locais: onde.get(e.itemCodigo) ?? [] }))
+      // Guardado na prateleira mas o SAP já não tem: aparece também (pra tirar).
+      .concat([...onde.entries()].filter(([cod]) => !estoque.some((e) => e.itemCodigo === cod)).map(([cod, locais]) => ({ itemCodigo: cod, itemNome: guardadas.find((g) => g.itemCodigo === cod)?.itemNome ?? null, codigoAntigo: null, quantidade: 0, disponivel: 0, porPallet: porPalletDe(mapa, cod), locais })))
+      .filter((i) => input.filtro === 'todos' || (input.filtro === 'guardados' ? i.locais.length > 0 : i.locais.length === 0))
+      .filter((i) => !texto || [i.itemCodigo, i.codigoAntigo].some((c) => normModelo(c).includes(termo)) || (i.itemNome ?? '').toLowerCase().includes(texto))
+      .sort((a, b) => (a.itemNome ?? a.itemCodigo).localeCompare(b.itemNome ?? b.itemCodigo, 'pt-BR'))
+    return { total: lista.length, itens: lista.slice(0, 300), semLugar: estoque.filter((e) => !onde.has(e.itemCodigo)).length, guardados: onde.size, totalSap: estoque.length }
+  }),
+
+  // Catálogo de itens do SAP (todos os ativos) com o "cabem por pallet".
+  catalogoItens: adminProcedure.input(z.object({ q: z.string().optional() })).query(async ({ ctx, input }) => {
+    const { filial } = await assertPecas(ctx.empresaId)
+    const q = (input.q ?? '').trim()
+    const filtro = q ? or(like(sapCatalogoItens.itemCodigo, `%${q}%`), like(sapCatalogoItens.nome, `%${q}%`), like(sapCatalogoItens.codigoAntigo, `%${q}%`)) : undefined
+    const [itens, estoque, cat] = await Promise.all([
+      db.select().from(sapCatalogoItens).where(and(eq(sapCatalogoItens.ativo, true), filtro)).orderBy(sapCatalogoItens.nome).limit(200),
+      db.select({ itemCodigo: sapEstoqueItens.itemCodigo, quantidade: sapEstoqueItens.quantidade }).from(sapEstoqueItens).where(eq(sapEstoqueItens.filial, filial)),
+      db.query.estoqueCatalogoModelos.findMany({ where: eq(estoqueCatalogoModelos.empresaId, ctx.empresaId) }),
+    ])
+    const qtd = new Map(estoque.map((e) => [e.itemCodigo, e.quantidade]))
+    const porCod = new Map(cat.map((c) => [normModelo(c.modelo), c]))
+    return itens.map((i) => {
+      const c = porCod.get(normModelo(i.itemCodigo))
+      return { itemCodigo: i.itemCodigo, nome: i.nome, codigoAntigo: i.codigoAntigo, grupo: i.grupo, unidade: i.unidade, pesoKg: i.pesoKg, estoque: qtd.get(i.itemCodigo) ?? 0, porPallet: c?.porPallet ?? 1, observacao: c?.especificacoes ?? null }
+    })
+  }),
+
+  definirItemCatalogo: adminProcedure.input(z.object({ itemCodigo: z.string().min(1), nome: z.string().optional(), porPallet: z.number().int().min(1).max(500), observacao: z.string().optional() })).mutation(async ({ ctx, input }) => {
+    await assertPecas(ctx.empresaId)
+    const valores = { porPallet: input.porPallet, especificacoes: input.observacao || null, linha: input.nome?.slice(0, 200) || null, updatedAt: agoraSqlite() }
+    await db.insert(estoqueCatalogoModelos).values({ empresaId: ctx.empresaId, categoria: 'Peça SAP', modelo: input.itemCodigo, ...valores })
+      .onConflictDoUpdate({ target: [estoqueCatalogoModelos.empresaId, estoqueCatalogoModelos.modelo], set: valores })
+    return { ok: true }
+  }),
+
+  guardarPeca: adminProcedure.input(z.object({ vagaId: z.number(), itemCodigo: z.string().min(1), quantidade: z.number().min(0).nullable().optional(), pallet: z.number().int().min(1).max(10).nullable().optional(), observacoes: z.string().optional() })).mutation(async ({ ctx, input }) => {
+    const { filial } = await assertPecas(ctx.empresaId)
+    const sap = await db.query.sapEstoqueItens.findFirst({ where: and(eq(sapEstoqueItens.filial, filial), eq(sapEstoqueItens.itemCodigo, input.itemCodigo)) })
+    const cat = sap ? null : await db.query.sapCatalogoItens.findFirst({ where: eq(sapCatalogoItens.itemCodigo, input.itemCodigo) })
+    if (!sap && !cat) throw new TRPCError({ code: 'NOT_FOUND', message: 'Item não encontrado no SAP' })
+    return guardarPeca({ empresaId: ctx.empresaId, userId: ctx.user.id, vagaId: input.vagaId, itemCodigo: input.itemCodigo, itemNome: sap?.itemNome ?? cat?.nome ?? null, quantidade: input.quantidade ?? null, pallet: input.pallet, observacoes: input.observacoes })
+  }),
+
+  tirarPeca: adminProcedure.input(z.object({ id: z.number() })).mutation(async ({ ctx, input }) => {
+    await assertPecas(ctx.empresaId)
+    await tirarPeca({ id: input.id, empresaId: ctx.empresaId, userId: ctx.user.id })
+    return { ok: true }
+  }),
+
+  moverPeca: adminProcedure.input(z.object({ id: z.number(), vagaId: z.number(), pallet: z.number().int().min(1).max(10).nullable().optional() })).mutation(async ({ ctx, input }) => {
+    await assertPecas(ctx.empresaId)
+    return moverPeca({ id: input.id, vagaId: input.vagaId, pallet: input.pallet, empresaId: ctx.empresaId, userId: ctx.user.id })
+  }),
+
+  atualizarPeca: adminProcedure.input(z.object({ id: z.number(), quantidade: z.number().min(0).nullable(), observacoes: z.string().optional() })).mutation(async ({ ctx, input }) => {
+    await assertPecas(ctx.empresaId)
+    await db.update(estoquePecas).set({ quantidade: input.quantidade, observacoes: input.observacoes || null, updatedAt: agoraSqlite() }).where(and(eq(estoquePecas.id, input.id), eq(estoquePecas.empresaId, ctx.empresaId)))
+    return { ok: true }
+  }),
+
+  historicoPeca: adminProcedure.input(z.object({ itemCodigo: z.string() })).query(async ({ ctx, input }) => {
+    await assertPecas(ctx.empresaId)
+    return db
+      .select({ id: estoqueMovimentos.id, tipo: estoqueMovimentos.tipo, local: estoqueMovimentos.local, motivo: estoqueMovimentos.motivo, createdAt: estoqueMovimentos.createdAt, quem: users.name })
+      .from(estoqueMovimentos)
+      .leftJoin(users, eq(users.id, estoqueMovimentos.userId))
+      .where(and(eq(estoqueMovimentos.numeroSerie, input.itemCodigo), eq(estoqueMovimentos.empresaId, ctx.empresaId)))
+      .orderBy(desc(estoqueMovimentos.id))
   }),
 })

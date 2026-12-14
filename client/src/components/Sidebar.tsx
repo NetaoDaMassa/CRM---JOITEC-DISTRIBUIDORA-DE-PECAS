@@ -161,7 +161,7 @@ export const ADMIN_LINKS = [
   { to: '/admin/ordens', label: 'Pedidos', icon: Package, somenteEmpresa: SO_ODIN_COMPRESSORES, feature: 'pedidos_odin' },
   { to: '/admin/garantias', label: 'Garantias', icon: BadgeCheck, somenteEmpresa: SO_ODIN_COMPRESSORES, feature: 'garantias_odin' },
   { to: '/admin/revendas', label: 'Revendas', icon: Store, somenteEmpresa: SO_ODIN_COMPRESSORES, feature: 'revendas_odin' },
-  { to: '/admin/estoque', label: 'Almoxarifado', icon: Warehouse, somenteEmpresa: SO_ODIN_COMPRESSORES, feature: 'estoque_odin' },
+  { to: '/admin/estoque', label: 'Almoxarifado', icon: Warehouse, somenteEmpresas: ['odin-compressores', 'joitec', 'odin-tubos'], feature: 'estoque_odin' },
   { to: '/admin/visitas', label: 'Visitas de Campo', icon: MapPinned, somenteEmpresa: SO_ODIN_COMPRESSORES, feature: 'visitas_odin' },
   { to: '/admin/prospeccao-odin', label: 'Prospecção', icon: Radar, somenteEmpresa: SO_ODIN_COMPRESSORES, feature: 'prospeccao_odin' },
   { to: '/admin/demonstracoes', label: 'Controle de Demonstrações', icon: PackageSearch, somenteEmpresa: SO_ODIN_COMPRESSORES, feature: 'demonstracoes_odin' },

@@ -9,12 +9,21 @@ import Select from '../components/ui/Select'
 import { Input } from '../components/ui/Input'
 import { Badge } from '../components/ui/Badge'
 import { formatDateTime } from '../lib/utils'
+import { AbaCatalogoItens, AbaPecas, ModalVagaPecas } from './estoque/Pecas'
 
 // three.js é pesado (~600 KB): só baixa quando alguém abre a aba Visão 3D.
 const Estoque3D = lazy(() => import('./estoque/Estoque3D'))
 
-type TabKey = 'maquinas' | 'catalogo' | 'racks' | 'visao3d'
-const TAB_LABELS: Record<TabKey, string> = { maquinas: 'Máquinas em Estoque', catalogo: 'Catálogo de Modelos', racks: 'Porta-Pallets', visao3d: 'Visão 3D' }
+type TabKey = 'maquinas' | 'catalogo' | 'pecas' | 'catalogoItens' | 'racks' | 'visao3d'
+// Odin Compressores guarda máquinas; Joitec e Odin Tubos, peças do SAP
+// (João, 2026-12-14) — mesmos porta-pallets, vagas, pallets e 3D.
+const TABS_MAQUINAS: Partial<Record<TabKey, string>> = { maquinas: 'Máquinas em Estoque', catalogo: 'Catálogo de Modelos', racks: 'Porta-Pallets', visao3d: 'Visão 3D' }
+const TABS_PECAS: Partial<Record<TabKey, string>> = { pecas: 'Peças em Estoque', catalogoItens: 'Catálogo de Itens', racks: 'Porta-Pallets', visao3d: 'Visão 3D' }
+
+export function useModoEstoque() {
+  const { data } = trpc.estoque.modo.useQuery(undefined, { staleTime: 5 * 60_000 })
+  return data?.modo ?? null
+}
 
 const STATUS_LABELS: Record<string, string> = { estoque: 'Em estoque', reservada: 'Reservada', alocada: 'Alocada', vendida: 'Vendida' }
 const STATUS_COLORS: Record<string, string> = {
@@ -25,7 +34,11 @@ const STATUS_COLORS: Record<string, string> = {
 }
 
 export default function Estoque() {
-  const [tab, setTab] = usePersistedState<TabKey>('estoque:tab', 'maquinas')
+  const [tabSalva, setTab] = usePersistedState<TabKey>('estoque:tab', 'maquinas')
+  const modo = useModoEstoque()
+  if (!modo) return <div className="p-6 text-sm text-dark-400">Carregando...</div>
+  const TAB_LABELS = modo === 'pecas' ? TABS_PECAS : TABS_MAQUINAS
+  const tab: TabKey = TAB_LABELS[tabSalva] ? tabSalva : modo === 'pecas' ? 'pecas' : 'maquinas'
 
   return (
     <div className="p-6">
@@ -43,6 +56,8 @@ export default function Estoque() {
       </div>
       {tab === 'maquinas' && <AbaMaquinas />}
       {tab === 'catalogo' && <AbaCatalogo />}
+      {tab === 'pecas' && <AbaPecas />}
+      {tab === 'catalogoItens' && <AbaCatalogoItens />}
       {tab === 'racks' && <AbaRacks />}
       {tab === 'visao3d' && (
         <Suspense fallback={<p className="text-sm text-dark-400">Carregando a visão 3D...</p>}>
@@ -56,8 +71,8 @@ export default function Estoque() {
 // Cadastro antigo tem "380" e "380V" misturados — não repete a unidade.
 const comVolt = (v: string) => (/v/i.test(v) ? v : `${v}V`)
 const comBar = (p: string) => (/bar/i.test(p) ? p : `${p} bar`)
-export const fichaMaquina = (m: { modelo?: string | null; voltagem?: string | null; pressaoBar?: string | null; container?: string | null }) =>
-  [m.modelo, m.voltagem && comVolt(m.voltagem), m.pressaoBar && comBar(m.pressaoBar), m.container && `Container ${m.container}`].filter(Boolean).join(' · ')
+export const fichaMaquina = (m: { modelo?: string | null; voltagem?: string | null; pressaoBar?: string | null; container?: string | null; quantidade?: number | null }) =>
+  [m.modelo, m.voltagem && comVolt(m.voltagem), m.pressaoBar && comBar(m.pressaoBar), m.container && `Container ${m.container}`, m.quantidade != null && `${m.quantidade.toLocaleString('pt-BR')} un.`].filter(Boolean).join(' · ')
 
 const MOV_LABELS: Record<string, string> = { entrada: 'Entrou em', saida: 'Saiu de', reservada: 'Reservada em', desvinculada: 'Liberada em' }
 
@@ -274,6 +289,8 @@ export type MaquinaNaVaga = {
   dataEntrada?: string | null; createdAt?: string
   // Pallet da vaga (1 ou 2; grande = null) e quantas do modelo cabem num pallet.
   pallet?: number | null; porPallet?: number
+  // Peças (Joitec/Odin Tubos): numeroSerie = código do item, modelo = descrição.
+  quantidade?: number | null; observacoes?: string | null
   ordem: { id: number; stage: string; status: string; cliente: { razaoSocial: string } | null } | null
 }
 export type Vaga = { id: number; andar: number; posicao: number; capacidade: number; maquinas: MaquinaNaVaga[] }
@@ -331,7 +348,13 @@ export function situacaoVaga(v: Vaga): SituacaoVaga {
 
 // Vaga aberta: o que tem nela + busca nas Máquinas em Estoque pra pôr outra
 // (nada de digitar série/modelo de novo — João, 2026-12-11).
-export function ModalVaga({ vaga, rackCodigo, onClose }: { vaga: Vaga; rackCodigo: string; onClose: () => void }) {
+export function ModalVaga(props: { vaga: Vaga; rackCodigo: string; onClose: () => void }) {
+  const modo = useModoEstoque()
+  if (modo === 'pecas') return <ModalVagaPecas {...props} />
+  return <ModalVagaMaquinas {...props} />
+}
+
+function ModalVagaMaquinas({ vaga, rackCodigo, onClose }: { vaga: Vaga; rackCodigo: string; onClose: () => void }) {
   const [busca, setBusca] = useState('')
   const [escolhida, setEscolhida] = useState<number | null>(null)
   const [porte, setPorte] = useState<'pequeno' | 'grande'>('pequeno')
@@ -566,7 +589,7 @@ function AbaRacks() {
                         <div
                           key={v.id}
                           onClick={() => setVagaAbertaId(v.id)}
-                          title={cheia ? 'Clique para ver as máquinas desta vaga' : 'Clique para ver ou adicionar máquina nesta vaga'}
+                          title={cheia ? 'Clique para ver o que tem nesta vaga' : 'Clique para ver ou guardar algo nesta vaga'}
                           className={`group relative cursor-pointer rounded-lg border-2 px-2.5 py-1.5 text-xs hover:border-gold-500/60 ${situacao.caixa}`}
                         >
                           <div className="flex items-center gap-1.5 font-semibold text-dark-300">

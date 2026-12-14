@@ -42,6 +42,7 @@ export interface ItemCatalogo {
 }
 
 const ODIN = ['odin-compressores']
+const ALMOXARIFADO = ['odin-compressores', 'joitec', 'odin-tubos']
 const EXPEDICAO = ['joitec', 'odin-tubos', 'joitec-automacao']
 
 export const AREAS = [
@@ -88,7 +89,7 @@ export const CATALOGO: ItemCatalogo[] = [
   { id: 'prospeccao_odin', area: 'Odin Compressores', nome: 'Prospecção Odin', empresas: ODIN, niveis: { 2: ['prospeccao_odin'] } },
   { id: 'demonstracoes_odin', area: 'Odin Compressores', nome: 'Controle de demonstrações', empresas: ODIN, niveis: { 2: ['demonstracoes_odin'] } },
   { id: 'qualidade_odin', area: 'Odin Compressores', nome: 'Controle de qualidade', empresas: ODIN, niveis: { 2: ['qualidade_odin'] } },
-  { id: 'estoque_odin', area: 'Odin Compressores', nome: 'Almoxarifado', empresas: ODIN, niveis: { 2: ['estoque_odin'] } },
+  { id: 'estoque_odin', area: 'Odin Compressores', nome: 'Almoxarifado (máquinas; peças na Joitec e Odin Tubos)', empresas: ALMOXARIFADO, niveis: { 2: ['estoque_odin'] } },
   { id: 'pos_venda', area: 'Odin Compressores', nome: 'Fila de pós-venda', empresas: ODIN, niveis: { 2: ['pos_venda'] } },
   { id: 'relatorios_odin', area: 'Odin Compressores', nome: 'Relatórios Odin', empresas: ODIN, niveis: { 1: ['relatorios_odin'] } },
   { id: 'configuracoes_odin', area: 'Odin Compressores', nome: 'Config. Odin', empresas: ODIN, niveis: { 3: ['configuracoes_odin'] } },
