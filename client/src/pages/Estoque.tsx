@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { Plus, Search, Pencil, Trash2, Link2, Package, Layers, MapPin, History } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { trpc } from '../lib/trpc'
@@ -10,8 +10,11 @@ import { Input } from '../components/ui/Input'
 import { Badge } from '../components/ui/Badge'
 import { formatDateTime } from '../lib/utils'
 
-type TabKey = 'maquinas' | 'catalogo' | 'racks'
-const TAB_LABELS: Record<TabKey, string> = { maquinas: 'Máquinas em Estoque', catalogo: 'Catálogo de Modelos', racks: 'Porta-Pallets' }
+// three.js é pesado (~600 KB): só baixa quando alguém abre a aba Visão 3D.
+const Estoque3D = lazy(() => import('./estoque/Estoque3D'))
+
+type TabKey = 'maquinas' | 'catalogo' | 'racks' | 'visao3d'
+const TAB_LABELS: Record<TabKey, string> = { maquinas: 'Máquinas em Estoque', catalogo: 'Catálogo de Modelos', racks: 'Porta-Pallets', visao3d: 'Visão 3D' }
 
 const STATUS_LABELS: Record<string, string> = { estoque: 'Em estoque', reservada: 'Reservada', alocada: 'Alocada', vendida: 'Vendida' }
 const STATUS_COLORS: Record<string, string> = {
@@ -41,6 +44,11 @@ export default function Estoque() {
       {tab === 'maquinas' && <AbaMaquinas />}
       {tab === 'catalogo' && <AbaCatalogo />}
       {tab === 'racks' && <AbaRacks />}
+      {tab === 'visao3d' && (
+        <Suspense fallback={<p className="text-sm text-dark-400">Carregando a visão 3D...</p>}>
+          <Estoque3D />
+        </Suspense>
+      )}
     </div>
   )
 }
@@ -48,7 +56,7 @@ export default function Estoque() {
 // Cadastro antigo tem "380" e "380V" misturados — não repete a unidade.
 const comVolt = (v: string) => (/v/i.test(v) ? v : `${v}V`)
 const comBar = (p: string) => (/bar/i.test(p) ? p : `${p} bar`)
-const fichaMaquina = (m: { modelo?: string | null; voltagem?: string | null; pressaoBar?: string | null; container?: string | null }) =>
+export const fichaMaquina = (m: { modelo?: string | null; voltagem?: string | null; pressaoBar?: string | null; container?: string | null }) =>
   [m.modelo, m.voltagem && comVolt(m.voltagem), m.pressaoBar && comBar(m.pressaoBar), m.container && `Container ${m.container}`].filter(Boolean).join(' · ')
 
 const MOV_LABELS: Record<string, string> = { entrada: 'Entrou em', saida: 'Saiu de', reservada: 'Reservada em', desvinculada: 'Liberada em' }
@@ -257,19 +265,20 @@ function AbaCatalogo() {
   )
 }
 
-type MaquinaNaVaga = {
+export type MaquinaNaVaga = {
   id: number; numeroSerie: string; modelo: string | null; voltagem: string | null; pressaoBar: string | null; container: string | null; porte: string
+  dataEntrada?: string | null; createdAt?: string
   ordem: { id: number; stage: string; status: string; cliente: { razaoSocial: string } | null } | null
 }
-type Vaga = { id: number; andar: number; posicao: number; capacidade: number; maquinas: MaquinaNaVaga[] }
-type Rack = { id: number; codigo: string; andaresCount: number; observacoes: string | null; vagas: Vaga[] }
+export type Vaga = { id: number; andar: number; posicao: number; capacidade: number; maquinas: MaquinaNaVaga[] }
+export type Rack = { id: number; codigo: string; andaresCount: number; observacoes: string | null; vagas: Vaga[] }
 
-function ocupacaoVaga(v: Vaga) {
+export function ocupacaoVaga(v: Vaga) {
   return v.maquinas.reduce((s, m) => s + (m.porte === 'grande' ? v.capacidade : 1), 0)
 }
 
 // Vinculada a pedido de venda (não cancelado), mas ainda na vaga.
-const reservada = (m: MaquinaNaVaga) => !!m.ordem && m.ordem.status !== 'cancelado'
+export const reservada = (m: MaquinaNaVaga) => !!m.ordem && m.ordem.status !== 'cancelado'
 
 type SituacaoVaga = 'disponivel' | 'ocupada' | 'reservada'
 const SITUACAO_VAGA: Record<SituacaoVaga, { label: string; caixa: string; texto: string }> = {
@@ -277,14 +286,14 @@ const SITUACAO_VAGA: Record<SituacaoVaga, { label: string; caixa: string; texto:
   ocupada: { label: 'Ocupada', caixa: 'border-red-700/60 bg-red-900/20', texto: 'text-red-400' },
   reservada: { label: 'Reservada', caixa: 'border-amber-700/60 bg-amber-900/20', texto: 'text-amber-400' },
 }
-function situacaoVaga(v: Vaga): SituacaoVaga {
+export function situacaoVaga(v: Vaga): SituacaoVaga {
   if (v.maquinas.length === 0) return 'disponivel'
   return v.maquinas.every(reservada) ? 'reservada' : 'ocupada'
 }
 
 // Vaga aberta: o que tem nela + busca nas Máquinas em Estoque pra pôr outra
 // (nada de digitar série/modelo de novo — João, 2026-12-11).
-function ModalVaga({ vaga, rackCodigo, onClose }: { vaga: Vaga; rackCodigo: string; onClose: () => void }) {
+export function ModalVaga({ vaga, rackCodigo, onClose }: { vaga: Vaga; rackCodigo: string; onClose: () => void }) {
   const [busca, setBusca] = useState('')
   const [escolhida, setEscolhida] = useState<number | null>(null)
   const [porte, setPorte] = useState<'pequeno' | 'grande'>('pequeno')

@@ -8,7 +8,7 @@ import { and, desc, eq } from 'drizzle-orm'
 import { TRPCError } from '@trpc/server'
 import { router, adminProcedure } from './_base.js'
 import { db } from '../db/client.js'
-import { empresas, estoquePortaPallets, estoqueVagas, estoqueMaquinas, estoqueMovimentos, estoqueCatalogoModelos, users } from '../db/schema.js'
+import { configuracoes, empresas, estoquePortaPallets, estoqueVagas, estoqueMaquinas, estoqueMovimentos, estoqueCatalogoModelos, users } from '../db/schema.js'
 import { agoraSqlite } from '../lib/dataBr.js'
 import { anotarVinculoPedido, definirVaga } from '../lib/estoqueVagas.js'
 
@@ -25,7 +25,7 @@ export const estoqueRouter = router({
     await assertEmpresaEstoque(ctx.empresaId)
     return db.query.estoquePortaPallets.findMany({
       where: eq(estoquePortaPallets.empresaId, ctx.empresaId),
-      with: { vagas: { with: { maquinas: { columns: { id: true, numeroSerie: true, modelo: true, voltagem: true, pressaoBar: true, container: true, porte: true }, with: { ordem: { columns: { id: true, stage: true, status: true }, with: { cliente: { columns: { razaoSocial: true } } } } } } } } },
+      with: { vagas: { with: { maquinas: { columns: { id: true, numeroSerie: true, modelo: true, voltagem: true, pressaoBar: true, container: true, porte: true, dataEntrada: true, createdAt: true }, with: { ordem: { columns: { id: true, stage: true, status: true }, with: { cliente: { columns: { razaoSocial: true } } } } } } } } },
       orderBy: (r, { asc }) => [asc(r.codigo)],
     })
   }),
@@ -56,6 +56,31 @@ export const estoqueRouter = router({
     await db.delete(estoquePortaPallets).where(and(eq(estoquePortaPallets.id, input.id), eq(estoquePortaPallets.empresaId, ctx.empresaId)))
     return { ok: true }
   }),
+
+  // ── Visão 3D (João, 2026-12-14) ───────────────────────────────────────
+  // Onde cada porta-pallet fica no chão do galpão, em metros, e se está
+  // girado. Guardado em `configuracoes` (um JSON por empresa) — é só a
+  // planta do desenho, não muda nada nas vagas. Porta-pallet sem posição
+  // salva entra numa disposição padrão na tela.
+  layout3d: adminProcedure.query(async ({ ctx }) => {
+    await assertEmpresaEstoque(ctx.empresaId)
+    const linha = await db.query.configuracoes.findFirst({ where: eq(configuracoes.chave, `estoque_layout_3d:${ctx.empresaId}`) })
+    try {
+      return (linha ? JSON.parse(linha.valor) : {}) as Record<string, { x: number; z: number; rot: number }>
+    } catch {
+      return {} as Record<string, { x: number; z: number; rot: number }>
+    }
+  }),
+
+  salvarLayout3d: adminProcedure
+    .input(z.record(z.string(), z.object({ x: z.number().min(-500).max(500), z: z.number().min(-500).max(500), rot: z.number().min(0).max(359) })))
+    .mutation(async ({ ctx, input }) => {
+      await assertEmpresaEstoque(ctx.empresaId)
+      const chave = `estoque_layout_3d:${ctx.empresaId}`
+      const valor = JSON.stringify(input)
+      await db.insert(configuracoes).values({ chave, valor }).onConflictDoUpdate({ target: configuracoes.chave, set: { valor, updatedAt: agoraSqlite() } })
+      return { ok: true }
+    }),
 
   // ── Vagas ──────────────────────────────────────────────────────────────
   criarVagas: adminProcedure
