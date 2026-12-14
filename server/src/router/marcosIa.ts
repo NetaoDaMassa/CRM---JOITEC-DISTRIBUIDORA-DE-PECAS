@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { TRPCError } from '@trpc/server'
 import { router, protectedProcedure, superAdminProcedure } from './_base.js'
-import { conversaMarcos, ErroMarcos, listarConversas, verConversa, marcosTemChave, MAX_LETRAS, perguntarAoMarcos, podeUsarMarcos, salvarConfigMarcos, situacaoMarcos, usoMarcos } from '../lib/marcosIa.js'
+import { conversaMarcos, minhasConversasMarcos, ErroMarcos, listarConversas, verConversa, marcosTemChave, MAX_LETRAS, perguntarAoMarcos, podeUsarMarcos, salvarConfigMarcos, situacaoMarcos, usoMarcos } from '../lib/marcosIa.js'
 
 const marcosProcedure = protectedProcedure.use(async ({ ctx, next }) => {
   if (!(await podeUsarMarcos(ctx.user))) throw new TRPCError({ code: 'FORBIDDEN', message: 'O Marcos é só para o comercial.' })
@@ -15,6 +15,7 @@ export const marcosIaRouter = router({
     return { pode: true as const, ...(await situacaoMarcos(ctx.user)) }
   }),
   conversa: marcosProcedure.input(z.object({ conversaId: z.string().uuid() })).query(({ ctx, input }) => conversaMarcos({ user: ctx.user, empresaId: ctx.empresaId }, input.conversaId)),
+  minhasConversas: marcosProcedure.query(({ ctx }) => minhasConversasMarcos({ user: ctx.user, empresaId: ctx.empresaId })),
   perguntar: marcosProcedure
     .input(z.object({ conversaId: z.string().uuid(), pergunta: z.string().trim().min(1).max(MAX_LETRAS) }))
     .mutation(async ({ ctx, input }) => {

@@ -277,6 +277,18 @@ export async function conversaMarcos(ctx: CtxMarcos, conversaId: string) {
     .limit(50)
 }
 
+// Histórico da própria pessoa (João, 2026-12-14: "gostaria que continuasse
+// ali") — as últimas conversas dela nesta empresa, pra reabrir.
+export async function minhasConversasMarcos(ctx: CtxMarcos) {
+  return db.all<{ conversaId: string; primeira: string; dia: string; perguntas: number }>(sql`
+    select m.conversa_id as conversaId,
+      (select p.pergunta from marcos_perguntas p where p.conversa_id = m.conversa_id and p.user_id = m.user_id order by p.id limit 1) as primeira,
+      max(m.dia) as dia, count(*) as perguntas
+    from marcos_perguntas m
+    where m.user_id = ${ctx.user.id} and m.empresa_id = ${ctx.empresaId} and m.situacao in ('respondida', 'fora_do_assunto')
+    group by m.conversa_id order by max(m.id) desc limit 30`)
+}
+
 export async function usoMarcos() {
   const saldo = await saldoMarcos()
   const pessoas = await db.all<{ nome: string; empresa: string; perguntas: number; fora: number; custo: number }>(sql`

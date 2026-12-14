@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
-import { ArrowLeft, ChevronLeft, ChevronRight, FileText, MessagesSquare, Paperclip, Plus, SendHorizontal, Settings2, Sparkles, X } from 'lucide-react'
+import { ArrowLeft, ChevronLeft, History, ChevronRight, FileText, MessagesSquare, Paperclip, Plus, SendHorizontal, Settings2, Sparkles, X } from 'lucide-react'
 import { trpc } from '../lib/trpc'
 import fotoMarcos from '../assets/marcos.jpg'
 import { useAuth } from '../contexts/AuthContext'
@@ -56,10 +56,18 @@ const SUGESTOES = ['Como está meu mês?', 'Quais clientes pararam de comprar?',
 
 type Msg = { de: 'eu' | 'marcos'; texto: string; consultas?: string[]; anexos?: string[]; erro?: boolean }
 
+// A conversa fica guardada no navegador (localStorage): fechar a aba, abrir
+// outra ou voltar no dia seguinte reabre a mesma conversa (João, 2026-12-14).
+// Antes era sessionStorage, que some ao fechar a aba.
 function novaConversa(chave: string) {
   const id = crypto.randomUUID()
-  sessionStorage.setItem(chave, id)
+  localStorage.setItem(chave, id)
   return id
+}
+function conversaGuardada(chave: string) {
+  const id = localStorage.getItem(chave) ?? sessionStorage.getItem(chave)
+  if (id) localStorage.setItem(chave, id)
+  return id ?? novaConversa(chave)
 }
 
 // Só negrito e listas: a resposta nunca vira HTML, link nem imagem.
@@ -118,16 +126,42 @@ export default function MarcosIa() {
   )
 }
 
+function Historico({ atual, abrir }: { atual: string; abrir: (id: string) => void }) {
+  const { data, isLoading } = trpc.marcosIa.minhasConversas.useQuery(undefined, { staleTime: 0 })
+  const dia = (d: string) => d.split('-').reverse().join('/')
+  return (
+    <div className="flex-1 overflow-y-auto p-4 space-y-2">
+      <p className="text-sm font-semibold text-dark-100">Suas conversas anteriores</p>
+      {isLoading && <p className="text-xs text-dark-400">Carregando…</p>}
+      {data && !data.length && <p className="text-xs text-dark-400">Você ainda não conversou com o Marcos nesta empresa.</p>}
+      {data?.map((c) => (
+        <button
+          key={c.conversaId}
+          onClick={() => abrir(c.conversaId)}
+          className={`w-full text-left rounded-xl border px-3 py-2 hover:border-gold-500 ${c.conversaId === atual ? 'border-gold-500 bg-dark-800' : 'border-dark-600 bg-dark-800/60'}`}
+        >
+          <p className="text-sm text-dark-100 line-clamp-2">{c.primeira}</p>
+          <p className="text-[11px] text-dark-400 mt-0.5">
+            {dia(c.dia)} · {c.perguntas} pergunta{c.perguntas === 1 ? '' : 's'}
+            {c.conversaId === atual ? ' · aberta agora' : ''}
+          </p>
+        </button>
+      ))}
+    </div>
+  )
+}
+
 function Painel({ fechar, chave }: { fechar: () => void; chave: string }) {
   const { user, empresaAtivaId } = useAuth()
   const utils = trpc.useUtils()
-  const [conversaId, setConversaId] = useState(() => sessionStorage.getItem(chave) ?? novaConversa(chave))
+  const [conversaId, setConversaId] = useState(() => conversaGuardada(chave))
   const [msgs, setMsgs] = useState<Msg[]>([])
   const [texto, setTexto] = useState('')
   const [arquivos, setArquivos] = useState<File[]>([])
   const [enviando, setEnviando] = useState(false)
   const arquivoRef = useRef<HTMLInputElement>(null)
   const [uso, setUso] = useState(false)
+  const [historico, setHistorico] = useState(false)
   const fimRef = useRef<HTMLDivElement>(null)
   const campoRef = useRef<HTMLTextAreaElement>(null)
   const { data: sit } = trpc.marcosIa.situacao.useQuery()
@@ -218,8 +252,14 @@ function Painel({ fechar, chave }: { fechar: () => void; chave: string }) {
           </button>
         )}
         {!uso && (
+          <button onClick={() => setHistorico((v) => !v)} title="Conversas anteriores" aria-label="Conversas anteriores" className={`p-1.5 rounded-lg hover:bg-black/10 ${historico ? 'bg-black/10' : ''}`}>
+            <History size={18} />
+          </button>
+        )}
+        {!uso && (
           <button
             onClick={() => {
+              setHistorico(false)
               setConversaId(novaConversa(chave))
               setMsgs([])
               setArquivos([])
@@ -238,6 +278,17 @@ function Painel({ fechar, chave }: { fechar: () => void; chave: string }) {
 
       {uso ? (
         <Uso fechar={fechar} />
+      ) : historico ? (
+        <Historico
+          atual={conversaId}
+          abrir={(id) => {
+            localStorage.setItem(chave, id)
+            setMsgs([])
+            setArquivos([])
+            setConversaId(id)
+            setHistorico(false)
+          }}
+        />
       ) : (
         <>
           <div className="flex-1 overflow-y-auto p-4 space-y-3" aria-live="polite">
