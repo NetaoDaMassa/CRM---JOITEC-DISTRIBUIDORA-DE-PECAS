@@ -366,7 +366,7 @@ function FormularioNovaSolicitacao() {
       <label className={`flex cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 text-sm ${clienteBalcao ? 'border-orange-400 bg-orange-500/20 text-orange-100' : 'border-dark-600 text-dark-200 hover:border-orange-400/60'}`}>
         <input type="checkbox" className="mt-1 accent-orange-500" checked={clienteBalcao} onChange={(e) => setClienteBalcao(e.target.checked)} />
         <span>
-          <b>🏪 Cliente esperando no balcão</b> — o financeiro responde esta consulta primeiro. Marque só quando o cliente está na loja aguardando.
+          <b>🏪 Cliente esperando no balcão</b> — apita um alarme pro financeiro responder na hora. Marque só quando o cliente está na loja aguardando.
         </span>
       </label>
 

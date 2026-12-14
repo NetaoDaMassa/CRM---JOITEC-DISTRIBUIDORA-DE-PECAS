@@ -1,4 +1,4 @@
-import { and, eq, gte, isNull, or } from 'drizzle-orm'
+import { and, eq, gte, isNull } from 'drizzle-orm'
 import { router, protectedProcedure, temFeature } from './_base.js'
 import { db } from '../db/client.js'
 import { adiantamentosPix, clientes, empresas, solicitacoesCredito, users, vendas } from '../db/schema.js'
@@ -9,7 +9,9 @@ import { pixDasVendas } from '../lib/adiantamentoPix.js'
 // Compretec Loja Física, e qualquer empresa quando o vendedor marcou
 // "cliente esperando no balcão" — apitam pra quem confere, até alguém
 // conferir/responder. Só pega o que é recente (não apita por pendência velha).
-const LOJA = 'compretec-loja-fisica'
+// João 2026-12-14: antes a Compretec Loja Física apitava por TUDO (PIX,
+// consulta, confirmar pagamento). Agora só apita o que o vendedor marcou
+// "🏪 cliente esperando no balcão", em qualquer empresa.
 const JANELA_HORAS = 12
 
 export const alertaBalcaoRouter = router({
@@ -49,7 +51,7 @@ export const alertaBalcaoRouter = router({
             isNull(vendas.deletedAt),
             isNull(adiantamentosPix.conferidoEm),
             gte(vendas.dataFechamento, desdeDia),
-            or(eq(empresas.slug, LOJA), eq(adiantamentosPix.clienteBalcao, true))
+            eq(adiantamentosPix.clienteBalcao, true)
           )
         )
       const situacao = await pixDasVendas(linhas.map((l) => ({ ...l, condicaoPagamento: l.condicaoPagamento ?? null })))
@@ -80,7 +82,7 @@ export const alertaBalcaoRouter = router({
           and(
             eq(solicitacoesCredito.status, 'pendente'),
             gte(solicitacoesCredito.createdAt, desdeUtc),
-            or(eq(empresas.slug, LOJA), eq(solicitacoesCredito.clienteBalcao, true))
+            eq(solicitacoesCredito.clienteBalcao, true)
           )
         )
       for (const l of linhas) credito.push({ id: l.id, cliente: l.cliente ?? l.nomeAvulso ?? 'Cliente', vendedor: l.vendedor, empresa: l.empresa, tipo: l.tipo, desde: l.desde })

@@ -166,7 +166,7 @@ function ComprovantePixFechamento({ valor, onChange, balcao, onBalcao }: { valor
         {enviando ? 'Enviando…' : valor.length ? '+ outro arquivo' : '📎 Anexar comprovante do PIX'}
         <input type="file" multiple accept="image/*,application/pdf" className="hidden" disabled={enviando} onChange={(e) => (enviar(e.target.files), (e.target.value = ''))} />
       </label>
-      <CheckBalcao marcado={balcao} onChange={onBalcao} texto="o financeiro confere este PIX primeiro." />
+      <CheckBalcao marcado={balcao} onChange={onBalcao} texto="apita um alarme pro financeiro conferir este PIX na hora." />
       <p className="text-[10px] text-dark-400">Vai para a Rubia conferir em Adiantamento PIX. Sem conferir, a venda não é faturada. Foi Pix na maquininha? Troque a forma de pagamento para "Pix na maquininha" — aí não precisa de comprovante.</p>
     </div>
   )
@@ -1441,7 +1441,7 @@ function ComprovantePix({ venda, onMudou }: { venda: Card['vendas'][number]; onM
     onError: (e) => toast.error(e.message),
   })
   const checkBalcao = (
-    <CheckBalcao marcado={!!pix.clienteBalcao} onChange={(v) => !balcao.isPending && balcao.mutate({ vendaId: venda.id, clienteBalcao: v })} texto="o financeiro confere este PIX primeiro." />
+    <CheckBalcao marcado={!!pix.clienteBalcao} onChange={(v) => !balcao.isPending && balcao.mutate({ vendaId: venda.id, clienteBalcao: v })} texto="apita um alarme pro financeiro conferir este PIX na hora." />
   )
   // Pode escolher várias imagens de uma vez (e anexar mais depois, até o financeiro conferir).
   const enviar = async (lista: FileList | null) => {

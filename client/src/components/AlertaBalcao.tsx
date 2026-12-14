@@ -5,8 +5,8 @@ import { useAuth } from '../contexts/AuthContext'
 import { formatarMoeda } from '../lib/moeda'
 
 // Alarme do balcão (João, 2026-12-09): comprovante PIX ou consulta de crédito
-// de cliente esperando na loja (Compretec Loja Física, ou "cliente no
-// balcão" marcado pelo vendedor) — faixa vermelha em qualquer tela + apito
+// de cliente esperando na loja — só quando o vendedor marca "cliente no
+// balcão" (desde 2026-12-14; antes a Loja Física apitava por tudo) — faixa vermelha em qualquer tela + apito
 // a cada poucos segundos até alguém conferir/responder.
 
 let audioCtx: AudioContext | null = null
