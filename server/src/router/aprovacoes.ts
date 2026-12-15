@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { and, asc, eq, isNull } from 'drizzle-orm'
 import { router, protectedProcedure, adminProcedure } from './_base.js'
 import { db } from '../db/client.js'
-import { clientes, solicitacoesCarteira, users } from '../db/schema.js'
+import { clientes, funilMensal, solicitacoesCarteira, users } from '../db/schema.js'
 import { agoraSqlite } from '../lib/dataBr.js'
 import { registrarAuditoria } from '../lib/auditoria.js'
 import { transferirCliente, validarVendedorDaEmpresa, moverClienteParaBanco } from './carteira.js'
@@ -25,7 +25,18 @@ export const aprovacoesRouter = router({
         where: and(eq(clientes.id, input.clienteId), eq(clientes.empresaId, ctx.empresaId), isNull(clientes.deletedAt)),
       })
       if (!cliente) throw new Error('Cliente não encontrado')
-      if (ctx.user.role !== 'admin' && cliente.vendedorAtualId !== ctx.user.id) throw new Error('Acesso negado')
+      // Quem pode pedir: o dono do cliente OU quem tem o card dele no Kanban.
+      // Antes só o dono do cadastro (vendedor_atual_id) — mas o Kanban mostra
+      // o card pra quem é dono do CARD (funil_mensal.vendedor_id), e os dois
+      // nem sempre batem (cliente sem dono, vindo de transferência/SAP): o
+      // vendedor via o card e levava "Acesso negado" (João, 2026-12-15).
+      if (ctx.user.role !== 'admin' && cliente.vendedorAtualId !== ctx.user.id) {
+        const card = await db.query.funilMensal.findFirst({ where: and(eq(funilMensal.clienteId, cliente.id), eq(funilMensal.vendedorId, ctx.user.id)), columns: { id: true } })
+        if (!card) {
+          const dono = cliente.vendedorAtualId ? await db.query.users.findFirst({ where: eq(users.id, cliente.vendedorAtualId), columns: { name: true } }) : null
+          throw new Error(dono ? `Esse cliente está na carteira de ${dono.name} — só quem tem o cliente (ou o gestor) pode pedir.` : 'Esse cliente não está na sua carteira — peça ao gestor.')
+        }
+      }
       if (input.tipo === 'descartar' && !input.comprovantePath) {
         throw new Error('Anexe o print/imagem comprovando o motivo do descarte.')
       }
