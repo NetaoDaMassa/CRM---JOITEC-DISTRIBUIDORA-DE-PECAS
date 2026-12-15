@@ -4,7 +4,7 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard, Users, BarChart3, FileClock, PackageCheck, Medal, UsersRound, Truck, MousePointerClick,
   KanbanSquare, LogOut, ArrowRightLeft, Trash2,
-  Sun, Moon, Target, DoorOpen, CalendarClock, Settings, Tv, Goal, MonitorSmartphone, DatabaseBackup, CalendarDays, MessageSquareText, ListChecks, Megaphone, Send, Landmark, Wrench, Search, CheckSquare, Palette, Wallet, Banknote, Ship, ShieldCheck, Receipt, RotateCcw, Cog, PackageSearch, Briefcase, Contact, MessageCircle, Smartphone, Activity, UserPlus, MapPin,
+  Sun, Moon, Target, DoorOpen, CalendarClock, Settings, Tv, Goal, MonitorSmartphone, DatabaseBackup, CalendarDays, MessageSquareText, MessageSquareQuote, ListChecks, Megaphone, Send, Landmark, Wrench, Search, CheckSquare, Palette, Wallet, Banknote, Ship, ShieldCheck, Receipt, RotateCcw, Cog, PackageSearch, Briefcase, Contact, MessageCircle, Smartphone, Activity, UserPlus, MapPin,
   ChevronDown, ChevronLeft, Folder, Layers, Package, FileText, Store, Warehouse, MapPinned, Settings2, ClipboardList, FileSpreadsheet, Handshake, Zap, X, Fuel, Building2, CreditCard, Instagram, Mail, Unlock, QrCode, Link2, BadgePercent, FolderLock, BellRing, FlaskConical,
   PiggyBank, CircleDollarSign, Gauge, CalendarRange, BookUser, BookOpen, Radar, Columns3, PieChart, ChartColumnDecreasing, TrendingUp, TrendingDown, FileBarChart, BadgeCheck, ClipboardCheck, UserX, HandCoins, BadgeDollarSign, Timer, ShoppingCart, ShoppingBag, PackageOpen, ScrollText, MonitorPlay, NotebookText, KeyRound, Scale, PhoneCall, UserRoundPlus, UserCheck,
   Shuffle, Clapperboard, HardHat,
@@ -358,6 +358,7 @@ export const EXTRAS_CATALOGO: { to: string; label: string }[] = [
   { to: '/admin/whatsapp-captura', label: 'WhatsApp → leads' },
   { to: '/admin/beemotik', label: 'WhatsApp (Beemotik)' },
   { to: '/meu-whatsapp', label: 'Meu WhatsApp' },
+  { to: '/resumo-whatsapp', label: 'Resumo do WhatsApp' },
   { to: '/agenda-contatos', label: 'Agenda de contatos' },
   { to: '/observacoes-do-mes', label: 'Observações do mês' },
   { to: '/admin/sidebar-grupos', label: 'Grupos da Sidebar' },
@@ -658,6 +659,8 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
       icon: MessageCircle,
       visivel: !!meuWhatsapp?.temNumero,
     },
+    // Resumo do dia do WhatsApp (2026-12-15): IA junta as conversas do dia — vendedor vê o dele, gestor de todos.
+    { to: '/resumo-whatsapp', label: 'Resumo do WhatsApp', icon: MessageSquareQuote, visivel: !!meuWhatsapp?.temNumero || (!!user && (user.role !== 'vendor' || !!user.superAdmin)) },
     // Agenda de contatos (2026-12-14): fornecedores, transportadoras, internos — todo mundo.
     { to: '/agenda-contatos', label: 'Agenda de contatos', icon: BookUser, visivel: !!user && user.role !== 'gestor' },
     // Observações do mês (2026-12-14): 1 por mês de cada cliente/prospect/lead — todo mundo.

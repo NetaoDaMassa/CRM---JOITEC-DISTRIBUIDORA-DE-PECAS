@@ -7001,6 +7001,27 @@ export const beemotikCorrecoes = sqliteTable('beemotik_correcoes', {
   telIdx: index('idx_beemotik_correcoes_tel').on(t.telefone),
 }))
 
+// Resumo do dia do WhatsApp (João, 2026-12-15) — lib/resumoWhatsappDia.ts.
+// Uma linha por vendedor (dono da conversa) por dia (data BR). `dados` = JSON
+// com visão geral + listas (esperando resposta, orçamentos, fechamentos,
+// retornar hoje) que a IA tirou dos resumos da Beemotik.
+export const beemotikResumosDia = sqliteTable('beemotik_resumos_dia', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  userId: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  data: text('data').notNull(), // 'YYYY-MM-DD' (dia no horário de Brasília)
+  conversas: integer('conversas').notNull().default(0),
+  dados: text('dados'),
+  modelo: text('modelo'),
+  situacao: text('situacao', { enum: ['gerando', 'ok', 'erro'] }).notNull().default('gerando'),
+  erro: text('erro'),
+  // Vendedor marcou "Li o resumo" no aviso que trava a tela (igual Recados).
+  lidoEm: text('lido_em'),
+  geradoEm: text('gerado_em').notNull().default(sql`(datetime('now'))`),
+}, (t) => ({
+  uq: uniqueIndex('uq_beemotik_resumos_dia').on(t.userId, t.data),
+  dataIdx: index('idx_beemotik_resumos_dia_data').on(t.data),
+}))
+
 export const observacoesRelations = relations(observacoes, ({ one, many }) => ({
   autor: one(users, { fields: [observacoes.autorId], references: [users.id], relationName: 'observacaoAutor' }),
   editadoPor: one(users, { fields: [observacoes.editadoPorId], references: [users.id], relationName: 'observacaoEditadoPor' }),

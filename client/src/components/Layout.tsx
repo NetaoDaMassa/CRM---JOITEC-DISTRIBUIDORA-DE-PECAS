@@ -14,6 +14,7 @@ import { useAtualizarAoGravarLigacao } from './ui/ContatoButtons'
 import MetaLigacoesHoje from './MetaLigacoesHoje'
 import AlertaBalcao from './AlertaBalcao'
 import RecadoPopup from './RecadoPopup'
+import ResumoWhatsappPopup from './ResumoWhatsappPopup'
 import MarcosIa from './MarcosIa'
 
 // Cor de destaque de cada empresa (design novo, teste) — ver
@@ -134,6 +135,7 @@ export default function Layout() {
         <LembretesCompromisso />
         <AlertaBalcao />
         <RecadoPopup />
+        <ResumoWhatsappPopup />
         <MenuCelular abrirMenu={() => setMenuAberto(true)} />
         <BuscaRapida />
       </div>

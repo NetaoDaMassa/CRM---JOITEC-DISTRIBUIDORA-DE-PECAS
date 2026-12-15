@@ -27,6 +27,7 @@ import type { ScheduledTask } from 'node-cron'
 import { sincronizarFotosMidia } from './fotosProdutos.js'
 import { registrarLigacoesCobranca } from './cobrancaLigacoes.js'
 import { avisarMensagensSemResposta } from './chatSemResposta.js'
+import { gerarResumosDoDia } from './resumoWhatsappDia.js'
 import { aquecerListasCadastroSap } from '../router/cadastrosClientes.js'
 import { avisosDiariosImportacoes } from '../router/importacoes.js'
 
@@ -320,6 +321,11 @@ export function startScheduler() {
   cron.schedule('47 * * * *', () => {
     rodarCatalogoSap().catch((err) => console.error('[sap-catalogo] erro no agendador:', err))
   })
+  // Resumo do dia do WhatsApp (Beemotik) de cada vendedor — todo dia 7h10
+  // pro dia anterior; às 9h10 tenta de novo quem deu erro (IA ocupada).
+  cron.schedule('10 7,9 * * *', () => {
+    gerarResumosDoDia().then((r) => console.log(`[resumo-whatsapp] ${r}`)).catch((err) => console.error('[resumo-whatsapp] erro no agendador:', err))
+  }, { timezone: 'America/Sao_Paulo' })
   // Isento pela regra do SAP (fora SC) — todo dia às 6h37.
   cron.schedule('37 6 * * *', () => {
     rodarIsentosSap().catch((err) => console.error('[sap-isentos] erro no agendador:', err))

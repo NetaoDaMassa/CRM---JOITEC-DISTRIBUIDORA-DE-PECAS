@@ -1562,6 +1562,13 @@
       "when": 1797070180000,
       "tag": "0222_estoque_pedidos_mudanca",
       "breakpoints": true
+    },
+    {
+      "idx": 223,
+      "version": "6",
+      "when": 1797070240000,
+      "tag": "0223_beemotik_resumos_dia",
+      "breakpoints": true
     }
   ]
 }
