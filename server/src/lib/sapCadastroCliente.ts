@@ -353,6 +353,29 @@ export async function buscarNoSapPorCodigo(codigo: string): Promise<{ codigo: st
   })
 }
 
+// Último recurso quando o SAP recusa com "CNPJ already exists": o CNPJ do
+// cadastro antigo está só nas identificações fiscais do endereço
+// (BPFiscalTaxIDCollection), que o SAP não deixa filtrar. Varre os cadastros
+// sem CNPJ no campo principal (ou todos, se o filtro falhar) — ~30 s no pior
+// caso, por isso só roda nesse erro e no "Puxar do Banco SAP".
+// Caso REPUXACAO TAVARES (Agatta, 2026-12-15) e EGS COMERCIAL (2026-12-08).
+export async function procurarNosEnderecosSap(d: DadosCadastro): Promise<{ codigo: string; nome: string; tipo: string; ativo: boolean } | null> {
+  const doc = d.pessoa === 'juridica' ? so(d.cnpj) : so(d.cpf)
+  if (!doc) return null
+  type B = { CardCode: string; CardName: string; CardType: string; Valid: string; Frozen: string; FederalTaxID: string | null; BPFiscalTaxIDCollection?: { TaxId0?: string | null; TaxId4?: string | null }[] }
+  const sel = '$select=CardCode,CardName,CardType,Valid,Frozen,FederalTaxID,BPFiscalTaxIDCollection&$orderby=CardCode'
+  return comSessaoSap(async (sap) => {
+    const lista = await sap
+      .getTodos<B>(`/BusinessPartners?$filter=CardType ne 'cSupplier' and (FederalTaxID eq null or FederalTaxID eq '')&${sel}`, 500)
+      .catch(() => sap.getTodos<B>(`/BusinessPartners?$filter=CardType ne 'cSupplier'&${sel}`, 500))
+    const achados = lista.filter((b) => so(b.FederalTaxID ?? '') === doc || (b.BPFiscalTaxIDCollection ?? []).some((f) => so(f.TaxId0 ?? '') === doc || so(f.TaxId4 ?? '') === doc))
+    // Cliente ativo primeiro, depois cliente inativo, por último lead.
+    const ordem = (b: B) => (b.CardType === 'cLid' ? 2 : b.Valid === 'tYES' && b.Frozen !== 'tYES' ? 0 : 1)
+    const b = achados.sort((x, y) => ordem(x) - ordem(y))[0]
+    return b ? { codigo: b.CardCode, nome: b.CardName, tipo: b.CardType === 'cLid' ? 'lead' : 'cliente', ativo: b.Valid === 'tYES' && b.Frozen !== 'tYES' } : null
+  })
+}
+
 // Cria o cliente INATIVO no SAP. Devolve o código (C0xxxxx).
 export async function criarClienteSap(d: DadosCadastro, vendedorSap: number | null, formas: string[]): Promise<string> {
   return comSessaoSap(async (sap) => {

@@ -45,6 +45,7 @@ import {
   criarClienteSap,
   faltando,
   procurarNoSap as procurarNoSapPeloCampo,
+  procurarNosEnderecosSap,
   buscarNoSapPorCodigo,
   situacaoNoSap,
   type DadosCadastro,
@@ -178,7 +179,20 @@ async function procurarNoSap(d: DadosCadastro): Promise<{ codigo: string; nome: 
     const b = await buscarNoSapPorCodigo(c.codigo.trim().toUpperCase())
     if (b) return b
   }
+  // Terceira: já achado antes varrendo os endereços do SAP (ver
+  // procurarNosEnderecosSap) — confere de novo pelo código.
+  const visto = achadosNosEnderecos.get(doc)
+  if (visto) return (await buscarNoSapPorCodigo(visto).catch(() => null)) ?? null
   return null
+}
+// Documento → código do SAP achado na varredura dos endereços (cara: ~30 s).
+const achadosNosEnderecos = new Map<string, string>()
+async function varrerEnderecosSap(d: DadosCadastro, ms: number) {
+  const doc = so(d.pessoa === 'juridica' ? d.cnpj : d.cpf)
+  const r = await noMaximo(procurarNosEnderecosSap(d).catch(() => null), ms)
+  if (!r || r === TEMPO_ESGOTADO) return null
+  achadosNosEnderecos.set(doc, r.codigo)
+  return r
 }
 
 const erroSap = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 600)
@@ -584,7 +598,8 @@ export const cadastrosClientesRouter = router({
     const doc = so(input.documento)
     if (input.pessoa === 'juridica' ? !cnpjValido(doc) : !cpfValido(doc)) throw new TRPCError({ code: 'BAD_REQUEST', message: input.pessoa === 'juridica' ? 'CNPJ inválido' : 'CPF inválido' })
     if (!sapConfigurado()) throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'SAP não configurado' })
-    const noSap = await procurarNoSap({ pessoa: input.pessoa, cnpj: input.pessoa === 'juridica' ? doc : '', cpf: input.pessoa === 'fisica' ? doc : '' } as DadosCadastro)
+    const dPuxar = { pessoa: input.pessoa, cnpj: input.pessoa === 'juridica' ? doc : '', cpf: input.pessoa === 'fisica' ? doc : '' } as DadosCadastro
+    const noSap = (await procurarNoSap(dPuxar)) ?? (await varrerEnderecosSap(dPuxar, 45_000))
     if (!noSap) throw new TRPCError({ code: 'NOT_FOUND', message: 'Não achei esse documento no SAP — pode cadastrar normalmente.' })
     if (noSap.tipo !== 'cliente') throw new TRPCError({ code: 'BAD_REQUEST', message: `${noSap.codigo} está como Lead no SAP. Fale com a Isa para transformar em cliente.` })
     if (!noSap.ativo) throw new TRPCError({ code: 'BAD_REQUEST', message: `${noSap.codigo} ainda está esperando aprovação do financeiro.` })
@@ -758,6 +773,10 @@ export const cadastrosClientesRouter = router({
     const autor = ctx.user.name
     let cardCode = l.cardCode
     let adotado = false
+    // Até 2 voltas: se o SAP recusar com "CNPJ already exists", varre os
+    // endereços do SAP atrás do cadastro antigo e tenta de novo — aí o
+    // procurarNoSap já acha e segue a regra (aproveita inativo / avisa ativo).
+    for (let volta = 0; ; volta++) {
     try {
       if (!cardCode) {
         const existe = await procurarNoSap(d)
@@ -784,8 +803,10 @@ export const cadastrosClientesRouter = router({
       } else {
         await corrigirClienteSap(cardCode, d, vendSap)
       }
+      break
     } catch (e) {
       if (e instanceof TRPCError) throw e
+      if (volta === 0 && !cardCode && /(CNPJ|CPF)[^']*already exists/i.test(erroSap(e)) && (await varrerEnderecosSap(d, 40_000))) continue
       // "This CNPJ already exists , 'C012818'": o código citado é o que o SAP
       // ia dar ao cliente novo, não o que já existe (confundiu a Yasmim, que
       // procurou o C012818 no Portal One — era outro cliente criado depois).
@@ -794,6 +815,7 @@ export const cadastrosClientesRouter = router({
         : erroSap(e)
       await db.update(cadastrosClientesSap).set({ erroSap: msg, historico: comHistorico(l, autor, 'SAP recusou o envio', msg), updatedAt: agoraSqlite() }).where(eq(cadastrosClientesSap.id, l.id))
       throw new TRPCError({ code: 'BAD_REQUEST', message: `O SAP recusou: ${msg}` })
+    }
     }
     const clienteId = await clienteNoCrm(l, d, cardCode, ctx.user.id)
     const reenvio = l.status === 'devolvido'
