@@ -763,6 +763,14 @@ const ABAS = [
   { v: 'anexos', l: 'Anexos' },
 ] as const
 
+// Mensagem do Enviar "Já existe no SAP e está ativo: NOME (C0xxxxx). Use o botão
+// Puxar…" → mostra o quadro com o botão Puxar ali mesmo (Agatta, 2026-12-15:
+// a mensagem mandava procurar o botão e ela não achou).
+function bancoDaMensagem(m: string | null | undefined) {
+  const x = /est[aá] ativo: (.+) \((C\d+)\)/.exec(m ?? '')
+  return x ? { codigo: x[2], nome: x[1], podePuxar: true, motivo: '' } : null
+}
+
 function Editor({ id, clienteId, propostaId = null, onFechar, onCriado }: { id: number | null; clienteId: number | null; propostaId?: number | null; onFechar: () => void; onCriado: (id: number) => void }) {
   const utils = trpc.useUtils()
   // `incompleto`: o SAP ainda não tinha respondido as listas — busca de novo
@@ -781,6 +789,7 @@ function Editor({ id, clienteId, propostaId = null, onFechar, onCriado }: { id: 
   // Banco SAP de Cadastros (João, 2026-12-03): o CNPJ já tem cadastro no SAP
   // (feito por outra empresa do grupo) → não cadastra de novo, puxa de lá.
   const [banco, setBanco] = useState<{ codigo: string; nome: string; podePuxar: boolean; motivo: string; adotado?: string | null } | null>(null)
+  const [outrosRascunhos, setOutrosRascunhos] = useState<{ id: number; vendedor: string | null }[]>([])
   const puxar = trpc.cadastrosClientes.puxarDoBancoSap.useMutation({
     onSuccess: (r) => {
       toast.success(`${r.codigo} entrou na sua carteira`)
@@ -822,6 +831,12 @@ function Editor({ id, clienteId, propostaId = null, onFechar, onCriado }: { id: 
       setCarregado(true)
     } else if (id == null && clienteId == null) setCarregado(true)
   }, [id, clienteId, propostaId, existente.data, doCliente.data, doProposta.data, doProposta.error, carregado, onCriado, onFechar])
+
+  const erroAnterior = existente.data?.erroSap
+  useEffect(() => {
+    const b = bancoDaMensagem(erroAnterior)
+    if (b) setBanco((x) => x ?? b)
+  }, [erroAnterior])
 
   const status = existente.data?.status ?? 'rascunho'
   const travado = status === 'aguardando' || status === 'aprovado'
@@ -876,6 +891,7 @@ function Editor({ id, clienteId, propostaId = null, onFechar, onCriado }: { id: 
     onSuccess: (r) => {
       const av: { tipo: 'erro' | 'info'; texto: string }[] = []
       setBanco(null)
+      setOutrosRascunhos(r.rascunhos ?? [])
       if (r.noSap) {
         const podePuxar = r.noSap.tipo === 'cliente' && r.noSap.ativo && (!r.noCrm || r.noCrm.adotavel)
         const motivo = r.noCrm && !r.noCrm.adotavel
@@ -959,7 +975,10 @@ function Editor({ id, clienteId, propostaId = null, onFechar, onCriado }: { id: 
       const r = await enviar.mutateAsync({ id: novo })
       toast.success(`Enviado! Cliente ${r.cardCode} criado no SAP — esperando o financeiro aprovar.`, { duration: 6000 })
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Erro ao enviar', { duration: 8000 })
+      const msg = e instanceof Error ? e.message : 'Erro ao enviar'
+      const b = bancoDaMensagem(msg)
+      if (b) setBanco(b)
+      toast.error(b ? `${b.nome} (${b.codigo}) já é cliente ativo no SAP — use o botão "Puxar para a minha carteira" logo abaixo do CNPJ.` : msg, { duration: 10000 })
     }
     utils.cadastrosClientes.invalidate()
     // Rascunho novo já foi gravado: passa a editar ele (senão reenviar criaria outro).
@@ -1018,7 +1037,7 @@ function Editor({ id, clienteId, propostaId = null, onFechar, onCriado }: { id: 
       )}
       {existente.data?.erroSap && status !== 'aprovado' && (
         <div className="rounded-xl border border-red-800/50 bg-red-900/20 p-3 text-sm text-red-200 flex gap-2">
-          <AlertTriangle size={16} className="shrink-0 mt-0.5" /> Último envio: o SAP recusou — {existente.data.erroSap}
+          <AlertTriangle size={16} className="shrink-0 mt-0.5" /> Último envio não foi: {existente.data.erroSap}
         </div>
       )}
       {!op.vendedorTemSap && !travado && (
@@ -1053,7 +1072,7 @@ function Editor({ id, clienteId, propostaId = null, onFechar, onCriado }: { id: 
               variant="outline"
               disabled={travado}
               loading={consultar.isPending}
-              onClick={() => consultar.mutate({ pessoa: d.pessoa, documento: d.pessoa === 'juridica' ? d.cnpj : d.cpf })}
+              onClick={() => consultar.mutate({ pessoa: d.pessoa, documento: d.pessoa === 'juridica' ? d.cnpj : d.cpf, id: id ?? undefined })}
             >
               <Search size={15} /> {d.pessoa === 'juridica' ? 'Buscar na Receita' : 'Verificar'}
             </Button>
@@ -1113,6 +1132,18 @@ function Editor({ id, clienteId, propostaId = null, onFechar, onCriado }: { id: 
             <MessageSquareText size={13} /> Texto pro cliente preencher <Copy size={12} />
           </button>
         </div>
+        {outrosRascunhos.length > 0 && (
+          <div className="rounded-xl border border-amber-700/60 bg-amber-900/20 px-4 py-3 text-sm text-amber-100 space-y-2">
+            <p className="font-semibold">Já existe {outrosRascunhos.length === 1 ? 'outro rascunho' : `${outrosRascunhos.length} outros rascunhos`} desse documento — continue nele em vez de começar outro:</p>
+            <div className="flex flex-wrap gap-2">
+              {outrosRascunhos.map((o) => (
+                <button key={o.id} type="button" onClick={() => onCriado(o.id)} className="rounded-lg border border-amber-500/60 px-3 py-1 hover:bg-amber-800/30">
+                  Abrir rascunho #{o.id}{o.vendedor ? ` (${o.vendedor})` : ''}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {banco && (
           <div className="rounded-xl border-2 border-amber-500/70 bg-amber-900/25 px-4 py-3 space-y-2">
             <p className="text-[11px] font-bold uppercase tracking-wider text-amber-300">Esse CNPJ já tem cadastro — Banco SAP de Cadastros</p>

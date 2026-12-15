@@ -23,6 +23,7 @@ import { cpfValido, limparCpf } from '../lib/cpf.js'
 import { regiaoPorUf } from '../lib/regiao.js'
 import { registrarAuditoria } from '../lib/auditoria.js'
 import { filialDaEmpresa } from '../lib/sapEstoque.js'
+import { getConfigTexto, setConfig } from '../lib/configuracoes.js'
 import { formasPagamentoDaFilial } from '../lib/sapCotacoesEscrita.js'
 import { cadastrarClienteSap, ligarCodigoSap, vendedoresLigados, vendedoresSap } from '../lib/sapClientes.js'
 import { comSessaoSap, sapConfigurado } from '../lib/sapServiceLayer.js'
@@ -181,9 +182,34 @@ async function procurarNoSap(d: DadosCadastro): Promise<{ codigo: string; nome: 
   }
   // Terceira: já achado antes varrendo os endereços do SAP (ver
   // procurarNosEnderecosSap) — confere de novo pelo código.
-  const visto = achadosNosEnderecos.get(doc)
+  // Guardado também no banco (configuracoes), senão um reinício do servidor
+  // (todo deploy) apagava o achado e o vendedor caía de novo na busca de ~30 s
+  // (Agatta, REPUXACAO TAVARES, 2026-12-15).
+  const visto = achadosNosEnderecos.get(doc) ?? (await getConfigTexto(chaveAchado(doc)).catch(() => null))
   if (visto) return (await buscarNoSapPorCodigo(visto).catch(() => null)) ?? null
   return null
+}
+const chaveAchado = (doc: string) => `sap_doc_achado_enderecos_${doc}`
+
+// Rascunhos ainda abertos (não enviados ou devolvidos) do mesmo CNPJ/CPF nesta
+// empresa — a Agatta abriu 4 da REPUXACAO TAVARES em 2026-12-15.
+async function rascunhosDoDocumento(empresaId: number, doc: string, excetoId?: number) {
+  if (doc.length < 11) return []
+  const ls = await db.query.cadastrosClientesSap.findMany({
+    where: and(eq(cadastrosClientesSap.empresaId, empresaId), inArray(cadastrosClientesSap.status, ['rascunho', 'devolvido'])),
+    columns: { id: true, dados: true, vendedorId: true, updatedAt: true },
+  })
+  const iguais = ls.filter((l) => {
+    if (l.id === excetoId) return false
+    try {
+      const d = JSON.parse(l.dados) as DadosCadastro
+      return so(d.pessoa === 'fisica' ? d.cpf : d.cnpj) === doc
+    } catch {
+      return false
+    }
+  })
+  const nomes = await nomesUsuarios(iguais.map((l) => l.vendedorId))
+  return iguais.map((l) => ({ id: l.id, vendedor: l.vendedorId != null ? nomes.get(l.vendedorId) ?? null : null }))
 }
 // Documento → código do SAP achado na varredura dos endereços (cara: ~30 s).
 const achadosNosEnderecos = new Map<string, string>()
@@ -193,7 +219,13 @@ async function varrerEnderecosSap(d: DadosCadastro, ms: number) {
   const doc = so(d.pessoa === 'juridica' ? d.cnpj : d.cpf)
   // Continua por trás se passar do tempo da tela: guarda o achado pro próximo clique.
   const busca = procurarNosEnderecosSap(d)
-    .then((r) => { if (r) achadosNosEnderecos.set(doc, r.codigo); return r })
+    .then(async (r) => {
+      if (r) {
+        achadosNosEnderecos.set(doc, r.codigo)
+        await setConfig(chaveAchado(doc), r.codigo).catch(() => {})
+      }
+      return r
+    })
     .catch(() => null)
     .finally(() => varrendo.delete(doc))
   varrendo.add(doc)
@@ -570,7 +602,7 @@ export const cadastrosClientesRouter = router({
   }),
 
   // CNPJ: dados da Receita + já existe no CRM/SAP?
-  consultarDocumento: cadastroProcedure.input(z.object({ pessoa: z.enum(['juridica', 'fisica']), documento: z.string() })).mutation(async ({ ctx, input }) => {
+  consultarDocumento: cadastroProcedure.input(z.object({ pessoa: z.enum(['juridica', 'fisica']), documento: z.string(), id: z.number().int().optional() })).mutation(async ({ ctx, input }) => {
     const doc = so(input.documento)
     if (input.pessoa === 'juridica' && !cnpjValido(doc)) throw new TRPCError({ code: 'BAD_REQUEST', message: 'CNPJ inválido' })
     if (input.pessoa === 'fisica' && !cpfValido(doc)) throw new TRPCError({ code: 'BAD_REQUEST', message: 'CPF inválido' })
@@ -594,7 +626,8 @@ export const cadastrosClientesRouter = router({
     const noSap = noSapR === TEMPO_ESGOTADO ? null : noSapR
     const ieBase = ieR === TEMPO_ESGOTADO ? null : ieR
     const sapSemResposta = noSapR === TEMPO_ESGOTADO
-    return { receita, inscricaoEstadual: ieBase?.sugerida ?? null, inscricoesEstaduais: ieBase?.todas ?? null, noSap, sapSemResposta, noCrm: noCrm ? { ...noCrm, vendedor: vendedorCrm, ehSap: /^C\d{4,}$/i.test(noCrm.codigo), adotavel: crmAdotavel } : null }
+    const rascunhos = await rascunhosDoDocumento(ctx.empresaId, doc, input.id)
+    return { rascunhos, receita, inscricaoEstadual: ieBase?.sugerida ?? null, inscricoesEstaduais: ieBase?.todas ?? null, noSap, sapSemResposta, noCrm: noCrm ? { ...noCrm, vendedor: vendedorCrm, ehSap: /^C\d{4,}$/i.test(noCrm.codigo), adotavel: crmAdotavel } : null }
   }),
 
   // Banco SAP de Cadastros (João, 2026-12-03): o CNPJ já foi cadastrado no
@@ -738,6 +771,12 @@ export const cadastrosClientesRouter = router({
         if (pre) await db.update(preCadastrosOdin).set({ cadastroSapId: nova.id }).where(eq(preCadastrosOdin.id, pre.id))
         return { id: nova.id }
       }
+      const outros = await rascunhosDoDocumento(ctx.empresaId, so(input.dados.pessoa === 'fisica' ? input.dados.cpf : input.dados.cnpj))
+      if (outros.length)
+        throw new TRPCError({
+          code: 'CONFLICT',
+          message: `Já existe o rascunho #${outros[0].id} desse ${input.dados.pessoa === 'fisica' ? 'CPF' : 'CNPJ'}${outros[0].vendedor ? ` (de ${outros[0].vendedor})` : ''}. Abra ele na lista "Meus cadastros" em vez de começar outro.`,
+        })
       const [nova] = await db
         .insert(cadastrosClientesSap)
         .values({ empresaId: ctx.empresaId, vendedorId: escolhido ?? ctx.user.id, clienteId: input.clienteId ?? null, dados, historico: JSON.stringify([{ em: agoraSqlite(), por: ctx.user.name, acao: 'Começou o cadastro' }]) })
@@ -754,7 +793,12 @@ export const cadastrosClientesRouter = router({
   }),
 
   // Envia ao SAP (cria inativo) ou reenvia corrigido (devolvido).
+  // Toda tentativa de envio que não deu certo fica no histórico e no aviso
+  // vermelho do rascunho, com a mensagem que o vendedor viu — antes só a
+  // recusa do próprio SAP ficava; "já existe ativo, use Puxar" e "clique de
+  // novo em 1 minuto" sumiam (Agatta, REPUXACAO TAVARES, 2026-12-15).
   enviar: cadastroProcedure.input(z.object({ id: z.number().int() })).mutation(async ({ ctx, input }) => {
+    try {
     const l = await acharLinha(input.id, ctx.empresaId)
     await podeMexer(l, ctx)
     if (l.status === 'aguardando' || l.status === 'aprovado') throw new TRPCError({ code: 'BAD_REQUEST', message: 'Já foi enviado' })
@@ -857,6 +901,19 @@ export const cadastrosClientesRouter = router({
     for (const uid of await aprovadores())
       if (uid !== ctx.user.id) await avisar(uid, null, reenvio ? 'Cadastro corrigido para aprovar' : 'Cadastro de cliente para aprovar', `${ctx.user.name} ${reenvio ? 'corrigiu' : 'cadastrou'} ${d.nome.toUpperCase()} (${cardCode}). Confira em Aprovação de cadastros.`, 'cadastro_para_aprovar')
     return { cardCode, clienteId }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      if (!msg.startsWith('O SAP recusou:')) {
+        const l = await db.query.cadastrosClientesSap.findFirst({ where: and(eq(cadastrosClientesSap.id, input.id), eq(cadastrosClientesSap.empresaId, ctx.empresaId)) }).catch(() => undefined)
+        if (l && (l.status === 'rascunho' || l.status === 'devolvido'))
+          await db
+            .update(cadastrosClientesSap)
+            .set({ erroSap: msg.slice(0, 600), historico: comHistorico(l, ctx.user.name, 'Tentou enviar — não foi', msg.slice(0, 600)), updatedAt: agoraSqlite() })
+            .where(eq(cadastrosClientesSap.id, l.id))
+            .catch(() => {})
+      }
+      throw e
+    }
   }),
 
   // ── Financeiro (Izabelly) ──────────────────────────────────────────────
