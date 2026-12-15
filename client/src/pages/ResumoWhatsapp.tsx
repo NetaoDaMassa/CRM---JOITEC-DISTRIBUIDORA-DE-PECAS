@@ -67,10 +67,10 @@ export function Detalhe({ data, userId, podeGerar = true }: { data: string; user
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-dark-400">
-          {d.conversas.length} conversa{d.conversas.length === 1 ? '' : 's'} no dia
+          {d.conversas.length} contato{d.conversas.length === 1 ? '' : 's'} no dia (conversas do mesmo cliente, em qualquer número seu, ficam juntas)
           {semResumo > 0 && ` · ${semResumo} ainda sem resumo da Beemotik`}
           {d.geradoEm && d.situacao === 'ok' && ` · resumo feito em ${horaBr(d.geradoEm)}`}
-          {d.situacao === 'ok' && d.conversasNoResumo != null && d.conversasNoResumo < d.conversas.length && ` (com ${d.conversasNoResumo} conversas — chegaram mais depois)`}
+          {d.situacao === 'ok' && d.conversasNoResumo != null && d.conversasNoResumo < d.conversas.length && ` (com ${d.conversasNoResumo} contatos — chegaram mais depois)`}
         </p>
         {podeGerar && (
           <Button size="sm" variant="secondary" loading={gerando || gerar.isPending} onClick={() => gerar.mutate({ data, userId })}>
@@ -114,7 +114,7 @@ export function Detalhe({ data, userId, podeGerar = true }: { data: string; user
                               {c && <span className="text-dark-500 text-xs"> · {c.hora}</span>}
                               <span className="block text-dark-300">{it.oque}</span>
                             </button>
-                            {aberta === it.conversa && c?.resumo && <p className="mt-1 text-xs text-dark-400 bg-dark-800 rounded-lg p-2">Beemotik: {c.resumo}</p>}
+                            {aberta === it.conversa && c?.resumo && <p className="mt-1 text-xs text-dark-400 bg-dark-800 rounded-lg p-2 whitespace-pre-line">Beemotik: {c.resumo}</p>}
                           </li>
                         )
                       })}
@@ -128,7 +128,7 @@ export function Detalhe({ data, userId, podeGerar = true }: { data: string; user
       )}
 
       <details className="bg-dark-900/30 border border-dark-700 rounded-xl">
-        <summary className="cursor-pointer px-4 py-2 text-sm text-dark-300">Todas as conversas do dia ({d.conversas.length})</summary>
+        <summary className="cursor-pointer px-4 py-2 text-sm text-dark-300">Todos os contatos do dia ({d.conversas.length})</summary>
         <ul className="divide-y divide-dark-700">
           {d.conversas.map((c) => (
             <li key={c.sessaoId} className="px-4 py-2 text-sm">
@@ -139,7 +139,7 @@ export function Detalhe({ data, userId, podeGerar = true }: { data: string; user
                 <span className={`text-[11px] px-1.5 py-0.5 rounded ${TIPO[c.tipo]?.classe ?? ''}`}>{TIPO[c.tipo]?.label ?? c.tipo}</span>
                 {c.clienteMandouPrimeiro && <span className="text-[11px] text-dark-400">contato mandou primeiro</span>}
               </div>
-              <p className="text-xs text-dark-400 mt-0.5 ml-12">{c.resumo ?? 'Ainda sem resumo (a conversa acaba depois de 8h sem mensagem).'}</p>
+              <p className="text-xs text-dark-400 mt-0.5 ml-12 whitespace-pre-line">{c.resumo ?? 'Ainda sem resumo (a conversa acaba depois de 8h sem mensagem).'}</p>
             </li>
           ))}
         </ul>

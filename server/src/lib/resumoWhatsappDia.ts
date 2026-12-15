@@ -33,7 +33,21 @@ export const ResumoDiaSchema = z.object({
 })
 export type ResumoDia = z.infer<typeof ResumoDiaSchema>
 
-// Linha de conversa já com o nome do cadastro, que vai pra IA e pra tela.
+// Uma linha por CONTATO (não por conversa da Beemotik): o mesmo cliente
+// pode ter falado com o vendedor por mais de um número dele (a Fernanda tem
+// 2 — o cliente escreve no do anúncio e ela responde pelo outro) ou em mais
+// de uma "sessão" no dia. Separado, cada pedaço parecia "sem resposta"
+// (João, 2026-12-15, conferiu conversa por conversa). Vai junto também o que
+// houve com o mesmo contato no dia seguinte, até a hora do resumo.
+export interface Trecho {
+  hora: string
+  canal: string // final do número do vendedor, ex: "…5899"
+  vendedorComecou: boolean
+  foraDoHorario: boolean
+  depois: boolean // no dia seguinte
+  mensagens: number | null
+  resumo: string | null
+}
 export interface ConversaDoDia {
   n: number
   sessaoId: string
@@ -45,6 +59,10 @@ export interface ConversaDoDia {
   clienteMandouPrimeiro: boolean
   mensagens: number | null
   resumo: string | null
+  trechos: Trecho[]
+  // O vendedor escreveu pra esse contato depois que ele mandou mensagem
+  // (qualquer número, até o dia seguinte) — então não ficou "sem resposta".
+  vendedorEscreveuDepois: boolean
 }
 
 const dono = sql<number>`coalesce(${beemotikConversas.transferidoParaId}, ${beemotikConversas.userId})`
@@ -55,51 +73,106 @@ export function ontemBrString(): string {
   return d.toISOString().slice(0, 10)
 }
 
+function proximoDia(data: string): string {
+  return new Date(Date.parse(`${data}T12:00:00Z`) + 86400e3).toISOString().slice(0, 10)
+}
+
+// Horário comercial: seg–sex 8h–17h48 (mesmo de leads/horas úteis).
+function foraDoHorario(utc: string): boolean {
+  const br = new Date(Date.parse(utc.replace(' ', 'T') + 'Z') - 3 * 3600e3)
+  const dia = br.getUTCDay()
+  const min = br.getUTCHours() * 60 + br.getUTCMinutes()
+  return dia === 0 || dia === 6 || min < 8 * 60 || min > 17 * 60 + 48
+}
+
+function horaBr(utc: string | null): string {
+  return utc ? new Date(utc.replace(' ', 'T') + 'Z').toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' }) : '—'
+}
+
+const chaveContato = (tel: string | null, nome: string | null, sessaoId: string) => (tel ? tel.replace(/\D/g, '').slice(-10) : `s:${sessaoId}:${nome ?? ''}`)
+
 export async function conversasDoDia(userId: number, data: string): Promise<ConversaDoDia[]> {
-  const rows = await db
-    .select({
-      sessaoId: beemotikConversas.sessaoId,
-      iniciadaEm: beemotikConversas.iniciadaEm,
-      contatoNome: beemotikConversas.contatoNome,
-      contatoTelefone: beemotikConversas.contatoTelefone,
-      primeiraDirecao: beemotikConversas.primeiraDirecao,
-      mensagens: beemotikConversas.mensagens,
-      resumo: beemotikConversas.resumo,
-      motivo: beemotikConversas.motivo,
-      cliente: clientes.razaoSocial,
-      lead: leads.name,
-      leadEmpresa: leads.company,
-      agendaNome: agendaContatos.nome,
-      agendaTipo: agendaContatos.tipo,
-      empresa: empresas.nome,
-    })
-    .from(beemotikConversas)
-    .leftJoin(clientes, eq(clientes.id, beemotikConversas.clienteId))
-    .leftJoin(leads, eq(leads.id, beemotikConversas.leadId))
-    .leftJoin(agendaContatos, eq(agendaContatos.id, beemotikConversas.agendaContatoId))
-    .leftJoin(empresas, eq(empresas.id, beemotikConversas.empresaId))
-    .where(and(eq(dono, userId), eq(diaBr, data)))
-    .orderBy(beemotikConversas.iniciadaEm)
-  return rows.slice(0, MAX_CONVERSAS).map((r, i) => {
+  const colunas = {
+    sessaoId: beemotikConversas.sessaoId,
+    iniciadaEm: beemotikConversas.iniciadaEm,
+    canalNumero: beemotikConversas.canalNumero,
+    contatoNome: beemotikConversas.contatoNome,
+    contatoTelefone: beemotikConversas.contatoTelefone,
+    primeiraDirecao: beemotikConversas.primeiraDirecao,
+    mensagens: beemotikConversas.mensagens,
+    resumo: beemotikConversas.resumo,
+    motivo: beemotikConversas.motivo,
+    cliente: clientes.razaoSocial,
+    lead: leads.name,
+    leadEmpresa: leads.company,
+    agendaNome: agendaContatos.nome,
+    agendaTipo: agendaContatos.tipo,
+    empresa: empresas.nome,
+  }
+  const base = () =>
+    db
+      .select(colunas)
+      .from(beemotikConversas)
+      .leftJoin(clientes, eq(clientes.id, beemotikConversas.clienteId))
+      .leftJoin(leads, eq(leads.id, beemotikConversas.leadId))
+      .leftJoin(agendaContatos, eq(agendaContatos.id, beemotikConversas.agendaContatoId))
+      .leftJoin(empresas, eq(empresas.id, beemotikConversas.empresaId))
+  const doDia = await base().where(and(eq(dono, userId), eq(diaBr, data))).orderBy(beemotikConversas.iniciadaEm)
+  const tels = [...new Set(doDia.map((r) => r.contatoTelefone).filter((t): t is string => !!t))]
+  const seguinte = tels.length
+    ? await base()
+        .where(and(eq(dono, userId), eq(diaBr, proximoDia(data)), inArray(beemotikConversas.contatoTelefone, tels)))
+        .orderBy(beemotikConversas.iniciadaEm)
+    : []
+
+  type Linha = (typeof doDia)[number]
+  const grupos = new Map<string, { dia: Linha[]; depois: Linha[] }>()
+  for (const r of doDia) {
+    const k = chaveContato(r.contatoTelefone, r.contatoNome, r.sessaoId)
+    const g = grupos.get(k) ?? { dia: [], depois: [] }
+    g.dia.push(r)
+    grupos.set(k, g)
+  }
+  for (const r of seguinte) grupos.get(chaveContato(r.contatoTelefone, r.contatoNome, r.sessaoId))?.depois.push(r)
+
+  const lista = [...grupos.values()].slice(0, MAX_CONVERSAS)
+  return lista.map((g, i) => {
+    const r = g.dia.find((x) => x.cliente || x.lead || x.agendaNome) ?? g.dia[0]
     const tipo: ConversaDoDia['tipo'] = r.cliente
       ? 'cliente'
       : r.lead
         ? 'lead'
         : r.agendaTipo
           ? r.agendaTipo
-          : (['fornecedor', 'transportadora', 'interno'] as const).find((t) => t === r.motivo) ?? 'sem_cadastro'
-    const hora = r.iniciadaEm ? new Date(r.iniciadaEm.replace(' ', 'T') + 'Z').toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' }) : '—'
+          : (['fornecedor', 'transportadora', 'interno'] as const).find((t) => g.dia.some((x) => x.motivo === t)) ?? 'sem_cadastro'
+    const trechos: Trecho[] = [...g.dia.map((x) => ({ x, depois: false })), ...g.depois.map((x) => ({ x, depois: true }))].map(({ x, depois }) => ({
+      hora: horaBr(x.iniciadaEm),
+      canal: x.canalNumero ? `…${x.canalNumero.slice(-4)}` : '?',
+      vendedorComecou: x.primeiraDirecao !== 'inbound',
+      foraDoHorario: x.iniciadaEm ? foraDoHorario(x.iniciadaEm) : false,
+      depois,
+      mensagens: x.mensagens,
+      resumo: x.resumo ? x.resumo.slice(0, MAX_RESUMO) : null,
+    }))
+    const todas = [...g.dia, ...g.depois]
+    const primeiraDoContato = todas.find((x) => x.primeiraDirecao === 'inbound')?.iniciadaEm ?? null
+    const vendedorEscreveuDepois = !!primeiraDoContato && todas.some((x) => x.primeiraDirecao !== 'inbound' && (x.iniciadaEm ?? '') > primeiraDoContato)
+    const comResumo = trechos.filter((t) => t.resumo)
     return {
       n: i + 1,
-      sessaoId: r.sessaoId,
-      hora,
-      contato: r.contatoNome || r.contatoTelefone || 'sem nome',
+      sessaoId: g.dia[0].sessaoId,
+      hora: trechos[0].hora,
+      contato: g.dia.find((x) => x.contatoNome)?.contatoNome || r.contatoTelefone || 'sem nome',
       cadastro: r.cliente ?? (r.lead ? `${r.lead}${r.leadEmpresa ? ` (${r.leadEmpresa})` : ''}` : r.agendaNome ?? null),
       tipo,
       empresa: r.empresa ?? null,
-      clienteMandouPrimeiro: r.primeiraDirecao === 'inbound',
-      mensagens: r.mensagens,
-      resumo: r.resumo ? r.resumo.slice(0, MAX_RESUMO) : null,
+      clienteMandouPrimeiro: g.dia[0].primeiraDirecao === 'inbound',
+      mensagens: g.dia.reduce((s, x) => s + (x.mensagens ?? 0), 0) || null,
+      resumo: comResumo.length
+        ? comResumo.map((t) => (trechos.length > 1 ? `${t.depois ? '(dia seguinte) ' : ''}${t.hora} pelo ${t.canal}: ${t.resumo}` : t.resumo)).join('\n')
+        : null,
+      trechos,
+      vendedorEscreveuDepois,
     }
   })
 }
@@ -117,20 +190,30 @@ function montarPrompt(vendedor: string, data: string, conversas: ConversaDoDia[]
   const [a, m, d] = data.split('-')
   const linhas = conversas.map((c) => {
     const quem = c.cadastro ? `${c.contato} — ${ROTULO_TIPO[c.tipo]}: ${c.cadastro}` : `${c.contato} — ${ROTULO_TIPO[c.tipo]}`
-    return `[${c.n}] ${c.hora} · ${quem} · ${c.clienteMandouPrimeiro ? 'o contato mandou primeiro' : 'o vendedor mandou primeiro'}${c.mensagens != null ? ` · ${c.mensagens} msgs` : ''}\n${c.resumo ?? '(conversa ainda sem resumo)'}`
+    const partes = c.trechos.map(
+      (t) =>
+        `  • ${t.depois ? 'DIA SEGUINTE ' : ''}${t.hora} pelo número ${t.canal} do vendedor · ${t.vendedorComecou ? 'vendedor começou' : 'contato começou'}` +
+        `${t.foraDoHorario ? ' · FORA DO HORÁRIO COMERCIAL' : ''}${t.mensagens != null ? ` · ${t.mensagens} msgs` : ''}\n    ${t.resumo ?? '(ainda sem resumo)'}`
+    )
+    return `[${c.n}] ${quem}${c.vendedorEscreveuDepois ? ' · O VENDEDOR ESCREVEU PARA ESTE CONTATO DEPOIS DA MENSAGEM DELE' : ''}\n${partes.join('\n')}`
   })
   return (
     `Você ajuda vendedores do Grupo Odin (distribuidora de compressores, tubos e conexões, peças e automação; vende para oficinas, revendas, indústrias e consumidor final). ` +
-    `Abaixo estão os resumos de todas as conversas de WhatsApp de ${vendedor} no dia ${d}/${m}/${a}, numeradas. ` +
+    `Abaixo estão as conversas de WhatsApp de ${vendedor} no dia ${d}/${m}/${a}, agrupadas por contato e numeradas. ` +
+    'Cada "•" é um trecho resumido pela Beemotik. ATENÇÃO: o vendedor pode ter mais de um número de WhatsApp — o cliente às vezes escreve num número e o vendedor responde por outro; ' +
+    'cada trecho só enxerga o que aconteceu naquele número. Por isso "sem resposta do atendente" num trecho NÃO quer dizer sem resposta: leia todos os trechos do contato juntos.\n' +
+    'Contato marcado "O VENDEDOR ESCREVEU PARA ESTE CONTATO DEPOIS DA MENSAGEM DELE" FOI ATENDIDO (por algum dos números): nunca diga que ele ficou sem resposta, em lugar nenhum (nem na visão geral); ' +
+    'se depois da mensagem do vendedor o cliente é que não respondeu, isso é "cobrar retorno" em retornarHoje.\n' +
     'Monte o resumo do dia para o vendedor ler na manhã seguinte, em português do Brasil, direto e curto.\n\n' +
     'Responda:\n' +
-    '- visaoGeral: 2 a 3 frases sobre o dia (quantas conversas com clientes, assuntos principais, como foi o atendimento).\n' +
-    '- esperandoResposta: SÓ quando o CONTATO está esperando o VENDEDOR — mandou mensagem/pergunta/pedido e o vendedor não respondeu ou não entregou o que prometeu. ' +
-    'Se quem está devendo resposta é o cliente (ex.: cotação enviada e o cliente não retornou), NÃO entra aqui (vai em retornarHoje como "cobrar retorno"). Mais importantes primeiro.\n' +
+    '- visaoGeral: 2 a 3 frases sobre o dia (quantos contatos com clientes, assuntos principais, como foi o atendimento).\n' +
+    '- esperandoResposta: SÓ quando você tem CERTEZA de que o CONTATO fez uma pergunta/pedido claro e o VENDEDOR não respondeu em NENHUM trecho (nenhum número, nem no dia seguinte) ' +
+    'ou não entregou o que prometeu. NÃO entra: contato marcado "O VENDEDOR ESCREVEU PARA ESTE CONTATO DEPOIS"; mensagem que chegou FORA DO HORÁRIO COMERCIAL (vai em retornarHoje como "responder logo cedo", se ainda não foi respondida); ' +
+    'resumo ambíguo ou sem pedido claro; quando quem deve resposta é o cliente (cotação enviada e o cliente não retornou → retornarHoje como "cobrar retorno"). Na dúvida, deixe de fora.\n' +
     '- orcamentos: pedidos de preço/cotação/orçamento (feitos ou pedidos), com o produto quando aparecer.\n' +
     '- fechamentos: vendas fechadas, pedidos confirmados, pagamentos/comprovantes, ou cliente que disse que vai fechar.\n' +
-    '- retornarHoje: o que o vendedor precisa fazer hoje (retorno combinado, cobrar resposta de cotação enviada, reativar contato que parou de responder). NÃO repita conversa que já está em esperandoResposta.\n' +
-    '- dica: 1 frase prática para melhorar o atendimento, baseada no que aconteceu (ou "" se não houver).\n' +
+    '- retornarHoje: o que o vendedor precisa fazer hoje (retorno combinado, cobrar resposta de cotação enviada, responder mensagem que chegou fora do horário, reativar contato que parou de responder). Não repita contato que já está em esperandoResposta.\n' +
+    '- dica: 1 frase prática para melhorar o atendimento, baseada no que aconteceu (ou "" se não houver). Não critique demora em mensagem que chegou fora do horário.\n' +
     'Em cada item: "conversa" é o número entre colchetes e "oque" é 1 frase curta dizendo o que é (cite o produto/valor/prazo quando houver; não repita o nome do contato). ' +
     'Ignore conversas com fornecedor, transportadora e contato interno nas listas (só na visão geral, se relevante). ' +
     'Não invente nada que não esteja nos resumos. Lista vazia se não houver nada.\n\n' +
@@ -185,7 +268,10 @@ export async function gerarResumoDia(userId: number, data: string): Promise<'ok'
         const ok = (l: ResumoDia['orcamentos']) => l.filter((x) => x.conversa >= 1 && x.conversa <= conversas.length)
         // A IA às vezes repete em "retornar hoje" quem já está em "esperando
         // resposta" — fica só no primeiro. Tira os "[12]" do texto corrido.
-        const esperando = ok(r.esperandoResposta)
+        // Trava no código: se o vendedor escreveu pro contato depois da
+        // mensagem dele (qualquer número), não é "sem resposta".
+        const respondido = new Set(conversas.filter((c) => c.vendedorEscreveuDepois).map((c) => c.n))
+        const esperando = ok(r.esperandoResposta).filter((x) => !respondido.has(x.conversa))
         const jaEsperando = new Set(esperando.map((x) => x.conversa))
         const semNumero = (t: string) => t.replace(/\s*\[\d+(?:\s*,\s*\d+)*\]/g, '')
         const dados = {
