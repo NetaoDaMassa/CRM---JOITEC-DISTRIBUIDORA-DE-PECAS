@@ -1,12 +1,13 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { z } from 'zod'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { db } from '../db/client.js'
-import { users } from '../db/schema.js'
+import { users, empresas, sapCatalogoItens, sapCatalogoPrecos, sapEstoqueItens, funilMensal, registroContato } from '../db/schema.js'
+import { filialDaEmpresa } from './sapEstoque.js'
 import type { AuthUser } from '../types/context.js'
 import { temFeature } from '../router/_base.js'
 import { STATUS_VALUES } from './leadsStatus.js'
-import { hojeBrString } from './dataBr.js'
+import { hojeBrString, mesReferenciaAtual } from './dataBr.js'
 
 // Ferramentas do Marcos: SÓ LEITURA. Cada uma chama as mesmas rotas que as
 // telas usam, com o login de quem perguntou — a regra de quem vê o quê é a
@@ -107,7 +108,7 @@ export const FERRAMENTAS: Record<string, Ferramenta> = {
         valorTotal: r2(t.valorTotal),
         ticketMedio: r2(t.ticketMedio),
         porVendedor: agrupar(linhas, (l: any) => l.vendedor, (l: any) => l.valor, 30),
-        porCliente: agrupar(linhas, (l: any) => l.cliente, (l: any) => l.valor, 20),
+        porCliente: agrupar(linhas, (l: any) => l.cliente, (l: any) => l.valor, 50),
         ultimasVendas: [...linhas].sort((a: any, b: any) => b.data.localeCompare(a.data)).slice(0, 15).map((l: any) => ({ data: l.data, cliente: l.cliente, vendedor: l.vendedor, valor: r2(l.valor), pedido: l.numero, pagamento: l.condicaoPagamento })),
       }
     },
@@ -210,16 +211,79 @@ export const FERRAMENTAS: Record<string, Ferramenta> = {
   },
   produto_preco_estoque: {
     rotulo: 'preço e estoque',
-    descricao: 'Preço de tabela e estoque de um produto, por nome ou código (Joitec, Automação e Odin Tubos).',
+    descricao: 'Se a empresa trabalha com um produto, preço de tabela e estoque disponível da filial, por nome ou código (catálogo do SAP). Use palavras curtas do nome (ex.: "valvula respiro 1/4"). Vale para qualquer pessoa: preço de venda e estoque não são sigilosos.',
     entrada: z.object({ busca: z.string().min(2).max(80) }),
     async rodar(ctx, e) {
-      const c = await chamar(ctx)
-      const palavras = semAcento(e.busca).split(/\s+/).filter(Boolean)
-      const achados = (await c.cotacoesCrm.catalogo({ lista: LISTA_BASE })).filter((i) => {
-        const alvo = semAcento(`${i.codigo} ${i.codigoAntigo ?? ''} ${i.nome}`)
+      // Direto do catálogo, sem a trava da tela de Cotações (João, 2026-12-15):
+      // vendedor sem Cotações liberada também precisa saber se a gente tem a peça.
+      const empresa = await db.query.empresas.findFirst({ where: eq(empresas.id, ctx.empresaId), columns: { slug: true } })
+      const filial = empresa ? filialDaEmpresa(empresa.slug) : null
+      const palavras = semAcento(e.busca).replace(/[-–]/g, ' ').split(/\s+/).filter((p) => p.length > 0 && !['de', 'da', 'do', 'un', 'und'].includes(p))
+      const itens = await db.select({ codigo: sapCatalogoItens.itemCodigo, nome: sapCatalogoItens.nome, codigoAntigo: sapCatalogoItens.codigoAntigo, unidade: sapCatalogoItens.unidade }).from(sapCatalogoItens).where(eq(sapCatalogoItens.ativo, true))
+      const achados = itens.filter((i) => {
+        const alvo = semAcento(`${i.codigo} ${i.codigoAntigo ?? ''} ${i.nome}`).replace(/[-–]/g, ' ')
         return palavras.every((p) => alvo.includes(p))
       })
-      return { total: achados.length, itens: achados.sort((a, b) => b.estoque - a.estoque).slice(0, 15).map((i) => ({ codigo: i.codigo, codigoAntigo: i.codigoAntigo, nome: i.nome, unidade: i.unidade, precoDeTabela: i.preco, estoque: i.estoque })) }
+      if (!achados.length) return { total: 0, comoLer: 'Nada no catálogo com essas palavras. Tente menos palavras ou o código antes de dizer que não trabalhamos.' }
+      const codigos = achados.map((i) => i.codigo)
+      const [precos, estoque] = await Promise.all([
+        db.select({ item: sapCatalogoPrecos.itemCodigo, preco: sapCatalogoPrecos.preco }).from(sapCatalogoPrecos).where(and(eq(sapCatalogoPrecos.lista, LISTA_BASE), inArray(sapCatalogoPrecos.itemCodigo, codigos))),
+        filial ? db.select({ item: sapEstoqueItens.itemCodigo, qtd: sql<number>`coalesce(${sapEstoqueItens.disponivel}, ${sapEstoqueItens.quantidade})` }).from(sapEstoqueItens).where(and(eq(sapEstoqueItens.filial, filial), inArray(sapEstoqueItens.itemCodigo, codigos))) : Promise.resolve([]),
+      ])
+      const precoDe = new Map(precos.map((p) => [p.item, p.preco]))
+      const estoqueDe = new Map(estoque.map((x) => [x.item, x.qtd]))
+      const lista = achados.map((i) => ({ ...i, precoDeTabela: precoDe.get(i.codigo) ?? null, estoqueDisponivel: estoqueDe.get(i.codigo) ?? 0 })).sort((a, b) => b.estoqueDisponivel - a.estoqueDisponivel)
+      return { total: lista.length, mostrando: Math.min(15, lista.length), itens: lista.slice(0, 15), comoLer: 'Item no catálogo = a empresa trabalha com ele. estoqueDisponivel 0 = sem estoque agora na filial, pode ser comprado sob encomenda; confirmar prazo com o setor de compras/gestor.' }
+    },
+  },
+  compraram_sem_contato_no_mes: {
+    rotulo: 'compraram e sem contato no mês',
+    descricao: 'Clientes que compraram nos últimos N meses (padrão 3) e ainda NÃO tiveram contato no mês atual (contato registrado no card do Kanban do mês). Use para "quem comprou e eu ainda não liguei este mês".',
+    entrada: z.object({ meses: z.number().int().min(1).max(12).optional(), vendedor: z.string().max(80).optional() }),
+    async rodar(ctx, e) {
+      await exige(ctx, 'relatorio_visao_geral')
+      const vendedorId = await idDoVendedor(ctx, e.vendedor)
+      const meses = e.meses ?? 3
+      const ate = hojeBrString()
+      const d = new Date(`${ate}T12:00:00Z`)
+      d.setUTCMonth(d.getUTCMonth() - meses)
+      const de = d.toISOString().slice(0, 10)
+      const lista = await (await chamar(ctx)).reports.vendasLista({ dataInicio: de, dataFim: ate, vendedorId })
+      const linhas: any[] = Array.isArray(lista) ? lista : (lista as { linhas: any[] }).linhas
+      const porCliente = new Map<number, { cliente: string; vendedor: string; compras: number; valor: number; ultimaCompra: string }>()
+      for (const l of linhas) {
+        if (!l.clienteId) continue
+        const a = porCliente.get(l.clienteId) ?? { cliente: l.cliente, vendedor: l.vendedor, compras: 0, valor: 0, ultimaCompra: '' }
+        a.compras++
+        a.valor += l.valor ?? 0
+        if ((l.data ?? '') > a.ultimaCompra) a.ultimaCompra = l.data
+        porCliente.set(l.clienteId, a)
+      }
+      const ids = [...porCliente.keys()]
+      const comContato = new Set<number>()
+      for (let i = 0; i < ids.length; i += 500) {
+        const regs = await db
+          .select({ clienteId: funilMensal.clienteId })
+          .from(registroContato)
+          .innerJoin(funilMensal, eq(funilMensal.id, registroContato.funilMensalId))
+          .where(and(eq(funilMensal.mesReferencia, mesReferenciaAtual()), inArray(funilMensal.clienteId, ids.slice(i, i + 500)), isNull(funilMensal.deletedAt), isNull(registroContato.deletedAt), or(eq(registroContato.origem, 'manual'), isNotNull(registroContato.resultado))))
+        for (const r of regs) comContato.add(r.clienteId)
+      }
+      const equipe = ctx.user.role === 'admin' && !vendedorId
+      const sem = [...porCliente.entries()]
+        .filter(([id]) => !comContato.has(id))
+        .map(([, c]) => ({ cliente: c.cliente, ...(equipe ? { vendedor: c.vendedor } : {}), compras: c.compras, valor: r2(c.valor), ultimaCompra: c.ultimaCompra?.slice(0, 10) }))
+        .sort((a, b) => b.ultimaCompra.localeCompare(a.ultimaCompra))
+      const mostrar = sem.slice(0, 60)
+      return {
+        criterio: `Compraram de ${de} a ${ate} e não têm contato registrado no card de ${mesReferenciaAtual().slice(0, 7)} do Kanban. Da compra mais recente para a mais antiga.`,
+        compraramNoPeriodo: porCliente.size,
+        jaContatadosNoMes: porCliente.size - sem.length,
+        semContatoNoMes: sem.length,
+        mostrando: mostrar.length,
+        listaCompleta: mostrar.length === sem.length,
+        lista: mostrar,
+      }
     },
   },
   boletos: {
