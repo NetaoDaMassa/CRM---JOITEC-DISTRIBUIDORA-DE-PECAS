@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { TRPCError } from '@trpc/server'
 import { and, asc, eq, gte, inArray, isNull, lte, or } from 'drizzle-orm'
 import * as XLSX from 'xlsx'
-import { router, adminProcedure, superAdminProcedure, temFeature } from './_base.js'
+import { router, adminProcedure, temFeature } from './_base.js'
 import { db } from '../db/client.js'
 import { empresas, mktColaboradores, mktDatas, notifications, permissoesAdmin, users } from '../db/schema.js'
 import { agoraSqlite, hojeBrString } from '../lib/dataBr.js'
@@ -15,6 +15,14 @@ const proc = adminProcedure.use(async ({ ctx, next }) => {
   if (ctx.user.superAdmin) return next({ ctx })
   for (const f of FEATURES_DATAS) if (await temFeature(ctx.user.id, f)) return next({ ctx })
   throw new TRPCError({ code: 'FORBIDDEN', message: 'Acesso restrito a esse setor' })
+})
+// Aba Colaboradores (nascimento com ano, admissão, importar planilha): é do
+// RH (João, 2026-12-15) — direção ou quem tem a permissão "Datas do ano".
+// Quem só tem "Marketing" não vê.
+const podeColaboradores = async (u: { id: number; superAdmin?: boolean | null }) => !!u.superAdmin || (await temFeature(u.id, 'datas_do_ano'))
+const procRh = adminProcedure.use(async ({ ctx, next }) => {
+  if (await podeColaboradores(ctx.user)) return next({ ctx })
+  throw new TRPCError({ code: 'FORBIDDEN', message: 'A lista de colaboradores é só do RH e da direção.' })
 })
 const dataStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 const imagem = z.object({ path: z.string().regex(/^\/uploads\/recado-[0-9a-f-]{36}\.(jpg|png|webp|gif)$/), nome: z.string().max(200) })
@@ -34,7 +42,7 @@ async function dataComAcesso(_user: { superAdmin?: boolean | null }, id: number)
 const lerImgs = (s: string): { path: string; nome: string }[] => { try { return JSON.parse(s) } catch { return [] } }
 
 export const calendarioMktRouter = router({
-  listar: proc.input(z.object({ ano: z.number().int().min(2026).max(2040) })).query(async ({ input }) => {
+  listar: proc.input(z.object({ ano: z.number().int().min(2026).max(2040) })).query(async ({ ctx, input }) => {
     await garantirAno(input.ano)
     const rows = await db.select({ d: mktDatas, colab: mktColaboradores, resp: users.name }).from(mktDatas)
       .leftJoin(mktColaboradores, eq(mktColaboradores.id, mktDatas.colaboradorId))
@@ -44,6 +52,7 @@ export const calendarioMktRouter = router({
     const hoje = hojeBrString()
     return {
       hoje,
+      veColaboradores: await podeColaboradores(ctx.user),
       feriados: feriadosDoAno(input.ano),
       // A equipe não recebe ano de nascimento de ninguém, só o dia da festa.
       itens: rows.map(({ d, colab, resp }) => ({ ...d, imagens: lerImgs(d.imagens), alvo: lerAlvo(d.alvo), avisos: undefined, responsavel: resp, cargo: colab?.cargo ?? '', empresa: colab?.empresa ?? '', ...prazos(d) })),
@@ -110,8 +119,8 @@ export const calendarioMktRouter = router({
     return { ok: true }
   }),
 
-  // ── Colaboradores (só a direção: tem data de nascimento completa) ──
-  colaboradores: superAdminProcedure.query(async () => {
+  // ── Colaboradores (RH e direção: tem data de nascimento completa) ──
+  colaboradores: procRh.query(async () => {
     const lista = await db.select({ c: mktColaboradores, conta: users.name, contaAtiva: users.isActive }).from(mktColaboradores).leftJoin(users, eq(users.id, mktColaboradores.userId)).orderBy(asc(mktColaboradores.nome))
     const ligados = new Set(lista.map((l) => l.c.userId))
     const nomes = lista.map((l) => normNome(l.c.nome).split(' '))
@@ -122,7 +131,7 @@ export const calendarioMktRouter = router({
       semDados: contas.filter((u) => !ligados.has(u.id)).map((u) => ({ ...u, parecidos: lista.filter((l, i) => !l.c.userId && nomes[i].some((n) => n.length > 3 && normNome(u.name).split(' ')[0].slice(0, 5) === n.slice(0, 5))).map((l) => ({ id: l.c.id, nome: l.c.nome })) })),
     }
   }),
-  salvarColaborador: superAdminProcedure.input(z.object({ id: z.number().optional(), nome: z.string().trim().min(2).max(120), apelido: z.string().trim().max(80).optional(), empresa: z.string().max(80).optional(), cargo: z.string().max(80).optional(), setor: z.string().max(80).optional(), nascimento: dataStr.nullable().optional(), admissao: dataStr.nullable().optional(), ativo: z.boolean().optional(), userId: z.number().nullable().optional() })).mutation(async ({ input }) => {
+  salvarColaborador: procRh.input(z.object({ id: z.number().optional(), nome: z.string().trim().min(2).max(120), apelido: z.string().trim().max(80).optional(), empresa: z.string().max(80).optional(), cargo: z.string().max(80).optional(), setor: z.string().max(80).optional(), nascimento: dataStr.nullable().optional(), admissao: dataStr.nullable().optional(), ativo: z.boolean().optional(), userId: z.number().nullable().optional() })).mutation(async ({ input }) => {
     const { id, ...r } = input
     if (id) {
       await db.update(mktColaboradores).set({ ...r, apelido: r.apelido || nomeCurto(r.nome) }).where(eq(mktColaboradores.id, id))
@@ -135,8 +144,8 @@ export const calendarioMktRouter = router({
     await refazerColaborador(n.id)
     return n
   }),
-  ligarConta: superAdminProcedure.input(z.object({ id: z.number(), userId: z.number().nullable() })).mutation(async ({ input }) => { await db.update(mktColaboradores).set({ userId: input.userId }).where(eq(mktColaboradores.id, input.id)); return { ok: true } }),
-  importar: superAdminProcedure.input(z.object({ base64: z.string().max(4_000_000) })).mutation(async ({ input }) => {
+  ligarConta: procRh.input(z.object({ id: z.number(), userId: z.number().nullable() })).mutation(async ({ input }) => { await db.update(mktColaboradores).set({ userId: input.userId }).where(eq(mktColaboradores.id, input.id)); return { ok: true } }),
+  importar: procRh.input(z.object({ base64: z.string().max(4_000_000) })).mutation(async ({ input }) => {
     let rows: unknown[][]
     try {
       const wb = XLSX.read(Buffer.from(input.base64, 'base64'), { cellDates: true })

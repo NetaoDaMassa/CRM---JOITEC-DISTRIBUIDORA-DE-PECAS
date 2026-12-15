@@ -69,7 +69,7 @@ export default function AbaDatas() {
   const { user } = useAuth()
   const superAdmin = !!(user as { superAdmin?: boolean } | null)?.superAdmin
   // Programar é função do marketing e do RH também (João, 2026-12-15): quem
-  // abre esta tela programa. Colaboradores (nascimento com ano) só a direção.
+  // abre esta tela programa. Colaboradores (nascimento com ano): RH e direção.
   const programa = true
   const hoje = hojeBR()
   // O calendário nasceu pra 2027: em dezembro de 2026 já abre em janeiro.
@@ -105,7 +105,7 @@ export default function AbaDatas() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-2" role="tablist">
-          {([['calendario', 'Calendário'], ['demandas', 'O que fazer'], ...(superAdmin ? [['pessoas', 'Colaboradores']] : [])] as [Visao, string][]).map(([id, nome]) => (
+          {([['calendario', 'Calendário'], ['demandas', 'O que fazer'], ...(superAdmin || q.data?.veColaboradores ? [['pessoas', 'Colaboradores']] : [])] as [Visao, string][]).map(([id, nome]) => (
             <button key={id} role="tab" aria-selected={visao === id} onClick={() => setVisao(id)} className={`px-4 py-2 rounded-lg text-sm font-semibold ${visao === id ? 'bg-gold-500 text-dark-900' : 'border border-dark-600 text-dark-300 hover:text-dark-100'}`}>{nome}</button>
           ))}
         </div>
@@ -447,7 +447,7 @@ function DataModal({ d, hoje, programa, onClose, programar }: { d: Item; hoje: s
           {programa && !d.colaboradorId && !saiu && <Input label="Data" type="date" value={f.data} onChange={(e) => e.target.value && setF({ ...f, data: e.target.value })} />}
         </div>
         {programa && !d.colaboradorId && <Input label="Nome da data" value={f.titulo} maxLength={120} onChange={(e) => setF({ ...f, titulo: e.target.value })} />}
-        {d.colaboradorId && <p className="text-xs text-dark-400">A data vem do cadastro da pessoa. Para corrigir, fale com a direção (aba Colaboradores).</p>}
+        {d.colaboradorId && <p className="text-xs text-dark-400">A data vem do cadastro da pessoa. Para corrigir, use a aba Colaboradores (RH).</p>}
         <Textarea label="Observação" rows={2} value={f.obs} onChange={(e) => setF({ ...f, obs: e.target.value })} />
 
         <div className="flex flex-wrap justify-between gap-2 border-t border-dark-700 pt-4">
