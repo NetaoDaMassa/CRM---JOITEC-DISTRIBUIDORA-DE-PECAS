@@ -780,7 +780,7 @@ function Editor({ id, clienteId, propostaId = null, onFechar, onCriado }: { id: 
   const [vendedorId, setVendedorId] = useState<number | null>(null)
   // Banco SAP de Cadastros (João, 2026-12-03): o CNPJ já tem cadastro no SAP
   // (feito por outra empresa do grupo) → não cadastra de novo, puxa de lá.
-  const [banco, setBanco] = useState<{ codigo: string; nome: string; podePuxar: boolean; motivo: string } | null>(null)
+  const [banco, setBanco] = useState<{ codigo: string; nome: string; podePuxar: boolean; motivo: string; adotado?: string | null } | null>(null)
   const puxar = trpc.cadastrosClientes.puxarDoBancoSap.useMutation({
     onSuccess: (r) => {
       toast.success(`${r.codigo} entrou na sua carteira`)
@@ -877,17 +877,17 @@ function Editor({ id, clienteId, propostaId = null, onFechar, onCriado }: { id: 
       const av: { tipo: 'erro' | 'info'; texto: string }[] = []
       setBanco(null)
       if (r.noSap) {
-        const podePuxar = r.noSap.tipo === 'cliente' && r.noSap.ativo && !r.noCrm
-        const motivo = r.noCrm
+        const podePuxar = r.noSap.tipo === 'cliente' && r.noSap.ativo && (!r.noCrm || r.noCrm.adotavel)
+        const motivo = r.noCrm && !r.noCrm.adotavel
           ? `Já está no CRM desta empresa: ${r.noCrm.razaoSocial} (${r.noCrm.codigo})${r.noCrm.vendedor ? ` — carteira de ${r.noCrm.vendedor}` : ''}.`
           : r.noSap.tipo === 'lead'
             ? 'Está como Lead no SAP (Portal One). Fale com a Isa para transformar em cliente.'
             : !r.noSap.ativo
               ? 'Está inativo no SAP (ainda não aprovado). Pode preencher e Enviar: o CRM aproveita esse código e manda para a Isa aprovar.'
               : ''
-        setBanco({ codigo: r.noSap.codigo, nome: r.noSap.nome, podePuxar, motivo })
+        setBanco({ codigo: r.noSap.codigo, nome: r.noSap.nome, podePuxar, motivo, adotado: r.noCrm?.adotavel ? `${r.noCrm.razaoSocial} (${r.noCrm.codigo})${r.noCrm.vendedor ? `, era de ${r.noCrm.vendedor}` : ''}` : null })
       }
-      if (r.noCrm) av.push({ tipo: r.noCrm.ehSap ? 'erro' : 'info', texto: `Já está no CRM: ${r.noCrm.razaoSocial} (${r.noCrm.codigo})${r.noCrm.vendedor ? ` — carteira de ${r.noCrm.vendedor}` : ''}.${r.noCrm.ehSap ? '' : ' Ao enviar, o código do SAP vai pra esse cadastro.'}` })
+      if (r.noCrm && !(r.noSap && r.noCrm.adotavel)) av.push({ tipo: r.noCrm.ehSap ? 'erro' : 'info', texto: `Já está no CRM: ${r.noCrm.razaoSocial} (${r.noCrm.codigo})${r.noCrm.vendedor ? ` — carteira de ${r.noCrm.vendedor}` : ''}.${r.noCrm.ehSap ? '' : ' Ao enviar, o código do SAP vai pra esse cadastro.'}` })
       const rec = r.receita
       if (rec) {
         if (rec.situacao && rec.situacao.toUpperCase() !== 'ATIVA') av.push({ tipo: 'erro', texto: `Situação na Receita: ${rec.situacao}` })
@@ -1120,6 +1120,11 @@ function Editor({ id, clienteId, propostaId = null, onFechar, onCriado }: { id: 
               {banco.nome} <span className="text-amber-300">({banco.codigo})</span>
             </p>
             <p className="text-sm text-amber-100">Não precisa cadastrar de novo: o cadastro do SAP vale para todas as empresas do grupo.</p>
+            {banco.adotado && (
+              <p className="text-sm text-amber-100">
+                Já tem um cadastro antigo dele no CRM desta empresa ({banco.adotado}) — prospect ou de vendedor que saiu. Ao puxar, o código do SAP vai pra esse cadastro e ele entra na carteira.
+              </p>
+            )}
             {banco.podePuxar ? (
               <button
                 type="button"

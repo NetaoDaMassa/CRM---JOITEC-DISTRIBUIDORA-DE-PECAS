@@ -24,7 +24,7 @@ import { regiaoPorUf } from '../lib/regiao.js'
 import { registrarAuditoria } from '../lib/auditoria.js'
 import { filialDaEmpresa } from '../lib/sapEstoque.js'
 import { formasPagamentoDaFilial } from '../lib/sapCotacoesEscrita.js'
-import { cadastrarClienteSap, vendedoresLigados, vendedoresSap } from '../lib/sapClientes.js'
+import { cadastrarClienteSap, ligarCodigoSap, vendedoresLigados, vendedoresSap } from '../lib/sapClientes.js'
 import { comSessaoSap, sapConfigurado } from '../lib/sapServiceLayer.js'
 import { atualizarIsentoDoCliente } from '../lib/sapIsentos.js'
 import {
@@ -51,6 +51,7 @@ import {
 } from '../lib/sapCadastroCliente.js'
 import { duplicadosQueBloqueiam } from '../lib/clienteDuplicado.js'
 import { codigoSap } from '../lib/codigoSap.js'
+import { limparCodigo } from '../lib/importSapHistorico.js'
 import { businessHoursElapsedMs, toLocalDateKey, toUtcISO } from '../lib/businessHours.js'
 import { FEATURE_TEMPO_CREDITO } from './solicitacaoCredito.js'
 
@@ -273,6 +274,29 @@ function camposCliente(d: DadosCadastro) {
   }
 }
 
+// Cadastro do CRM que pode ser "adotado" (João, 2026-12-15: HELDER JOSE DA
+// COSTA, prospect "sem interesse" do Ruan, que saiu — ninguém via e o
+// Puxar/Enviar travava): sem código do SAP E (prospect, sem dono ou dono com
+// login desativado). Quem puxa/envia leva o cadastro pra carteira dele.
+async function adotavel(c: { codigo: string; emProspeccao: boolean | null; vendedorAtualId: number | null }): Promise<boolean> {
+  if (codigoSap(c.codigo)) return false
+  if (c.emProspeccao || !c.vendedorAtualId) return true
+  const dono = await db.query.users.findFirst({ where: eq(users.id, c.vendedorAtualId), columns: { isActive: true } })
+  return !dono?.isActive
+}
+
+// Passa o cadastro adotado pra carteira (sai da prospecção, card do mês).
+async function adotarParaCarteira(clienteId: number, vendedorId: number | null, autorId: number, deQuem: string | null) {
+  await db.update(clientes).set({ emProspeccao: false, vendedorAtualId: vendedorId, updatedAt: agoraSqlite() }).where(eq(clientes.id, clienteId))
+  if (vendedorId) {
+    const card = await db.query.funilMensal.findFirst({ where: and(eq(funilMensal.clienteId, clienteId), eq(funilMensal.mesReferencia, mesReferenciaAtual())) })
+    await db.insert(carteiraHistorico).values({ clienteId, vendedorId })
+    if (!card) await db.insert(funilMensal).values({ clienteId, vendedorId, mesReferencia: mesReferenciaAtual() })
+    else if (card.vendedorId !== vendedorId) await db.update(funilMensal).set({ vendedorId }).where(eq(funilMensal.id, card.id))
+  }
+  await registrarAuditoria({ tabela: 'clientes', registroId: clienteId, acao: 'transferir_carteira', alteradoPor: autorId, campo: 'vendedor_atual_id', valorAnterior: deQuem, valorNovo: `${vendedorId ?? 'sem dono'} (adotado no cadastro SAP — era prospect/sem dono/vendedor desativado)` })
+}
+
 // Cria (ou liga) o cliente no CRM com o código do SAP.
 async function clienteNoCrm(l: Linha, d: DadosCadastro, cardCode: string, autorId: number): Promise<number> {
   const campos = camposCliente(d)
@@ -292,6 +316,11 @@ async function clienteNoCrm(l: Linha, d: DadosCadastro, cardCode: string, autorI
     const codigo = alvo.codigo.startsWith('M') || alvo.codigo.startsWith('P') ? { codigo: cardCode } : alvo.codigo === cardCode ? {} : { codigoAntigo: alvo.codigoAntigo ?? alvo.codigo, codigo: cardCode }
     // Cliente "sem cadastro" da cotação (PROV-…): agora entra na carteira.
     const eraProvisorio = alvo.codigo.startsWith('PROV-')
+    if (!eraProvisorio && alvo.vendedorAtualId !== l.vendedorId && l.vendedorId && (await adotavel(alvo))) {
+      const antes = alvo.vendedorAtualId
+      await adotarParaCarteira(alvo.id, l.vendedorId, autorId, antes != null ? String(antes) : null)
+      alvo = { ...alvo, vendedorAtualId: l.vendedorId, emProspeccao: false }
+    }
     await db.update(clientes).set({ ...campos, ...codigo, ...(eraProvisorio ? { emProspeccao: false, vendedorAtualId: alvo.vendedorAtualId ?? l.vendedorId } : {}), updatedAt: agoraSqlite() }).where(eq(clientes.id, alvo.id))
     const dono = alvo.vendedorAtualId ?? l.vendedorId
     if (eraProvisorio && dono) {
@@ -526,8 +555,9 @@ export const cadastrosClientesRouter = router({
     if (input.pessoa === 'fisica' && !cpfValido(doc)) throw new TRPCError({ code: 'BAD_REQUEST', message: 'CPF inválido' })
     const noCrm = await db.query.clientes.findFirst({
       where: and(eq(clientes.empresaId, ctx.empresaId), input.pessoa === 'juridica' ? eq(clientes.cnpj, doc) : eq(clientes.cpf, doc), isNull(clientes.deletedAt)),
-      columns: { id: true, razaoSocial: true, codigo: true, vendedorAtualId: true },
+      columns: { id: true, razaoSocial: true, codigo: true, vendedorAtualId: true, emProspeccao: true },
     })
+    const crmAdotavel = noCrm ? await adotavel(noCrm) : false
     const vendedorCrm = noCrm?.vendedorAtualId ? (await nomesUsuarios([noCrm.vendedorAtualId])).get(noCrm.vendedorAtualId) ?? null : null
     const dadosParaSap = { pessoa: input.pessoa, cnpj: input.pessoa === 'juridica' ? doc : '', cpf: input.pessoa === 'fisica' ? doc : '' } as DadosCadastro
     // Cada consulta tem tempo máximo (João, 2026-12-08): sem isso, SAP ou
@@ -543,7 +573,7 @@ export const cadastrosClientesRouter = router({
     const noSap = noSapR === TEMPO_ESGOTADO ? null : noSapR
     const ieBase = ieR === TEMPO_ESGOTADO ? null : ieR
     const sapSemResposta = noSapR === TEMPO_ESGOTADO
-    return { receita, inscricaoEstadual: ieBase?.sugerida ?? null, inscricoesEstaduais: ieBase?.todas ?? null, noSap, sapSemResposta, noCrm: noCrm ? { ...noCrm, vendedor: vendedorCrm, ehSap: /^C\d{4,}$/i.test(noCrm.codigo) } : null }
+    return { receita, inscricaoEstadual: ieBase?.sugerida ?? null, inscricoesEstaduais: ieBase?.todas ?? null, noSap, sapSemResposta, noCrm: noCrm ? { ...noCrm, vendedor: vendedorCrm, ehSap: /^C\d{4,}$/i.test(noCrm.codigo), adotavel: crmAdotavel } : null }
   }),
 
   // Banco SAP de Cadastros (João, 2026-12-03): o CNPJ já foi cadastrado no
@@ -558,8 +588,23 @@ export const cadastrosClientesRouter = router({
     if (!noSap) throw new TRPCError({ code: 'NOT_FOUND', message: 'Não achei esse documento no SAP — pode cadastrar normalmente.' })
     if (noSap.tipo !== 'cliente') throw new TRPCError({ code: 'BAD_REQUEST', message: `${noSap.codigo} está como Lead no SAP. Fale com a Isa para transformar em cliente.` })
     if (!noSap.ativo) throw new TRPCError({ code: 'BAD_REQUEST', message: `${noSap.codigo} ainda está esperando aprovação do financeiro.` })
+    const dono = escolhido ?? (ctx.user.role === 'admin' && !ctx.user.superAdmin ? null : ctx.user.id)
+    // Já está no CRM como prospect / sem dono / de vendedor desativado: usa esse
+    // mesmo cadastro (põe o código do SAP e traz pra carteira) em vez de travar.
+    const existente = await db.query.clientes.findFirst({
+      where: and(eq(clientes.empresaId, ctx.empresaId), input.pessoa === 'juridica' ? eq(clientes.cnpj, doc) : eq(clientes.cpf, doc), isNull(clientes.deletedAt)),
+    })
+    if (existente && (await adotavel(existente))) {
+      try {
+        await ligarCodigoSap(existente.id, noSap.codigo, ctx.empresaId, ctx.user.id)
+        await adotarParaCarteira(existente.id, dono, ctx.user.id, existente.vendedorAtualId != null ? String(existente.vendedorAtualId) : null)
+        return { id: existente.id, codigo: limparCodigo(noSap.codigo) }
+      } catch (e) {
+        throw new TRPCError({ code: 'CONFLICT', message: e instanceof Error ? e.message : String(e) })
+      }
+    }
     try {
-      const r = await cadastrarClienteSap(noSap.codigo, ctx.empresaId, escolhido ?? (ctx.user.role === 'admin' && !ctx.user.superAdmin ? null : ctx.user.id), ctx.user.id)
+      const r = await cadastrarClienteSap(noSap.codigo, ctx.empresaId, dono, ctx.user.id)
       await registrarAuditoria({ tabela: 'clientes', registroId: r.id, acao: 'criar', alteradoPor: ctx.user.id, campo: 'origem', valorNovo: `Puxado do Banco SAP de Cadastros (${r.codigo})` })
       return r
     } catch (e) {
@@ -703,7 +748,7 @@ export const cadastrosClientesRouter = router({
     const noCrm = await db.query.clientes.findFirst({ where: and(eq(clientes.empresaId, l.empresaId), doc, isNull(clientes.deletedAt)) })
     if (noCrm && noCrm.id !== l.clienteId) {
       if (/^C\d{4,}$/i.test(noCrm.codigo) && noCrm.codigo !== l.cardCode) throw new TRPCError({ code: 'CONFLICT', message: `Esse cliente já existe no CRM com código do SAP: ${noCrm.razaoSocial} (${noCrm.codigo}).` })
-      if (noCrm.vendedorAtualId && noCrm.vendedorAtualId !== l.vendedorId) {
+      if (noCrm.vendedorAtualId && noCrm.vendedorAtualId !== l.vendedorId && !(await adotavel(noCrm))) {
         const dono = (await nomesUsuarios([noCrm.vendedorAtualId])).get(noCrm.vendedorAtualId)
         throw new TRPCError({ code: 'CONFLICT', message: `Esse cliente já está no CRM na carteira de ${dono ?? 'outro vendedor'} (${noCrm.razaoSocial}).` })
       }
