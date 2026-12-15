@@ -291,7 +291,7 @@ export const FERRAMENTAS_IA: Anthropic.Tool[] = [
   ...Object.entries(FERRAMENTAS).map(([name, f]) => ({ name, description: f.descricao, input_schema: esquema(f.entrada) })),
   {
     name: FORA_DO_ASSUNTO,
-    description: 'Use quando o pedido não tem nenhuma relação com trabalho (piada, jogo, fofoca, horóscopo, futebol, receita, conversa pessoal, tarefa de escola). Encerra a pergunta. Cumprimento, dúvida de produto, e-mail, conta ou texto de trabalho NÃO são fora do assunto.',
+    description: 'Use quando o pedido não tem nenhuma relação com trabalho (piada, jogo, fofoca, horóscopo, futebol, receita, conversa pessoal, tarefa de escola). Encerra a pergunta. Cumprimento, dúvida de produto, qualquer pergunta sobre ar comprimido, compressor, pneumática, tratamento de ar ou manutenção, e-mail, conta ou texto de trabalho NÃO são fora do assunto.',
     input_schema: { type: 'object', properties: {}, additionalProperties: false },
   },
 ]
