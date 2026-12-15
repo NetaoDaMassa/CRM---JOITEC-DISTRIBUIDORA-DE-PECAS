@@ -187,11 +187,18 @@ async function procurarNoSap(d: DadosCadastro): Promise<{ codigo: string; nome: 
 }
 // Documento → código do SAP achado na varredura dos endereços (cara: ~30 s).
 const achadosNosEnderecos = new Map<string, string>()
+const varrendo = new Set<string>()
+class BuscaDemorada extends Error {}
 async function varrerEnderecosSap(d: DadosCadastro, ms: number) {
   const doc = so(d.pessoa === 'juridica' ? d.cnpj : d.cpf)
-  const r = await noMaximo(procurarNosEnderecosSap(d).catch(() => null), ms)
-  if (!r || r === TEMPO_ESGOTADO) return null
-  achadosNosEnderecos.set(doc, r.codigo)
+  // Continua por trás se passar do tempo da tela: guarda o achado pro próximo clique.
+  const busca = procurarNosEnderecosSap(d)
+    .then((r) => { if (r) achadosNosEnderecos.set(doc, r.codigo); return r })
+    .catch(() => null)
+    .finally(() => varrendo.delete(doc))
+  varrendo.add(doc)
+  const r = await noMaximo(busca, ms)
+  if (r === TEMPO_ESGOTADO) throw new BuscaDemorada('O SAP já tem esse CNPJ num cadastro antigo e estou procurando qual é (demora uns 30 segundos). Clique de novo daqui a 1 minuto.')
   return r
 }
 
@@ -599,7 +606,13 @@ export const cadastrosClientesRouter = router({
     if (input.pessoa === 'juridica' ? !cnpjValido(doc) : !cpfValido(doc)) throw new TRPCError({ code: 'BAD_REQUEST', message: input.pessoa === 'juridica' ? 'CNPJ inválido' : 'CPF inválido' })
     if (!sapConfigurado()) throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'SAP não configurado' })
     const dPuxar = { pessoa: input.pessoa, cnpj: input.pessoa === 'juridica' ? doc : '', cpf: input.pessoa === 'fisica' ? doc : '' } as DadosCadastro
-    const noSap = (await procurarNoSap(dPuxar)) ?? (await varrerEnderecosSap(dPuxar, 45_000))
+    let noSap = await procurarNoSap(dPuxar)
+    if (!noSap) {
+      try { noSap = await varrerEnderecosSap(dPuxar, 45_000) } catch (b) {
+        if (b instanceof BuscaDemorada) throw new TRPCError({ code: 'TIMEOUT', message: b.message })
+        throw b
+      }
+    }
     if (!noSap) throw new TRPCError({ code: 'NOT_FOUND', message: 'Não achei esse documento no SAP — pode cadastrar normalmente.' })
     if (noSap.tipo !== 'cliente') throw new TRPCError({ code: 'BAD_REQUEST', message: `${noSap.codigo} está como Lead no SAP. Fale com a Isa para transformar em cliente.` })
     if (!noSap.ativo) throw new TRPCError({ code: 'BAD_REQUEST', message: `${noSap.codigo} ainda está esperando aprovação do financeiro.` })
@@ -806,7 +819,13 @@ export const cadastrosClientesRouter = router({
       break
     } catch (e) {
       if (e instanceof TRPCError) throw e
-      if (volta === 0 && !cardCode && /(CNPJ|CPF)[^']*already exists/i.test(erroSap(e)) && (await varrerEnderecosSap(d, 40_000))) continue
+      if (volta === 0 && !cardCode && /(CNPJ|CPF)[^']*already exists/i.test(erroSap(e))) {
+        try {
+          if (await varrerEnderecosSap(d, 35_000)) continue
+        } catch (b) {
+          if (b instanceof BuscaDemorada) throw new TRPCError({ code: 'TIMEOUT', message: b.message })
+        }
+      }
       // "This CNPJ already exists , 'C012818'": o código citado é o que o SAP
       // ia dar ao cliente novo, não o que já existe (confundiu a Yasmim, que
       // procurou o C012818 no Portal One — era outro cliente criado depois).
