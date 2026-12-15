@@ -68,6 +68,9 @@ async function subirFoto(file: File): Promise<Img> {
 export default function AbaDatas() {
   const { user } = useAuth()
   const superAdmin = !!(user as { superAdmin?: boolean } | null)?.superAdmin
+  // Programar é função do marketing e do RH também (João, 2026-12-15): quem
+  // abre esta tela programa. Colaboradores (nascimento com ano) só a direção.
+  const programa = true
   const hoje = hojeBR()
   // O calendário nasceu pra 2027: em dezembro de 2026 já abre em janeiro.
   const [mes, setMes] = useState(() => (hoje < '2027-01-01' ? '2027-01' : hoje.slice(0, 7)))
@@ -116,7 +119,7 @@ export default function AbaDatas() {
 
       {visao === 'pessoas' ? <Pessoas /> : (
         <>
-          {superAdmin && anotadasAno > 0 && (
+          {programa && anotadasAno > 0 && (
             <p className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-dark-100">
               <b>{anotadasAno} datas anotadas em {ano}</b> esperando você programar. Só você vê as anotadas; a equipe só vê o que você programar.
             </p>
@@ -130,7 +133,7 @@ export default function AbaDatas() {
               const on = tipos.has(t)
               return <button key={t} aria-pressed={on} onClick={() => setTipos((s) => { const n = new Set(s); if (!n.delete(t)) n.add(t); return n })} className={`px-3 py-1.5 rounded-full text-sm border ${on ? 'bg-dark-100 text-dark-900 border-dark-100 font-semibold' : 'border-dark-600 text-dark-300 hover:text-dark-100'}`}>{TIPOS[t].icone} {TIPOS[t].nome}</button>
             })}
-            {superAdmin && <label className="ml-1 flex items-center gap-1.5 text-xs text-dark-400"><input type="checkbox" className="accent-gold-500" checked={verDesc} onChange={(e) => setVerDesc(e.target.checked)} /> mostrar as descartadas</label>}
+            {programa && <label className="ml-1 flex items-center gap-1.5 text-xs text-dark-400"><input type="checkbox" className="accent-gold-500" checked={verDesc} onChange={(e) => setVerDesc(e.target.checked)} /> mostrar as descartadas</label>}
           </div>
 
           {q.isLoading ? <p className="text-dark-400">Carregando…</p> : q.error ? <p className="text-red-400">{q.error.message}</p> : visao === 'demandas' ? <Demandas itens={itens} hoje={hoje} abrir={setAberta} /> : (
@@ -158,7 +161,7 @@ export default function AbaDatas() {
               <section className="rounded-2xl border border-dark-700 bg-dark-800 overflow-hidden">
                 <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-dark-700">
                   <h3 className="font-bold text-dark-100">Lista do mês ({doMes.length})</h3>
-                  {superAdmin && (
+                  {programa && (
                     <div className="flex flex-wrap gap-2">
                       {sel.size === 0 ? (
                         anotadasMes.length > 0 && <Button size="sm" variant="secondary" onClick={() => setSel(new Set(anotadasMes.map((d) => d.id)))}>Selecionar as {anotadasMes.length} anotadas</Button>
@@ -172,17 +175,17 @@ export default function AbaDatas() {
                     </div>
                   )}
                 </div>
-                {doMes.length === 0 && <p className="px-4 py-6 text-sm text-dark-400">Nenhuma data neste mês{tipos.size ? ' com esse filtro' : superAdmin ? '' : ' programada ainda'}.</p>}
-                {doMes.map((d) => <Linha key={d.id} d={d} hoje={hoje} abrir={() => setAberta(d.id)} marcado={superAdmin ? sel.has(d.id) : undefined} alternar={() => alternar(d.id)} />)}
+                {doMes.length === 0 && <p className="px-4 py-6 text-sm text-dark-400">Nenhuma data neste mês{tipos.size ? ' com esse filtro' : programa ? '' : ' programada ainda'}.</p>}
+                {doMes.map((d) => <Linha key={d.id} d={d} hoje={hoje} abrir={() => setAberta(d.id)} marcado={programa ? sel.has(d.id) : undefined} alternar={() => alternar(d.id)} />)}
               </section>
             </>
           )}
         </>
       )}
 
-      {item && <DataModal key={item.id} d={item} hoje={hoje} superAdmin={superAdmin} onClose={() => setAberta(null)} programar={() => setProgramando([item.id])} />}
+      {item && <DataModal key={item.id} d={item} hoje={hoje} programa={programa} onClose={() => setAberta(null)} programar={() => setProgramando([item.id])} />}
       {programando && <ProgramarModal ids={programando} itens={todos} onClose={() => setProgramando(null)} feito={() => { setProgramando(null); setSel(new Set()) }} />}
-      {nova && <NovaModal mes={mes} superAdmin={superAdmin} onClose={() => setNova(false)} />}
+      {nova && <NovaModal mes={mes} programa={programa} onClose={() => setNova(false)} />}
       {fotos && <FotosModal itens={todos.filter((d) => d.situacao !== 'descartada')} onClose={() => setFotos(false)} />}
     </div>
   )
@@ -305,7 +308,7 @@ function Demandas({ itens, hoje, abrir }: { itens: Item[]; hoje: string; abrir: 
   )
 }
 
-function DataModal({ d, hoje, superAdmin, onClose, programar }: { d: Item; hoje: string; superAdmin: boolean; onClose: () => void; programar: () => void }) {
+function DataModal({ d, hoje, programa, onClose, programar }: { d: Item; hoje: string; programa: boolean; onClose: () => void; programar: () => void }) {
   const utils = trpc.useUtils()
   const op = trpc.calendarioMkt.opcoes.useQuery()
   const atualizar = () => utils.calendarioMkt.listar.invalidate()
@@ -335,12 +338,12 @@ function DataModal({ d, hoje, superAdmin, onClose, programar }: { d: Item; hoje:
     if (!Number.isInteger(ant) || ant < 2 || ant > 120) return toast.error('Escolha de 2 a 120 dias antes.')
     if (!f.recadoTitulo.trim()) return toast.error('Escreva o título do recado.')
     const mexeuDia = f.recadoData !== d.recadoData
-    salvar.mutate({ id: d.id, titulo: f.titulo, data: f.data, ...(mexeuDia ? { recadoData: f.recadoData } : {}), recadoTitulo: f.recadoTitulo, recadoTexto: f.recadoTexto, legenda: f.legenda, obs: f.obs, antecedencia: ant, responsavelId: f.responsavelId ? Number(f.responsavelId) : null, noCrm: f.noCrm, nosGrupos: f.nosGrupos, nasRedes: f.nasRedes, ...(superAdmin ? { alvo: f.alvo } : {}) }, { onSuccess: () => { toast.success('Salvo'); onClose() } })
+    salvar.mutate({ id: d.id, titulo: f.titulo, data: f.data, ...(mexeuDia ? { recadoData: f.recadoData } : {}), recadoTitulo: f.recadoTitulo, recadoTexto: f.recadoTexto, legenda: f.legenda, obs: f.obs, antecedencia: ant, responsavelId: f.responsavelId ? Number(f.responsavelId) : null, noCrm: f.noCrm, nosGrupos: f.nosGrupos, nasRedes: f.nasRedes, ...(programa ? { alvo: f.alvo } : {}) }, { onSuccess: () => { toast.success('Salvo'); onClose() } })
   }
   const alvoIds = f.alvo.tipo === 'empresas' ? f.alvo.ids : []
   const canal = (nome: string, k: 'noCrm' | 'nosGrupos' | 'nasRedes', dica: string) => (
-    <label className={`flex items-start gap-2 rounded-xl border-2 p-3 ${f[k] ? 'border-gold-500 bg-gold-500/10' : 'border-dark-600'} ${superAdmin && !saiu ? 'cursor-pointer' : ''}`}>
-      <input type="checkbox" className="accent-gold-500 mt-1" checked={f[k]} disabled={!superAdmin || saiu} onChange={(e) => setF({ ...f, [k]: e.target.checked })} />
+    <label className={`flex items-start gap-2 rounded-xl border-2 p-3 ${f[k] ? 'border-gold-500 bg-gold-500/10' : 'border-dark-600'} ${programa && !saiu ? 'cursor-pointer' : ''}`}>
+      <input type="checkbox" className="accent-gold-500 mt-1" checked={f[k]} disabled={!programa || saiu} onChange={(e) => setF({ ...f, [k]: e.target.checked })} />
       <span><b className="block text-sm text-dark-100">{nome}</b><span className="text-xs text-dark-400">{dica}</span></span>
     </label>
   )
@@ -359,7 +362,7 @@ function DataModal({ d, hoje, superAdmin, onClose, programar }: { d: Item; hoje:
           {(d.cargo || d.empresa || d.publico) && <span>· {[d.cargo, d.empresa, d.publico].filter(Boolean).join(' · ')}</span>}
         </div>
         {d.recadoData !== d.data && <p className="text-xs text-dark-400">Cai em dia sem expediente: o recado no CRM aparece {diaSem(d.recadoData)}, {br(d.recadoData)}.</p>}
-        {d.situacao === 'anotada' && superAdmin && (
+        {d.situacao === 'anotada' && programa && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-amber-500/10 border border-amber-500/40 px-4 py-3">
             <span className="text-sm text-dark-100">Anotada: só você está vendo. Não sai nada até programar.</span>
             <div className="flex gap-2"><Button size="sm" onClick={programar}>Programar</Button><Button size="sm" variant="ghost" onClick={() => voltar.mutate({ ids: [d.id], situacao: 'descartada' })}>Não vamos fazer</Button></div>
@@ -403,7 +406,7 @@ function DataModal({ d, hoje, superAdmin, onClose, programar }: { d: Item; hoje:
             {canal('Grupos do WhatsApp', 'nosGrupos', 'A equipe posta e marca aqui.')}
             {canal('Redes sociais', 'nasRedes', 'A equipe posta e marca aqui.')}
           </div>
-          {superAdmin && f.noCrm && !saiu && (
+          {programa && f.noCrm && !saiu && (
             <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
               <span className="text-dark-300">Quem vê no CRM:</span>
               <button type="button" onClick={() => setF({ ...f, alvo: { tipo: 'todas' } })} className={`px-3 py-1 rounded-full border ${f.alvo.tipo === 'todas' ? 'bg-dark-100 text-dark-900 border-dark-100' : 'border-dark-600 text-dark-300'}`}>Todos</button>
@@ -438,17 +441,17 @@ function DataModal({ d, hoje, superAdmin, onClose, programar }: { d: Item; hoje:
         )}
 
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          {superAdmin && <Select label="Responsável" value={f.responsavelId} onChange={(e) => setF({ ...f, responsavelId: e.target.value })} options={[{ value: '', label: 'Ninguém ainda' }, ...(op.data?.equipe ?? []).map((u) => ({ value: u.id, label: u.name }))]} />}
+          {programa && <Select label="Responsável" value={f.responsavelId} onChange={(e) => setF({ ...f, responsavelId: e.target.value })} options={[{ value: '', label: 'Ninguém ainda' }, ...(op.data?.equipe ?? []).map((u) => ({ value: u.id, label: u.name }))]} />}
           <Input label="Começar quantos dias antes" type="number" min={2} max={120} value={f.antecedencia} onChange={(e) => setF({ ...f, antecedencia: e.target.value })} />
-          {superAdmin && !saiu && <Input label="Recado aparece no dia" type="date" value={f.recadoData} onChange={(e) => e.target.value && setF({ ...f, recadoData: e.target.value })} />}
-          {superAdmin && !d.colaboradorId && !saiu && <Input label="Data" type="date" value={f.data} onChange={(e) => e.target.value && setF({ ...f, data: e.target.value })} />}
+          {programa && !saiu && <Input label="Recado aparece no dia" type="date" value={f.recadoData} onChange={(e) => e.target.value && setF({ ...f, recadoData: e.target.value })} />}
+          {programa && !d.colaboradorId && !saiu && <Input label="Data" type="date" value={f.data} onChange={(e) => e.target.value && setF({ ...f, data: e.target.value })} />}
         </div>
-        {superAdmin && !d.colaboradorId && <Input label="Nome da data" value={f.titulo} maxLength={120} onChange={(e) => setF({ ...f, titulo: e.target.value })} />}
-        {d.colaboradorId && superAdmin && <p className="text-xs text-dark-400">A data vem do cadastro da pessoa. Para corrigir, use a aba Colaboradores.</p>}
+        {programa && !d.colaboradorId && <Input label="Nome da data" value={f.titulo} maxLength={120} onChange={(e) => setF({ ...f, titulo: e.target.value })} />}
+        {d.colaboradorId && <p className="text-xs text-dark-400">A data vem do cadastro da pessoa. Para corrigir, fale com a direção (aba Colaboradores).</p>}
         <Textarea label="Observação" rows={2} value={f.obs} onChange={(e) => setF({ ...f, obs: e.target.value })} />
 
         <div className="flex flex-wrap justify-between gap-2 border-t border-dark-700 pt-4">
-          <div>{superAdmin && !saiu && d.situacao !== 'anotada' && <Button variant="ghost" size="sm" onClick={() => voltar.mutate({ ids: [d.id], situacao: 'anotada' })}>Voltar para anotada</Button>}</div>
+          <div>{programa && !saiu && d.situacao !== 'anotada' && <Button variant="ghost" size="sm" onClick={() => voltar.mutate({ ids: [d.id], situacao: 'anotada' })}>Voltar para anotada</Button>}</div>
           <div className="flex gap-2"><Button variant="ghost" onClick={onClose}>Fechar</Button><Button loading={salvar.isPending} onClick={gravar}>Salvar</Button></div>
         </div>
       </div>
@@ -484,10 +487,10 @@ function ProgramarModal({ ids, itens, onClose, feito }: { ids: number[]; itens: 
   )
 }
 
-function NovaModal({ mes, superAdmin, onClose }: { mes: string; superAdmin: boolean; onClose: () => void }) {
+function NovaModal({ mes, programa, onClose }: { mes: string; programa: boolean; onClose: () => void }) {
   const utils = trpc.useUtils()
   const [f, setF] = useState({ titulo: '', data: `${mes}-01`, tipo: 'outra', obs: '' })
-  const mut = trpc.calendarioMkt.criar.useMutation({ onSuccess: () => { utils.calendarioMkt.listar.invalidate(); toast.success(superAdmin ? 'Data anotada' : 'Sugestão enviada. Ela aparece aqui quando a direção programar.'); onClose() }, onError: (e) => toast.error(e.message) })
+  const mut = trpc.calendarioMkt.criar.useMutation({ onSuccess: () => { utils.calendarioMkt.listar.invalidate(); toast.success(programa ? 'Data anotada' : 'Sugestão enviada. Ela aparece aqui quando a direção programar.'); onClose() }, onError: (e) => toast.error(e.message) })
   return (
     <Modal open onClose={onClose} title="Nova data" size="md">
       <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); mut.mutate({ ...f, tipo: f.tipo as 'outra' }) }}>

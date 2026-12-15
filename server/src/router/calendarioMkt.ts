@@ -23,20 +23,23 @@ const alvo = z.union([z.object({ tipo: z.literal('todas') }), z.object({ tipo: z
 async function nomeDe(id: number) {
   return (await db.query.users.findFirst({ where: eq(users.id, id), columns: { name: true } }))?.name ?? ''
 }
-async function dataComAcesso(user: { superAdmin?: boolean | null }, id: number) {
+// Programar as datas é função do marketing e do RH (João, 2026-12-15): quem
+// tem acesso às Datas do ano vê e mexe em todas, como a direção. Só a lista
+// de colaboradores (nascimento com ano) continua só da direção.
+async function dataComAcesso(_user: { superAdmin?: boolean | null }, id: number) {
   const d = await db.query.mktDatas.findFirst({ where: eq(mktDatas.id, id) })
-  if (!d || (!user.superAdmin && d.situacao !== 'programada')) throw new TRPCError({ code: 'NOT_FOUND', message: 'Data não encontrada.' })
+  if (!d) throw new TRPCError({ code: 'NOT_FOUND', message: 'Data não encontrada.' })
   return d
 }
 const lerImgs = (s: string): { path: string; nome: string }[] => { try { return JSON.parse(s) } catch { return [] } }
 
 export const calendarioMktRouter = router({
-  listar: proc.input(z.object({ ano: z.number().int().min(2026).max(2040) })).query(async ({ ctx, input }) => {
+  listar: proc.input(z.object({ ano: z.number().int().min(2026).max(2040) })).query(async ({ input }) => {
     await garantirAno(input.ano)
     const rows = await db.select({ d: mktDatas, colab: mktColaboradores, resp: users.name }).from(mktDatas)
       .leftJoin(mktColaboradores, eq(mktColaboradores.id, mktDatas.colaboradorId))
       .leftJoin(users, eq(users.id, mktDatas.responsavelId))
-      .where(and(gte(mktDatas.data, `${input.ano}-01-01`), lte(mktDatas.data, `${input.ano}-12-31`), or(isNull(mktDatas.colaboradorId), eq(mktColaboradores.ativo, true)), ctx.user.superAdmin ? undefined : eq(mktDatas.situacao, 'programada')))
+      .where(and(gte(mktDatas.data, `${input.ano}-01-01`), lte(mktDatas.data, `${input.ano}-12-31`), or(isNull(mktDatas.colaboradorId), eq(mktColaboradores.ativo, true))))
       .orderBy(asc(mktDatas.data), asc(mktDatas.id))
     const hoje = hojeBrString()
     return {
@@ -53,17 +56,17 @@ export const calendarioMktRouter = router({
     return { equipe, empresas: await db.select({ id: empresas.id, nome: empresas.nome }).from(empresas).orderBy(asc(empresas.nome)) }
   }),
 
-  // João manda pra equipe (uma ou várias de uma vez).
-  programar: superAdminProcedure.input(z.object({ ids: z.array(z.number()).min(1).max(400), responsavelId: z.number().nullable(), antecedencia: z.number().int().min(2).max(120).optional(), noCrm: z.boolean().optional(), nosGrupos: z.boolean().optional(), nasRedes: z.boolean().optional() })).mutation(async ({ ctx, input }) => {
+  // Direção, marketing ou RH programam (uma ou várias de uma vez).
+  programar: proc.input(z.object({ ids: z.array(z.number()).min(1).max(400), responsavelId: z.number().nullable(), antecedencia: z.number().int().min(2).max(120).optional(), noCrm: z.boolean().optional(), nosGrupos: z.boolean().optional(), nasRedes: z.boolean().optional() })).mutation(async ({ ctx, input }) => {
     const { ids, ...resto } = input
     await db.update(mktDatas).set({ ...resto, situacao: 'programada', avisos: '' }).where(and(inArray(mktDatas.id, ids), isNull(mktDatas.recadoId)))
     if (input.responsavelId && input.responsavelId !== ctx.user.id) await db.insert(notifications).values({ vendedorId: input.responsavelId, type: 'marketing_data', title: '📅 Datas novas pra você', message: ids.length === 1 ? 'Uma data nova foi programada no calendário do marketing.' : `${ids.length} datas novas foram programadas no calendário do marketing.` })
     return { ok: true }
   }),
-  voltar: superAdminProcedure.input(z.object({ ids: z.array(z.number()).max(400), situacao: z.enum(['anotada', 'descartada']) })).mutation(async ({ input }) => { await apagarVarias(input.ids, input.situacao); return { ok: true } }),
+  voltar: proc.input(z.object({ ids: z.array(z.number()).max(400), situacao: z.enum(['anotada', 'descartada']) })).mutation(async ({ input }) => { await apagarVarias(input.ids, input.situacao); return { ok: true } }),
 
   criar: proc.input(z.object({ titulo: z.string().trim().min(2).max(120), data: dataStr, tipo: z.enum(['comemorativa', 'funcao', 'outra']), publico: z.string().max(200).optional(), obs: z.string().max(1000).optional() })).mutation(async ({ input }) => {
-    // Sempre nasce anotada: quem programa é a direção.
+    // Sempre nasce anotada; depois alguém programa.
     const [n] = await db.insert(mktDatas).values({ ...input, recadoData: diaDoRecado(input.tipo, input.data), antecedencia: 15, recadoTitulo: input.titulo }).returning({ id: mktDatas.id })
     return n
   }),
@@ -76,11 +79,9 @@ export const calendarioMktRouter = router({
     const d = await dataComAcesso(ctx.user, input.id)
     const { id, imagens, alvo: a, ...r } = input
     if (d.colaboradorId) { delete r.data; delete r.titulo }
-    // Quem recebe, onde sai e quando: decisão da direção.
-    if (!ctx.user.superAdmin) { delete r.data; delete r.recadoData; delete r.titulo; delete r.noCrm; delete r.nosGrupos; delete r.nasRedes; delete r.responsavelId }
     const set: Partial<typeof mktDatas.$inferInsert> = { ...r }
     if (r.data && r.data !== d.data && (!r.recadoData || r.recadoData === d.recadoData)) set.recadoData = diaDoRecado(d.tipo, r.data)
-    if (a && ctx.user.superAdmin) set.alvo = JSON.stringify(a)
+    if (a) set.alvo = JSON.stringify(a)
     if (imagens) {
       set.imagens = JSON.stringify(imagens)
       // Subiu a foto = arte pronta; tirou todas = volta a faltar.
