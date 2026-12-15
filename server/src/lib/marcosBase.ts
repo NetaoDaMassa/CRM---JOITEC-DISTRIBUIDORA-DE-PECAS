@@ -101,21 +101,29 @@ export async function lerFonte(fonteId: number): Promise<void> {
   }
 }
 
-// O que ficou "lendo"/"pendente" quando o servidor reiniciou volta para a fila.
-let retomado = false
+// O que ficou "lendo"/"pendente" (servidor reiniciou, ou entrou por script)
+// é lido aqui, um por vez. Chamado ao abrir a tela e na subida do servidor.
+let naFila = false
 export async function retomarLeituras() {
-  if (retomado) return
-  retomado = true
-  const presas = await db.select({ id: marcosFontes.id }).from(marcosFontes).where(and(eq(marcosFontes.tipo, 'arquivo'), inArray(marcosFontes.situacao, ['pendente', 'lendo'])))
-  void (async () => {
-    for (const p of presas) await lerFonte(p.id)
-  })()
+  if (naFila) return
+  naFila = true
+  try {
+    for (;;) {
+      const [p] = await db.select({ id: marcosFontes.id }).from(marcosFontes).where(and(eq(marcosFontes.tipo, 'arquivo'), inArray(marcosFontes.situacao, ['pendente', 'lendo']))).orderBy(asc(marcosFontes.id)).limit(1)
+      if (!p || lendo.has(p.id)) break
+      await lerFonte(p.id)
+      const [d] = await db.select({ situacao: marcosFontes.situacao }).from(marcosFontes).where(eq(marcosFontes.id, p.id))
+      if (d && (d.situacao === 'pendente' || d.situacao === 'lendo')) break
+    }
+  } finally {
+    naFila = false
+  }
 }
 
 // ---- Tela (só direção) ----
 
 export async function listarBase() {
-  await retomarLeituras()
+  void retomarLeituras()
   const fontes = await db
     .select({ id: marcosFontes.id, tipo: marcosFontes.tipo, titulo: marcosFontes.titulo, texto: marcosFontes.texto, situacao: marcosFontes.situacao, paginas: marcosFontes.paginas, erro: marcosFontes.erro, empresa: empresas.nome, empresaId: marcosFontes.empresaId, atualizadoEm: marcosFontes.atualizadoEm, arquivoId: marcosFontes.arquivoId })
     .from(marcosFontes)

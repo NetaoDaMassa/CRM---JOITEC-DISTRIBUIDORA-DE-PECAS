@@ -1219,6 +1219,10 @@ async function start() {
       .then((es) => iniciarCapturasAtivas(es.map((e) => e.id)))
       .catch((err) => console.error('[wa-captura] falha ao iniciar no boot:', err))
     iniciarListener().catch((err) => console.error('[goto] falha ao iniciar listener no boot:', err))
+    // Marcos: lê os catálogos que ficaram na fila (reinício ou script).
+    const lerBaseMarcos = () => import('./lib/marcosBase.js').then((m) => m.retomarLeituras()).catch((err) => console.error('[marcos-base] fila:', err))
+    setTimeout(lerBaseMarcos, 60_000)
+    setInterval(lerBaseMarcos, 5 * 60_000)
   })
 }
 
