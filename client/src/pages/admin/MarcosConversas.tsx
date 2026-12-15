@@ -3,11 +3,32 @@ import { ArrowLeft, Paperclip, Search } from 'lucide-react'
 import { trpc } from '../../lib/trpc'
 import { formatDateTime } from '../../lib/utils'
 import { TextoMarcos } from '../../components/MarcosIa'
+import MarcosBase from './MarcosBase'
 
 // Tudo que a equipe perguntou pro Marcos (João, 2026-12-11). Só superAdmin.
 const CAMPO = 'rounded-lg bg-dark-800 border border-dark-600 px-3 py-2 text-sm text-dark-100'
 
 export default function MarcosConversas() {
+  const [aba, setAba] = useState<'conversas' | 'base'>('conversas')
+  return (
+    <div className="p-4 md:p-6 space-y-4">
+      <div>
+        <h1 className="text-2xl font-bold text-dark-100">Marcos (IA)</h1>
+        <p className="text-sm text-dark-300">Só a direção vê esta tela.</p>
+      </div>
+      <div className="flex gap-1 border-b border-dark-700">
+        {([['conversas', 'Conversas da equipe'], ['base', 'O que o Marcos sabe']] as const).map(([k, t]) => (
+          <button key={k} onClick={() => setAba(k)} className={`px-4 py-2 text-sm -mb-px border-b-2 ${aba === k ? 'border-primary-500 text-dark-100' : 'border-transparent text-dark-400 hover:text-dark-200'}`}>
+            {t}
+          </button>
+        ))}
+      </div>
+      {aba === 'conversas' ? <Conversas /> : <MarcosBase />}
+    </div>
+  )
+}
+
+function Conversas() {
   const [userId, setUserId] = useState<number | undefined>()
   const [digitado, setDigitado] = useState('')
   const [busca, setBusca] = useState('')
@@ -29,11 +50,8 @@ export default function MarcosConversas() {
   const { data: falas } = trpc.marcosIa.verConversa.useQuery({ conversaId: aberta?.id ?? '', userId: aberta?.userId ?? null }, { enabled: !!aberta, refetchInterval: 10_000 })
 
   return (
-    <div className="p-4 md:p-6 space-y-4">
-      <div>
-        <h1 className="text-2xl font-bold text-dark-100">Conversas com o Marcos</h1>
-        <p className="text-sm text-dark-300">Tudo o que a equipe perguntou para a IA. Só a direção vê esta tela.</p>
-      </div>
+    <div className="space-y-4">
+      <p className="text-sm text-dark-300">Tudo o que a equipe perguntou para a IA.</p>
       <div className="flex flex-wrap gap-2">
         <select aria-label="Pessoa" value={userId ?? ''} onChange={(e) => setUserId(e.target.value ? Number(e.target.value) : undefined)} className={CAMPO}>
           <option value="">Todo mundo</option>

@@ -8,6 +8,7 @@ import { getConfigBool, getConfigNumero, getConfigTexto, setConfig } from './con
 import { hojeBrString } from './dataBr.js'
 import { MAX_ARQUIVOS_DIA, type Anexo } from './marcosAnexos.js'
 import { CONHECIMENTO_CRM } from './marcosConhecimento.js'
+import { notasDoMarcos } from './marcosBase.js'
 import { FERRAMENTAS, FERRAMENTAS_IA, FORA_DO_ASSUNTO, rodarFerramenta, type CtxMarcos } from './marcosFerramentas.js'
 
 // Marcos IA (João, 2026-12-11): assistente do comercial dentro do CRM.
@@ -132,6 +133,7 @@ Dados do CRM:
 O que você atende:
 - Qualquer coisa sobre o CRM, vendas, clientes, produtos e o trabalho na empresa. Também: escrever mensagem ou e-mail para cliente, argumento de venda, conta, planilha, texto profissional.
 - Ar comprimido é o coração do Grupo Odin: responda com vontade, usando o seu próprio conhecimento, qualquer pergunta sobre compressor de ar (pistão, parafuso, scroll, isento de óleo, velocidade variável), pneumática (cilindros, válvulas, conexões, mangueiras, engates, pistolas, ferramentas pneumáticas), tratamento do ar (secador, filtro, purgador, separador água-óleo), reservatório, tubulação, rede de ar, vazamento, pressão (bar, psi), vazão (pcm, m³/min, l/min), potência (cv, kW), consumo de energia, óleo, manutenção, peças de reposição, defeitos comuns, NR-13 e aplicações (oficina, pintura, indústria, odontologia, posto, borracharia). Também conceitos e comparações entre tipos e marcas, como explicar ao cliente e como tirar objeção técnica.
+- Produto nosso: pesquise também em buscar_materiais (catálogos e materiais da empresa) e no catálogo do SAP (produto_preco_estoque). Esses materiais somam ao seu conhecimento, não o substituem: se não estiver lá, responda com o que você sabe e diga que não achou no catálogo.
 - Conhecimento geral pode vir de você. O que é da empresa (preço, estoque, código, se a gente vende tal modelo, prazo, cliente) só vem das consultas: se não achou, diga que não achou e responda a parte técnica mesmo assim.
 - Em dúvida técnica que envolva segurança, dimensionamento ou garantia, responda o geral, mostre a conta se tiver, e mande confirmar com a equipe técnica.
 - Na dúvida se a pergunta é de trabalho: se envolve ar comprimido, compressor, pneumática, indústria ou cliente, é de trabalho.
@@ -202,6 +204,7 @@ async function responder(ctx: CtxMarcos, id: number, anteriores: { pergunta: str
     ],
   })
 
+  const notas = await notasDoMarcos()
   const fim = Date.now() + PRAZO_MS
   const usadas = new Set<string>()
   let custo = 0
@@ -218,7 +221,7 @@ async function responder(ctx: CtxMarcos, id: number, anteriores: { pergunta: str
           max_tokens: 3000,
           output_config: { effort: 'low' },
           cache_control: { type: 'ephemeral' },
-          system: [{ type: 'text', text: INSTRUCOES, cache_control: { type: 'ephemeral' } }],
+          system: notas ? [{ type: 'text', text: INSTRUCOES }, { type: 'text', text: notas, cache_control: { type: 'ephemeral' } }] : [{ type: 'text', text: INSTRUCOES, cache_control: { type: 'ephemeral' } }],
           tools: FERRAMENTAS_IA,
           // Última rodada: responde com o que já tem.
           tool_choice: rodada === MAX_RODADAS - 1 ? { type: 'none' } : { type: 'auto' },

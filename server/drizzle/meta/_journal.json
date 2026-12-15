@@ -1569,6 +1569,13 @@
       "when": 1797070240000,
       "tag": "0223_beemotik_resumos_dia",
       "breakpoints": true
+    },
+    {
+      "idx": 224,
+      "version": "6",
+      "when": 1797080240000,
+      "tag": "0224_marcos_conhecimento",
+      "breakpoints": true
     }
   ]
 }

@@ -7032,3 +7032,37 @@ export const observacaoEdicoesRelations = relations(observacaoEdicoes, ({ one })
   observacao: one(observacoes, { fields: [observacaoEdicoes.observacaoId], references: [observacoes.id] }),
   editadoPor: one(users, { fields: [observacaoEdicoes.editadoPorId], references: [users.id] }),
 }))
+
+// 0224: base de conhecimento do Marcos (lib/marcosBase.ts). `tipo` arquivo =
+// um PDF de Arquivos/Mídia (texto por página em marcos_trechos, com busca
+// FTS5 em marcos_trechos_fts, criada só na migração); nota = texto livre da
+// direção que vai inteiro nas instruções do Marcos.
+export const marcosFontes = sqliteTable(
+  'marcos_fontes',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    tipo: text('tipo', { enum: ['arquivo', 'nota'] }).notNull(),
+    arquivoId: integer('arquivo_id').references(() => marketingArquivos.id, { onDelete: 'cascade' }),
+    empresaId: integer('empresa_id').references(() => empresas.id, { onDelete: 'cascade' }),
+    titulo: text('titulo').notNull(),
+    texto: text('texto'),
+    situacao: text('situacao', { enum: ['pendente', 'lendo', 'pronto', 'sem_texto', 'erro'] }).notNull().default('pendente'),
+    paginas: integer('paginas').notNull().default(0),
+    erro: text('erro'),
+    criadoPor: integer('criado_por').references(() => users.id, { onDelete: 'set null' }),
+    criadoEm: text('criado_em').notNull().default(sql`(datetime('now'))`),
+    atualizadoEm: text('atualizado_em').notNull().default(sql`(datetime('now'))`),
+  },
+  (t) => ({ arquivoUq: uniqueIndex('uq_marcos_fontes_arquivo').on(t.arquivoId) })
+)
+
+export const marcosTrechos = sqliteTable(
+  'marcos_trechos',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    fonteId: integer('fonte_id').notNull().references(() => marcosFontes.id, { onDelete: 'cascade' }),
+    pagina: integer('pagina').notNull(),
+    texto: text('texto').notNull(),
+  },
+  (t) => ({ fonteIdx: index('idx_marcos_trechos_fonte').on(t.fonteId) })
+)
