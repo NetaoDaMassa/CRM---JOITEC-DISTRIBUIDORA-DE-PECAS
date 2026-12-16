@@ -1,6 +1,8 @@
 // Almoxarifado — ficha do item, pedido de mudança e relatórios (João,
 // 2026-12-14). Servidor: router/estoqueMov.ts.
 import { useMemo, useState } from 'react'
+import type { inferRouterOutputs } from '@trpc/server'
+import type { AppRouter } from '@server/router/index'
 import { ArrowRight, Check, Download, MapPin, X, ClipboardList, AlertTriangle } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { trpc } from '../../lib/trpc'
@@ -299,6 +301,87 @@ function csv(nome: string, linhas: (string | number | null | undefined)[][]) {
   URL.revokeObjectURL(a.href)
 }
 
+type RouterOutputs = inferRouterOutputs<AppRouter>
+type PrevisaoAlmox = NonNullable<RouterOutputs['estoqueMov']['relatorio']['previsao']>
+const NOME_PORTE: Record<string, string> = { grande: 'Grandes', medio: 'Médias', pequeno: 'Pequenas' }
+
+// Espaço livre e previsão (João, 2026-12-16): quanto ainda cabe nos
+// porta-pallets e se o que está sem lugar cabe no espaço vazio.
+function EspacoLivre({ p, hoje }: { p: PrevisaoAlmox; hoje: string }) {
+  const [verModelos, setVerModelos] = useState(false)
+  const caixa = (rot: string, v: string | number, sub: string | null, cor = 'text-dark-100') => (
+    <div key={rot} className="rounded-xl border border-dark-600 bg-dark-800 px-3 py-2">
+      <p className="text-[11px] text-dark-400">{rot}</p>
+      <p className={`text-xl font-bold ${cor}`}>{v}</p>
+      {sub && <p className="text-[11px] text-dark-500">{sub}</p>}
+    </div>
+  )
+  if (p.modo === 'pecas') {
+    return (
+      <section>
+        <h3 className="text-sm font-semibold text-dark-200 mb-1">Espaço livre e previsão</h3>
+        <p className="text-[11px] text-dark-400 mb-2">Previsão no ritmo de hoje: {num(p.mediaItensPorPallet)} item(ns) diferente(s) por palete usado. Nos porta-pallets que vêm do SAP (PP01…) cada posição conta como 1 lugar.</p>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {caixa('Vagas vazias', num(p.vagasVazias), null, 'text-green-400')}
+          {caixa('Lugares livres (paletes)', num(p.palletsLivres), null, 'text-green-400')}
+          {caixa('Itens que ainda cabem', `≈ ${num(p.cabemItens)}`, 'itens diferentes, no ritmo de hoje', 'text-gold-400')}
+          {caixa('Itens do SAP no porta-pallet', `${num(p.itensNoPortaPallet)} de ${num(p.itensSap)}`, p.guardadosEmParte ? `${p.guardadosEmParte} guardado(s) só em parte` : 'o resto fica nas prateleiras')}
+        </div>
+      </section>
+    )
+  }
+  const totSem = p.porPorte.reduce((s, x) => s + x.semLugar, 0)
+  const totCabe = p.porPorte.reduce((s, x) => s + x.cabem, 0)
+  return (
+    <section>
+      <h3 className="text-sm font-semibold text-dark-200 mb-1">Espaço livre e previsão</h3>
+      <p className="text-[11px] text-dark-400 mb-2">Grande ocupa a vaga inteira, média ocupa 1 palete, pequena divide o palete (conta o "cabem por palete" do Catálogo; sem número = 1). Uma grande a mais = 2 médias a menos.</p>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        {caixa('Vagas vazias', num(p.vagasVazias), `cabem até ${num(p.cabemGrandes)} máquinas grandes`, 'text-green-400')}
+        {caixa('Paletes livres', num(p.palletsLivres), `cabem até ${num(p.cabemMedias)} máquinas médias`, 'text-green-400')}
+        {caixa('Máquinas sem lugar', num(totSem), totSem ? `${num(totCabe)} cabem no espaço vazio` : null, totSem ? 'text-amber-400' : 'text-dark-400')}
+        {caixa('Não cabem', num(totSem - totCabe), totSem - totCabe ? 'mesmo usando todo o espaço vazio' : `sobram ${num(p.palletsSobrando)} palete(s) livre(s)`, totSem - totCabe ? 'text-red-400' : 'text-green-400')}
+      </div>
+      {totSem > 0 && (
+        <div className="mt-2 rounded-xl border border-dark-600">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-dark-700">
+            <p className="text-sm text-dark-200">
+              {p.porPorte.filter((x) => x.semLugar).map((x) => `${NOME_PORTE[x.porte]}: ${num(x.cabem)} de ${num(x.semLugar)} cabem`).join(' · ')}
+            </p>
+            <div className="flex items-center gap-3">
+              <button className="text-xs text-gold-400" onClick={() => setVerModelos(!verModelos)}>{verModelos ? 'Esconder modelos' : 'Ver por modelo'}</button>
+              <button className="text-xs text-gold-400 flex items-center gap-1" onClick={() => csv(`almoxarifado-previsao-${hoje}.csv`, [['Modelo', 'Tamanho', 'Sem lugar', 'Cabem', 'Não cabem'], ...p.porModelo.map((m) => [m.modelo, NOME_PORTE[m.porte] ?? m.porte, m.qtd, m.cabem, m.sobram])])}><Download size={12} />Excel</button>
+            </div>
+          </div>
+          {verModelos && (
+            <div className="max-h-80 overflow-y-auto">
+              <table className="w-full text-sm">
+                <thead className="sticky top-0 bg-dark-800"><tr className="text-[11px] text-dark-400 text-left"><th className="px-3 py-1.5">Modelo</th><th className="px-2">Tamanho</th><th className="px-2">Sem lugar</th><th className="px-2">Cabem</th><th className="px-2">Não cabem</th></tr></thead>
+                <tbody className="divide-y divide-dark-700">
+                  {p.porModelo.map((m) => (
+                    <tr key={m.porte + m.modelo} className="text-dark-200">
+                      <td className="px-3 py-1.5">{m.modelo}</td><td className="px-2 text-xs">{NOME_PORTE[m.porte] ?? m.porte}{m.porte === 'pequeno' && m.porPallet > 1 ? ` (${m.porPallet}/palete)` : ''}</td>
+                      <td className="px-2">{num(m.qtd)}</td><td className="px-2 text-green-400">{num(m.cabem)}</td><td className={`px-2 ${m.sobram ? 'text-red-400' : 'text-dark-500'}`}>{num(m.sobram)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="px-3 py-1.5 text-[11px] text-dark-500">Ordem da conta: primeiro as grandes (só elas precisam da vaga inteira), depois pequenas e médias, do modelo com mais máquinas para o com menos.</p>
+            </div>
+          )}
+        </div>
+      )}
+      {p.tamanhosDiferentes.length > 0 && (
+        <div className="mt-2 rounded-xl border border-amber-700/50 bg-amber-900/10 px-3 py-2">
+          <p className="text-sm font-medium text-amber-300 flex items-center gap-1.5"><AlertTriangle size={14} />{p.tamanhosDiferentes.length} modelo(s) cadastrado(s) com tamanhos diferentes</p>
+          <p className="text-[11px] text-dark-400 mb-1">O mesmo modelo deveria ter um tamanho só — isso muda quanto cabe. Corrija o tamanho na máquina (Máquinas em Estoque).</p>
+          <p className="text-xs text-dark-200">{p.tamanhosDiferentes.map((t) => `${t.modelo}: ${[t.pequeno && `${t.pequeno} pequena(s)`, t.medio && `${t.medio} média(s)`, t.grande && `${t.grande} grande(s)`].filter(Boolean).join(', ')}`).join(' · ')}</p>
+        </div>
+      )}
+    </section>
+  )
+}
+
 export function AbaRelatorios() {
   const hoje = hojeBr()
   const [de, setDe] = useState(hoje.slice(0, 8) + '01')
@@ -382,13 +465,15 @@ export function AbaRelatorios() {
             })()}
           </section>
 
+          {data.previsao && <EspacoLivre p={data.previsao} hoje={hoje} />}
+
           <div className="grid lg:grid-cols-2 gap-4">
             <section>
               <h3 className="text-sm font-semibold text-dark-200 mb-2">Ocupação por porta-pallet</h3>
               <div className="rounded-xl border border-dark-600 divide-y divide-dark-700">
                 {data.ocupacao.map((o) => (
                   <div key={o.id} className="px-3 py-2 text-sm">
-                    <div className="flex justify-between"><b className="text-dark-100">{o.codigo}</b><span className="text-dark-300">{o.pct}% · {num(o.paletesUsados)}/{o.paletes} paletes · {o.vagasVazias} vaga(s) vazia(s)</span></div>
+                    <div className="flex justify-between"><b className="text-dark-100">{o.codigo}</b><span className="text-dark-300">{o.pct}% · {num(o.paletesUsados)}/{o.paletes} paletes · {o.vagasVazias} vaga(s) vazia(s) · {o.palletsLivres} palete(s) livre(s)</span></div>
                     <div className="mt-1 h-1.5 rounded-full bg-dark-700"><div className={`h-1.5 rounded-full ${o.pct >= 90 ? 'bg-red-500' : o.pct >= 70 ? 'bg-amber-500' : 'bg-green-500'}`} style={{ width: `${Math.min(o.pct, 100)}%` }} /></div>
                   </div>
                 ))}

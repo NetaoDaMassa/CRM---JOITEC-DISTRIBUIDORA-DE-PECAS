@@ -14,8 +14,9 @@ import { router, adminProcedure } from './_base.js'
 import { db } from '../db/client.js'
 import { estoqueMaquinas, estoqueMovimentos, estoquePecas, estoquePedidosMudanca, estoquePortaPallets, estoqueVagas, sapEstoqueItens, users } from '../db/schema.js'
 import { agoraSqlite } from '../lib/dataBr.js'
-import { codigoLocal, definirVaga, etapaJaSaiu, mapaPorPallet, moverParteDaPeca, porPalletDe, retirarParteDaPeca, textoVaga, usoPallets } from '../lib/estoqueVagas.js'
+import { codigoLocal, definirVaga, etapaJaSaiu, mapaPorPallet, moverParteDaPeca, normModelo, porPalletDe, retirarParteDaPeca, textoVaga, usoPallets } from '../lib/estoqueVagas.js'
 import { assertEmpresaEstoque } from './estoque.js'
+import { ehPortaPalletSap } from '../lib/sapEnderecosEstoque.js'
 
 const criador = alias(users, 'criador')
 const executor = alias(users, 'executor')
@@ -28,6 +29,83 @@ function utcDoDiaBr(dia: string, somarDias = 0): string {
   return d.toISOString().slice(0, 19).replace('T', ' ')
 }
 const horasEntre = (a: string, b: string) => (new Date(b.replace(' ', 'T') + 'Z').getTime() - new Date(a.replace(' ', 'T') + 'Z').getTime()) / 3_600_000
+
+// ── Espaço livre e previsão (João, 2026-12-16) ─────────────────────────
+// Regras de encaixe (lib/estoqueVagas.ts): grande = vaga inteira vazia;
+// média = 1 pallet vazio; pequena = divide o pallet — na previsão conta
+// "cabem por pallet" do Catálogo (sem número = 1, a conta mais segura).
+type PrevisaoModelo = { modelo: string; porte: string; qtd: number; cabem: number; sobram: number; porPallet: number }
+type Previsao =
+  | { modo: 'pecas'; vagasVazias: number; palletsLivres: number; mediaItensPorPallet: number; cabemItens: number; itensSap: number; itensNoPortaPallet: number; guardadosEmParte: number }
+  | {
+      modo: 'maquinas'; vagasVazias: number; palletsLivres: number; cabemGrandes: number; cabemMedias: number
+      porPorte: { porte: string; semLugar: number; cabem: number; sobram: number }[]
+      porModelo: PrevisaoModelo[]
+      tamanhosDiferentes: { modelo: string; pequeno: number; medio: number; grande: number }[]
+      palletsSobrando: number
+    }
+
+const ORDEM_PORTE = ['grande', 'pequeno', 'medio'] as const
+
+export function previsaoMaquinas(
+  semLugar: { porte: string; modelo: string | null }[],
+  emEstoque: { porte: string; modelo: string | null }[],
+  livres: { capacidade: number; vazia: boolean; palletsLivres: number }[],
+  mapa: Map<string, number>,
+): Previsao {
+  const vazias = livres.filter((l) => l.vazia).map((l) => l.capacidade)
+  const meias = livres.filter((l) => !l.vazia).reduce((s, l) => s + l.palletsLivres, 0)
+  const vagasVazias = vazias.length
+  const palletsLivres = vazias.reduce((s, c) => s + c, 0) + meias
+
+  // Agrupa sem lugar por modelo + porte.
+  const grupos = new Map<string, PrevisaoModelo>()
+  for (const m of semLugar) {
+    const modelo = (m.modelo ?? '').trim() || '(sem modelo)'
+    const k = `${m.porte}|${normModelo(modelo)}`
+    const g = grupos.get(k) ?? { modelo, porte: m.porte, qtd: 0, cabem: 0, sobram: 0, porPallet: m.porte === 'pequeno' ? porPalletDe(mapa, modelo) : 1 }
+    g.qtd++
+    grupos.set(k, g)
+  }
+  const lista = [...grupos.values()].sort((a, b) => ORDEM_PORTE.indexOf(a.porte as never) - ORDEM_PORTE.indexOf(b.porte as never) || b.qtd - a.qtd)
+
+  // Guarda primeiro as grandes (só elas precisam da vaga inteira), depois
+  // pequenas e médias no que sobrar de pallets.
+  let vagasRest = vagasVazias, palletsRest = meias
+  const capVazias = [...vazias]
+  for (const g of lista.filter((x) => x.porte === 'grande')) {
+    g.cabem = Math.min(g.qtd, vagasRest)
+    vagasRest -= g.cabem
+    capVazias.splice(0, g.cabem)
+  }
+  palletsRest += capVazias.reduce((s, c) => s + c, 0)
+  for (const g of lista.filter((x) => x.porte !== 'grande')) {
+    const porPallet = g.porte === 'pequeno' ? g.porPallet : 1
+    g.cabem = Math.min(g.qtd, palletsRest * porPallet)
+    palletsRest -= Math.ceil(g.cabem / porPallet)
+  }
+  for (const g of lista) g.sobram = g.qtd - g.cabem
+
+  const porPorte = ORDEM_PORTE.map((porte) => {
+    const l = lista.filter((g) => g.porte === porte)
+    return { porte, semLugar: l.reduce((s, g) => s + g.qtd, 0), cabem: l.reduce((s, g) => s + g.cabem, 0), sobram: l.reduce((s, g) => s + g.sobram, 0) }
+  })
+
+  // Mesmo modelo cadastrado com tamanhos diferentes — bagunça a previsão.
+  const tam = new Map<string, { modelo: string; pequeno: number; medio: number; grande: number }>()
+  for (const m of emEstoque) {
+    if (!m.modelo?.trim()) continue
+    const k = normModelo(m.modelo)
+    const t = tam.get(k) ?? { modelo: m.modelo.trim(), pequeno: 0, medio: 0, grande: 0 }
+    if (m.porte === 'pequeno' || m.porte === 'medio' || m.porte === 'grande') t[m.porte]++
+    tam.set(k, t)
+  }
+  const tamanhosDiferentes = [...tam.values()]
+    .filter((t) => [t.pequeno, t.medio, t.grande].filter((n) => n > 0).length > 1)
+    .sort((a, b) => b.pequeno + b.medio + b.grande - (a.pequeno + a.medio + a.grande))
+
+  return { modo: 'maquinas', vagasVazias, palletsLivres, cabemGrandes: vagasVazias, cabemMedias: palletsLivres, porPorte, porModelo: lista, tamanhosDiferentes, palletsSobrando: palletsRest }
+}
 const diasDesde = (iso: string) => Math.floor(horasEntre(iso, agoraSqlite()) / 24)
 
 async function vagaDestino(vagaId: number, empresaId: number) {
@@ -233,25 +311,42 @@ export const estoqueMovRouter = router({
     const porPessoa = [...pessoas.values()].sort((a, b) => b.entradas + b.saidas - (a.entradas + a.saidas))
 
     // Ocupação de agora, por porta-pallet.
+    // Porta-pallet que vem do SAP (Joitec, PP01-01-01): cada posição do SAP é
+    // um lugar só — o CRM guarda tudo no pallet 1, então o pallet 2 nunca é
+    // usado e não conta como espaço (João, 2026-12-16).
+    const capDe = (rack: { codigo: string }, v: { capacidade: number }) => (modo === 'pecas' && ehPortaPalletSap(rack.codigo) ? 1 : v.capacidade)
+    // Vagas vazias (cabe máquina grande / item novo) e pallets livres por vaga.
+    const livres: { capacidade: number; vazia: boolean; palletsLivres: number }[] = []
+    let palletsUsadosPecas = 0, linhasPecas = 0
     const ocupacao = racks.map((r) => {
-      let paletes = 0, usados = 0, vagasVazias = 0
+      let paletes = 0, usados = 0, vagasVazias = 0, palletsLivres = 0
       for (const v of r.vagas) {
-        paletes += v.capacidade
+        const cap = capDe(r, v)
+        paletes += cap
         let uso: number[]
         if (modo === 'pecas') uso = usoPallets(v.capacidade, v.pecas.map((p) => ({ id: p.id, porte: 'pequeno', pallet: p.pallet, modelo: p.itemCodigo })), mapa)
         else {
           uso = Array.from({ length: v.capacidade }, () => 0)
           for (const m of v.maquinas) { if (m.porte === 'grande') uso.fill(1); else uso[Math.min(Math.max((m.pallet ?? 1) - 1, 0), v.capacidade - 1)] = 1 }
         }
+        uso = uso.slice(0, cap)
         usados += uso.reduce((s, u) => s + Math.min(u, 1), 0)
-        if ((modo === 'pecas' ? v.pecas.length : v.maquinas.length) === 0) vagasVazias++
+        const vazia = (modo === 'pecas' ? v.pecas.length : v.maquinas.length) === 0
+        if (vazia) vagasVazias++
+        const livresAqui = uso.filter((u) => u < 1e-6).length
+        palletsLivres += livresAqui
+        livres.push({ capacidade: cap, vazia, palletsLivres: livresAqui })
+        if (modo === 'pecas') { palletsUsadosPecas += uso.filter((u) => u >= 1e-6).length; linhasPecas += v.pecas.length }
       }
-      return { id: r.id, codigo: r.codigo, vagas: r.vagas.length, vagasVazias, paletes, paletesUsados: Math.round(usados * 10) / 10, pct: paletes ? Math.round((usados / paletes) * 100) : 0 }
+      return { id: r.id, codigo: r.codigo, vagas: r.vagas.length, vagasVazias, paletes, paletesUsados: Math.round(usados * 10) / 10, palletsLivres, pct: paletes ? Math.round((usados / paletes) * 100) : 0 }
     })
+    const vagasVaziasTot = livres.filter((l) => l.vazia).length
+    const palletsLivresTot = livres.reduce((s, l) => s + l.palletsLivres, 0)
 
     // Alertas (retrato de agora).
     type Alerta = { chave: string; titulo: string; explicacao: string; linhas: { item: string; nome: string | null; detalhe: string; maquinaId?: number }[] }
     const alertas: Alerta[] = []
+    let previsao: Previsao | null = null
     alertas.push({
       chave: 'pendentes', titulo: 'Pedidos de mudança pendentes há mais de 24h', explicacao: 'Alguém pediu e ninguém marcou como feito ainda.',
       linhas: pendentes.filter((p) => horasEntre(p.createdAt, agora) > 24).map((p) => ({ item: p.itemCodigo, nome: p.itemNome, detalhe: `#${p.id} ${p.tipo === 'mover' ? `${p.origem} → ${p.destino}` : `retirar de ${p.origem}`} · há ${Math.round(horasEntre(p.createdAt, agora) / 24)} dia(s) · pediu ${p.criadoPorNome ?? '—'}` })),
@@ -280,6 +375,15 @@ export const estoqueMovRouter = router({
       alertas.push({ chave: 'amais', titulo: 'Prateleira com mais que o SAP', explicacao: 'Anotado nas posições mais do que o SAP tem: saiu sem registrar a retirada, ou o SAP está errado.', linhas: aMais })
       alertas.push({ chave: 'espalhado', titulo: 'Item espalhado em 3 ou mais posições', explicacao: 'Dá pra juntar com um pedido de mudança e liberar espaço.', linhas: espalhado })
       alertas.push({ chave: 'parado', titulo: 'Parado há 90 dias ou mais', explicacao: 'Posição sem nenhuma mudança há 90+ dias.', linhas: parado })
+      // Previsão: quantos itens ainda cabem, no ritmo de hoje (itens por pallet usado).
+      const mediaPorPallet = palletsUsadosPecas ? linhasPecas / palletsUsadosPecas : 1
+      const comEstoque = sap.filter((x) => x.quantidade > 0)
+      previsao = {
+        modo: 'pecas', vagasVazias: vagasVaziasTot, palletsLivres: palletsLivresTot,
+        mediaItensPorPallet: Math.round(mediaPorPallet * 100) / 100, cabemItens: Math.floor(palletsLivresTot * mediaPorPallet + 1e-6),
+        itensSap: comEstoque.length, itensNoPortaPallet: comEstoque.filter((x) => porItem.has(x.itemCodigo)).length,
+        guardadosEmParte: faltam.filter((f) => porItem.has(f.item)).length,
+      }
     } else {
       const maquinas = await db.query.estoqueMaquinas.findMany({ where: eq(estoqueMaquinas.empresaId, ctx.empresaId), with: { vaga: { with: { portaPallet: true } }, ordem: { columns: { id: true, stage: true, status: true } } } })
       const ultimaEntrada = new Map<number, string>()
@@ -294,11 +398,12 @@ export const estoqueMovRouter = router({
         chave: 'reservadas', titulo: 'Reservadas ainda na prateleira', explicacao: 'Vinculadas a pedido de venda, esperando coleta.',
         linhas: maquinas.filter((m) => m.vaga && ativa(m)).map((m) => ({ item: m.numeroSerie, nome: m.modelo, detalhe: `${codigoLocal(m.vaga!, m.pallet)} · pedido #${m.ordem!.id}`, maquinaId: m.id })),
       })
+      previsao = previsaoMaquinas(maquinas.filter((m) => m.status !== 'vendida' && !m.vagaId && !(ativa(m) && etapaJaSaiu(m.ordem!.stage))), maquinas.filter((m) => m.status !== 'vendida' && !(ativa(m) && etapaJaSaiu(m.ordem!.stage))), livres, mapa)
       alertas.push({
         chave: 'parado', titulo: 'Paradas há 90 dias ou mais', explicacao: 'Na mesma vaga há 90+ dias, sem pedido de venda.',
         linhas: maquinas.filter((m) => m.vaga && !ativa(m) && ultimaEntrada.has(m.id) && diasDesde(ultimaEntrada.get(m.id)!) >= 90).map((m) => ({ item: m.numeroSerie, nome: m.modelo, detalhe: `${codigoLocal(m.vaga!, m.pallet)} · ${diasDesde(ultimaEntrada.get(m.id)!)} dias`, maquinaId: m.id })),
       })
     }
-    return { modo, resumo, movimentos: movimentos.slice(0, 2000), totalMovimentos: movimentos.length, pedidos: pedidosPeriodo, porPessoa, ocupacao, alertas }
+    return { modo, resumo, movimentos: movimentos.slice(0, 2000), totalMovimentos: movimentos.length, pedidos: pedidosPeriodo, porPessoa, ocupacao, alertas, previsao }
   }),
 })
