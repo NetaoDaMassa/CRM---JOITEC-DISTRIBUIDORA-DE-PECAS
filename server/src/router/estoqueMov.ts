@@ -14,8 +14,8 @@ import { router, adminProcedure } from './_base.js'
 import { db } from '../db/client.js'
 import { estoqueMaquinas, estoqueMovimentos, estoquePecas, estoquePedidosMudanca, estoquePortaPallets, estoqueVagas, sapEstoqueItens, users } from '../db/schema.js'
 import { agoraSqlite } from '../lib/dataBr.js'
-import { codigoLocal, definirVaga, etapaJaSaiu, mapaPorPallet, moverParteDaPeca, normModelo, porPalletDe, retirarParteDaPeca, textoVaga, usoPallets } from '../lib/estoqueVagas.js'
-import { assertEmpresaEstoque } from './estoque.js'
+import { codigoLocal, definirVaga, etapaJaSaiu, mapaPorPallet, moverParteDaPeca, normModelo, porPalletDe, retirarParteDaPeca, textoPosicao, textoVaga, usoPallets } from '../lib/estoqueVagas.js'
+import { assertEmpresaEstoque, caixasParaRepor } from './estoque.js'
 import { ehPortaPalletSap } from '../lib/sapEnderecosEstoque.js'
 
 const criador = alias(users, 'criador')
@@ -174,7 +174,7 @@ export const estoqueMovRouter = router({
       itemCodigo: input.itemCodigo, itemNome: sap?.itemNome ?? posicoes[0]?.itemNome ?? null, sap: sapQtd, disponivel: sap?.disponivel ?? 0, guardado, semQtd,
       falta: semQtd ? 0 : Math.max(0, r3(sapQtd - guardado)), aMais: semQtd ? 0 : Math.max(0, r3(guardado - sapQtd)),
       posicoes: posicoes
-        .map((p) => ({ id: p.id, vagaId: p.vagaId, rackId: p.vaga.portaPallet.id, pallet: p.pallet, codigo: codigoLocal(p.vaga, p.pallet), local: `${textoVaga(p.vaga)} · Pallet ${p.pallet}`, quantidade: p.quantidade, desde: p.createdAt, atualizado: p.updatedAt, dias: diasDesde(p.updatedAt) }))
+        .map((p) => ({ id: p.id, vagaId: p.vagaId, rackId: p.vaga.portaPallet.id, pallet: p.pallet, codigo: codigoLocal(p.vaga, p.pallet), local: textoPosicao(p.vaga, p.pallet), quantidade: p.quantidade, desde: p.createdAt, atualizado: p.updatedAt, dias: diasDesde(p.updatedAt) }))
         .sort((a, b) => a.codigo.localeCompare(b.codigo, 'pt-BR', { numeric: true })),
       historico: hist, pedidos,
     }
@@ -226,7 +226,7 @@ export const estoqueMovRouter = router({
         const p = await db.query.estoquePecas.findFirst({ where: and(eq(estoquePecas.id, input.pecaId), eq(estoquePecas.empresaId, ctx.empresaId)), with: { vaga: { with: { portaPallet: true } } } })
         if (!p) throw new TRPCError({ code: 'NOT_FOUND', message: 'Posição de origem não encontrada' })
         if (quantidade != null && p.quantidade != null && quantidade > p.quantidade + 1e-9) throw new TRPCError({ code: 'BAD_REQUEST', message: `Nessa posição só tem ${p.quantidade}` })
-        itemCodigo = p.itemCodigo; itemNome = p.itemNome; origem = `${codigoLocal(p.vaga, p.pallet)} (${textoVaga(p.vaga)} · Pallet ${p.pallet})`
+        itemCodigo = p.itemCodigo; itemNome = p.itemNome; origem = `${codigoLocal(p.vaga, p.pallet)} (${textoPosicao(p.vaga, p.pallet)})`
       } else {
         const m = await db.query.estoqueMaquinas.findFirst({ where: and(eq(estoqueMaquinas.id, input.maquinaId!), eq(estoqueMaquinas.empresaId, ctx.empresaId)), with: { vaga: { with: { portaPallet: true } } } })
         if (!m) throw new TRPCError({ code: 'NOT_FOUND', message: 'Máquina não encontrada' })
@@ -236,7 +236,7 @@ export const estoqueMovRouter = router({
       let destino: string | null = null
       if (input.tipo === 'mover') {
         const v = await vagaDestino(input.destinoVagaId!, ctx.empresaId)
-        destino = `${codigoLocal(v, input.destinoPallet)} (${textoVaga(v)}${input.destinoPallet ? ` · Pallet ${input.destinoPallet}` : ''})`
+        destino = `${codigoLocal(v, input.destinoPallet)} (${textoPosicao(v, input.destinoPallet)})`
       }
       const [novo] = await db.insert(estoquePedidosMudanca).values({
         empresaId: ctx.empresaId, tipo: input.tipo, itemCodigo, itemNome, maquinaId: input.maquinaId ?? null, pecaId: input.pecaId ?? null, origem,
@@ -319,6 +319,12 @@ export const estoqueMovRouter = router({
     const livres: { capacidade: number; vazia: boolean; palletsLivres: number }[] = []
     let palletsUsadosPecas = 0, linhasPecas = 0
     const ocupacao = racks.map((r) => {
+      // Estante (João, 2026-12-16): conta caixas usadas; fica fora da
+      // previsão de paletes.
+      if (r.tipo === 'estante') {
+        const usadas = r.vagas.filter((v) => v.pecas.length > 0).length
+        return { id: r.id, codigo: r.codigo, tipo: r.tipo, vagas: r.vagas.length, vagasVazias: r.vagas.length - usadas, paletes: r.vagas.length, paletesUsados: usadas, palletsLivres: r.vagas.length - usadas, pct: r.vagas.length ? Math.round((usadas / r.vagas.length) * 100) : 0 }
+      }
       let paletes = 0, usados = 0, vagasVazias = 0, palletsLivres = 0
       for (const v of r.vagas) {
         const cap = capDe(r, v)
@@ -338,7 +344,7 @@ export const estoqueMovRouter = router({
         livres.push({ capacidade: cap, vazia, palletsLivres: livresAqui })
         if (modo === 'pecas') { palletsUsadosPecas += uso.filter((u) => u >= 1e-6).length; linhasPecas += v.pecas.length }
       }
-      return { id: r.id, codigo: r.codigo, vagas: r.vagas.length, vagasVazias, paletes, paletesUsados: Math.round(usados * 10) / 10, palletsLivres, pct: paletes ? Math.round((usados / paletes) * 100) : 0 }
+      return { id: r.id, codigo: r.codigo, tipo: r.tipo, vagas: r.vagas.length, vagasVazias, paletes, paletesUsados: Math.round(usados * 10) / 10, palletsLivres, pct: paletes ? Math.round((usados / paletes) * 100) : 0 }
     })
     const vagasVaziasTot = livres.filter((l) => l.vazia).length
     const palletsLivresTot = livres.reduce((s, l) => s + l.palletsLivres, 0)
@@ -353,7 +359,7 @@ export const estoqueMovRouter = router({
     })
     if (modo === 'pecas') {
       const sap = filial != null ? await db.select().from(sapEstoqueItens).where(eq(sapEstoqueItens.filial, filial)) : []
-      const pecas = racks.flatMap((r) => r.vagas.flatMap((v) => v.pecas.map((p) => ({ ...p, codigo: codigoLocal({ andar: v.andar, posicao: v.posicao, portaPallet: { codigo: r.codigo } }, p.pallet) }))))
+      const pecas = racks.flatMap((r) => r.vagas.flatMap((v) => v.pecas.map((p) => ({ ...p, codigo: codigoLocal({ andar: v.andar, posicao: v.posicao, portaPallet: { codigo: r.codigo, tipo: r.tipo } }, p.pallet) }))))
       const porItem = new Map<string, typeof pecas>()
       for (const p of pecas) porItem.set(p.itemCodigo, [...(porItem.get(p.itemCodigo) ?? []), p])
       const sapPor = new Map(sap.map((s) => [s.itemCodigo, s]))
@@ -375,6 +381,11 @@ export const estoqueMovRouter = router({
       alertas.push({ chave: 'amais', titulo: 'Prateleira com mais que o SAP', explicacao: 'Anotado nas posições mais do que o SAP tem: saiu sem registrar a retirada, ou o SAP está errado.', linhas: aMais })
       alertas.push({ chave: 'espalhado', titulo: 'Item espalhado em 3 ou mais posições', explicacao: 'Dá pra juntar com um pedido de mudança e liberar espaço.', linhas: espalhado })
       alertas.push({ chave: 'parado', titulo: 'Parado há 90 dias ou mais', explicacao: 'Posição sem nenhuma mudança há 90+ dias.', linhas: parado })
+      const repor = await caixasParaRepor(ctx.empresaId)
+      alertas.push({
+        chave: 'repor', titulo: 'Caixas da estante abaixo do mínimo', explicacao: 'Repor do porta-pallet (pedido de mudança). O mínimo de cada caixa é definido ao abrir a caixa na aba Porta-Pallets e Estantes.',
+        linhas: repor.map((c) => ({ item: c.itemCodigo, nome: c.itemNome, detalhe: `${c.codigo} · tem ${c.atual} · mínimo ${c.minimo}${c.reservas.length ? ` · reserva em ${c.reservas.map((x) => x.codigo).join(', ')}` : ' · sem reserva nos porta-pallets'}${c.pedidoPendente ? ` · pedido #${c.pedidoPendente} pendente` : ''}` })),
+      })
       // Previsão: quantos itens ainda cabem, no ritmo de hoje (itens por pallet usado).
       const mediaPorPallet = palletsUsadosPecas ? linhasPecas / palletsUsadosPecas : 1
       const comEstoque = sap.filter((x) => x.quantidade > 0)

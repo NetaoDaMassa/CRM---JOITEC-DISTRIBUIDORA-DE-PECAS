@@ -101,6 +101,7 @@ function NovoPedido(props: { origem: { pecaId?: number; maquinaId?: number; text
   const rack = (racks ?? []).find((r) => r.id === rackId) ?? null
   const vaga = rack?.vagas.find((v) => v.id === vagaId) ?? null
   const grande = origem.porte === 'grande'
+  const estante = rack?.tipo === 'estante'
   const criar = trpc.estoqueMov.criarPedido.useMutation({
     onSuccess: (_r, v) => { toast.success(v.jaFeito ? 'Registrado e posição atualizada' : 'Pedido de mudança criado — aparece em Pedidos de mudança'); utils.estoque.invalidate(); utils.estoqueMov.invalidate(); props.onPronto() },
     onError: (e) => toast.error(e.message),
@@ -108,7 +109,7 @@ function NovoPedido(props: { origem: { pecaId?: number; maquinaId?: number; text
   const q = qtd === '' ? null : Number(qtd)
   const qtdInvalida = origem.pecaId != null && q != null && (q <= 0 || (origem.quantidade != null && q > origem.quantidade))
   const pronto = (tipo === 'retirar' || vaga != null) && !qtdInvalida
-  const enviar = (jaFeito: boolean) => criar.mutate({ tipo, pecaId: origem.pecaId, maquinaId: origem.maquinaId, destinoVagaId: tipo === 'mover' ? vagaId : null, destinoPallet: tipo === 'mover' && !grande ? pallet : null, quantidade: origem.pecaId ? q : null, motivo: motivo || undefined, jaFeito })
+  const enviar = (jaFeito: boolean) => criar.mutate({ tipo, pecaId: origem.pecaId, maquinaId: origem.maquinaId, destinoVagaId: tipo === 'mover' ? vagaId : null, destinoPallet: tipo === 'mover' && !grande ? (estante ? 1 : pallet) : null, quantidade: origem.pecaId ? q : null, motivo: motivo || undefined, jaFeito })
   return (
     <div className="rounded-xl border border-gold-700/50 p-3 space-y-3">
       <div className="flex gap-2">
@@ -123,19 +124,19 @@ function NovoPedido(props: { origem: { pecaId?: number; maquinaId?: number; text
       {qtdInvalida && <p className="text-xs text-red-400 -mt-2">Quantidade inválida{origem.quantidade != null ? ` (máximo ${num(origem.quantidade)})` : ''}.</p>}
       {tipo === 'mover' && (
         <div className="space-y-2">
-          <Select label="Para qual porta-pallet" value={rackId ? String(rackId) : ''} onChange={(e) => { setRackId(Number(e.target.value) || null); setVagaId(null) }} placeholder="Escolha..." options={(racks ?? []).map((r) => ({ value: String(r.id), label: r.codigo }))} />
+          <Select label="Para qual porta-pallet ou estante" value={rackId ? String(rackId) : ''} onChange={(e) => { setRackId(Number(e.target.value) || null); setVagaId(null) }} placeholder="Escolha..." options={(racks ?? []).filter((r) => !origem.maquinaId || r.tipo !== 'estante').map((r) => ({ value: String(r.id), label: r.tipo === 'estante' ? `Estante ${r.codigo}` : r.codigo }))} />
           {rack && (
             <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5 max-h-48 overflow-y-auto">
               {[...rack.vagas].sort((a, b) => a.andar - b.andar || a.posicao - b.posicao).map((v) => (
                 <button key={v.id} type="button" onClick={() => setVagaId(v.id)}
                   className={`rounded-lg border px-2 py-1 text-xs text-left ${vagaId === v.id ? 'border-gold-500 bg-gold-900/20 text-gold-300' : 'border-dark-600 text-dark-200 hover:border-dark-400'}`}>
-                  <b>{codigoLocal(rack.codigo, v.andar, v.posicao)}</b>
+                  <b>{codigoLocal(rack.codigo, v.andar, v.posicao, null, rack.tipo)}</b>
                   <span className="block text-[10px] text-dark-400">{v.maquinas.length === 0 ? 'livre' : `${v.maquinas.length} item(ns)`}</span>
                 </button>
               ))}
             </div>
           )}
-          {vaga && !grande && (
+          {vaga && !grande && !estante && (
             <div className="flex gap-2">
               {Array.from({ length: vaga.capacidade }, (_, i) => i + 1).map((p) => (
                 <button key={p} onClick={() => setPallet(p)} className={`flex-1 rounded-lg border px-2 py-1.5 text-xs ${pallet === p ? 'border-gold-500 bg-gold-900/20 text-gold-300' : 'border-dark-600 text-dark-300'}`}>
@@ -397,8 +398,8 @@ export function AbaRelatorios() {
     return (data?.movimentos ?? []).filter((m) => (!tipoMov || m.tipo === tipoMov) && (!pessoaMov || (m.quem ?? '—') === pessoaMov) && (!t || [m.item, m.local, m.motivo].some((x) => x?.toLowerCase().includes(t))))
   }, [data, tipoMov, pessoaMov, buscaMov])
   const r = data?.resumo
-  const totalPaletes = (data?.ocupacao ?? []).reduce((s, o) => s + o.paletes, 0)
-  const usados = (data?.ocupacao ?? []).reduce((s, o) => s + o.paletesUsados, 0)
+  const totalPaletes = (data?.ocupacao ?? []).filter((o) => o.tipo !== 'estante').reduce((s, o) => s + o.paletes, 0)
+  const usados = (data?.ocupacao ?? []).filter((o) => o.tipo !== 'estante').reduce((s, o) => s + o.paletesUsados, 0)
   const atalho = (dias: number) => { const d = new Date(Date.now() - 3 * 3600_000 - dias * 86400_000).toISOString().slice(0, 10); setDe(d); setAte(hoje) }
 
   return (
@@ -469,11 +470,11 @@ export function AbaRelatorios() {
 
           <div className="grid lg:grid-cols-2 gap-4">
             <section>
-              <h3 className="text-sm font-semibold text-dark-200 mb-2">Ocupação por porta-pallet</h3>
+              <h3 className="text-sm font-semibold text-dark-200 mb-2">Ocupação por porta-pallet e estante</h3>
               <div className="rounded-xl border border-dark-600 divide-y divide-dark-700">
                 {data.ocupacao.map((o) => (
                   <div key={o.id} className="px-3 py-2 text-sm">
-                    <div className="flex justify-between"><b className="text-dark-100">{o.codigo}</b><span className="text-dark-300">{o.pct}% · {num(o.paletesUsados)}/{o.paletes} paletes · {o.vagasVazias} vaga(s) vazia(s) · {o.palletsLivres} palete(s) livre(s)</span></div>
+                    <div className="flex justify-between gap-2"><b className="text-dark-100">{o.tipo === 'estante' ? `Estante ${o.codigo}` : o.codigo}</b><span className="text-dark-300 text-right">{o.tipo === 'estante' ? `${o.pct}% · ${o.paletesUsados}/${o.paletes} caixas com item · ${o.vagasVazias} livre(s)` : `${o.pct}% · ${num(o.paletesUsados)}/${o.paletes} paletes · ${o.vagasVazias} vaga(s) vazia(s) · ${o.palletsLivres} palete(s) livre(s)`}</span></div>
                     <div className="mt-1 h-1.5 rounded-full bg-dark-700"><div className={`h-1.5 rounded-full ${o.pct >= 90 ? 'bg-red-500' : o.pct >= 70 ? 'bg-amber-500' : 'bg-green-500'}`} style={{ width: `${Math.min(o.pct, 100)}%` }} /></div>
                   </div>
                 ))}

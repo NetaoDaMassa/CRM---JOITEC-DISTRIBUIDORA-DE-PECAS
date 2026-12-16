@@ -3764,6 +3764,9 @@ export const estoquePortaPallets = sqliteTable(
     codigo: text('codigo').notNull(),
     andaresCount: integer('andares_count').notNull().default(1),
     observacoes: text('observacoes'),
+    // Estante de prateleira (João, 2026-12-16): cada vaga é uma caixa
+    // (andar = nível, posição = caixa), código E01-3-C04 (0225).
+    tipo: text('tipo', { enum: ['porta_pallet', 'estante'] }).notNull().default('porta_pallet'),
     legacyRackId: integer('legacy_rack_id').unique(),
     createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
     updatedAt: text('updated_at').notNull().default(sql`(datetime('now'))`),
@@ -3781,6 +3784,9 @@ export const estoqueVagas = sqliteTable(
     andar: integer('andar').notNull(),
     posicao: integer('posicao').notNull(),
     capacidade: integer('capacidade').notNull().default(2),
+    // Caixa de estante: mínimo do item da caixa (abaixo = repor) (0225).
+    minimo: real('minimo'),
+    itemMinimo: text('item_minimo'),
     legacySlotId: integer('legacy_slot_id').unique(),
     createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
   },

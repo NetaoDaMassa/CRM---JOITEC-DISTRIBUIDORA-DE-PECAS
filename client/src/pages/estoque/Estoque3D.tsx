@@ -16,7 +16,7 @@ import { Search, Move, RotateCw, Save, X, Crosshair, Maximize2 } from 'lucide-re
 import { trpc } from '../../lib/trpc'
 import Button from '../../components/ui/Button'
 import { FotoProduto } from '../../components/FotoProduto'
-import { ModalVaga, tituloVaga, codigoFotoModelo, fichaMaquina, indicePallet, ocupacaoVaga, resumoPallets, reservada, situacaoVaga, vagaCheia, type MaquinaNaVaga, type Rack, type Vaga } from '../Estoque'
+import { ModalVaga, tituloVaga, codigoFotoModelo, ehEstante, faltaNaCaixa, fichaMaquina, indicePallet, ocupacaoVaga, resumoPallets, reservada, situacaoVaga, vagaCheia, type MaquinaNaVaga, type Rack, type Vaga } from '../Estoque'
 
 // Medidas em metros (aproximadas — é pra visualizar, não pra projeto).
 const LARG_VAGA = 1.4 // uma vaga = 2 unidades (2 máquinas pequenas lado a lado)
@@ -24,6 +24,10 @@ const PROF = 1.1
 const ALT_ANDAR = 1.7
 const COLUNA = 0.08
 const VIGA = 0.12
+// Estante de prateleira (João, 2026-12-16): caixa ~42 cm, nível ~42 cm.
+const LARG_CAIXA = 0.42
+const ALT_NIVEL = 0.42
+const PROF_EST = 0.5
 
 const COR = {
   livre: 0x22c55e,
@@ -54,7 +58,7 @@ function diasNoEstoque(m: MaquinaNaVaga): number | null {
 
 function larguraRack(r: Rack) {
   const maxPos = r.vagas.reduce((m, v) => Math.max(m, v.posicao), 0)
-  return Math.max(1, maxPos) * LARG_VAGA
+  return Math.max(1, maxPos) * (ehEstante(r.tipo) ? LARG_CAIXA : LARG_VAGA)
 }
 function andaresRack(r: Rack) {
   return Math.max(r.andaresCount, r.vagas.reduce((m, v) => Math.max(m, v.andar), 0), 1)
@@ -118,6 +122,58 @@ function liberar(obj: THREE.Object3D) {
   })
 }
 
+// Estante: colunas e prateleiras cinza metálico; cada caixa é uma base
+// (cor = livre/ocupada/abaixo do mínimo) e os itens dela dividem a largura.
+function desenharEstante(g: THREE.Group, r: Rack, larg: number, niveis: number) {
+  const matMetal = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.4, metalness: 0.6 })
+  const matPrat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.5, metalness: 0.4 })
+  const altura = niveis * ALT_NIVEL + 0.12
+  const nCol = Math.max(1, Math.ceil(larg / 1.5))
+  for (let i = 0; i <= nCol; i++) {
+    for (const z of [0, PROF_EST]) {
+      const col = new THREE.Mesh(new THREE.BoxGeometry(0.04, altura, 0.04), matMetal)
+      col.position.set((larg * i) / nCol, altura / 2, z)
+      col.castShadow = true
+      g.add(col)
+    }
+  }
+  for (let n = 0; n <= niveis; n++) {
+    const prat = new THREE.Mesh(new THREE.BoxGeometry(larg, 0.025, PROF_EST), matPrat)
+    prat.position.set(larg / 2, n * ALT_NIVEL + 0.08, PROF_EST / 2)
+    prat.castShadow = true
+    prat.receiveShadow = true
+    g.add(prat)
+  }
+  for (const v of r.vagas) {
+    const x0 = (v.posicao - 1) * LARG_CAIXA
+    const y0 = (v.andar - 1) * ALT_NIVEL + 0.095
+    const base = new THREE.Mesh(
+      new THREE.BoxGeometry(LARG_CAIXA - 0.04, 0.02, PROF_EST - 0.06),
+      new THREE.MeshStandardMaterial({ color: COR.livre, transparent: true, opacity: 0.45 })
+    )
+    base.position.set(x0 + LARG_CAIXA / 2, y0 + 0.01, PROF_EST / 2)
+    base.userData = { info: { tipo: 'vaga', vagaId: v.id, rackId: r.id } satisfies Info, papel: 'base', vaga: v, estante: true }
+    g.add(base)
+    const n = v.maquinas.length
+    v.maquinas.forEach((m, i) => {
+      const w = (LARG_CAIXA - 0.06) / n
+      const h = ALT_NIVEL * 0.62
+      const cx = new THREE.Mesh(
+        new THREE.BoxGeometry(Math.max(w - 0.02, 0.04), h, PROF_EST - 0.12),
+        new THREE.MeshStandardMaterial({ color: COR.guardada, roughness: 0.5, transparent: true })
+      )
+      cx.position.set(x0 + 0.03 + i * w + w / 2, y0 + 0.02 + h / 2, PROF_EST / 2)
+      cx.castShadow = true
+      cx.userData = { info: { tipo: 'maquina', vagaId: v.id, rackId: r.id, maquinaId: m.id } satisfies Info, papel: 'maquina', maquina: m, vaga: v, estante: true }
+      g.add(cx)
+    })
+  }
+  const rotulo = textoSprite(r.codigo, '#cbd5e1')
+  rotulo.position.set(larg / 2, altura + 0.35, PROF_EST / 2)
+  rotulo.userData.papel = 'rotulo'
+  g.add(rotulo)
+}
+
 export default function Estoque3D() {
   const utils = trpc.useUtils()
   const { data: racksData, isLoading } = trpc.estoque.listarRacks.useQuery()
@@ -141,7 +197,7 @@ export default function Estoque3D() {
   const [busca, setBusca] = useState('')
   const [diasParada, setDiasParada] = useState(0)
   const [selecao, setSelecao] = useState<Info | null>(null)
-  const [vagaAberta, setVagaAberta] = useState<{ vaga: Vaga; rackCodigo: string } | null>(null)
+  const [vagaAberta, setVagaAberta] = useState<{ vaga: Vaga; rackCodigo: string; rackTipo?: string | null } | null>(null)
   const [organizando, setOrganizando] = useState(false)
   const [rascunho, setRascunho] = useState<Layout | null>(null)
 
@@ -323,6 +379,12 @@ export default function Estoque3D() {
       g.userData.info = { tipo: 'rack', rackId: r.id } satisfies Info
       const larg = larguraRack(r)
       const andares = andaresRack(r)
+      if (ehEstante(r.tipo)) {
+        desenharEstante(g, r, larg, andares)
+        c.mundo.add(g)
+        c.grupos.set(r.id, g)
+        continue
+      }
       const altura = andares * ALT_ANDAR + 0.3
 
       // Colunas nas divisas das vagas (frente e fundo).
@@ -445,7 +507,13 @@ export default function Estoque3D() {
         !!info &&
         ((selecao.tipo === 'rack' && info.rackId === selecao.rackId) ||
           (selecao.tipo !== 'rack' && 'vagaId' in info && info.vagaId === selecao.vagaId))
-      if (o.userData.papel === 'base') {
+      if (o.userData.papel === 'base' && o.userData.estante) {
+        const v = o.userData.vaga as Vaga
+        const falta = !!faltaNaCaixa(v)
+        mat.color.setHex(falta ? COR.parada : v.maquinas.length === 0 ? COR.livre : 0x64748b)
+        mat.opacity = termo ? 0.2 : falta ? 0.85 : v.maquinas.length === 0 ? 0.45 : 0.35
+        mat.emissive.setHex(selecionado ? 0x444444 : 0x000000)
+      } else if (o.userData.papel === 'base') {
         const v = o.userData.vaga as Vaga
         const sit = situacaoVaga(v)
         const livre = !vagaCheia(v)
@@ -456,7 +524,8 @@ export default function Estoque3D() {
         const m = o.userData.maquina as MaquinaNaVaga
         const dias = diasNoEstoque(m)
         const parada = diasParada > 0 && !reservada(m) && dias != null && dias >= diasParada
-        mat.color.setHex(reservada(m) ? COR.reservada : parada ? COR.parada : COR.guardada)
+        const baixa = o.userData.estante && !!faltaNaCaixa(o.userData.vaga as Vaga)
+        mat.color.setHex(reservada(m) ? COR.reservada : parada || baixa ? COR.parada : COR.guardada)
         const acende = termo ? combina(m) : true
         mat.opacity = acende ? 1 : 0.12
         mat.depthWrite = acende
@@ -493,11 +562,15 @@ export default function Estoque3D() {
 
   // ── Números do topo ───────────────────────────────────────────────────
   const todasVagas = racks.flatMap((r) => r.vagas)
-  const vagasLivres = todasVagas.filter((v) => situacaoVaga(v) === 'disponivel').length
-  const vagasReservadas = todasVagas.filter((v) => situacaoVaga(v) === 'reservada').length
-  const vagasOcupadas = todasVagas.length - vagasLivres - vagasReservadas
-  const capTotal = todasVagas.reduce((s, v) => s + v.capacidade, 0)
-  const capUsada = todasVagas.reduce((s, v) => s + ocupacaoVaga(v), 0)
+  // Caixas de estante contam à parte (não são vaga de palete).
+  const vagasPP = racks.filter((r) => !ehEstante(r.tipo)).flatMap((r) => r.vagas)
+  const caixas = racks.filter((r) => ehEstante(r.tipo)).flatMap((r) => r.vagas)
+  const caixasRepor = caixas.filter((v) => faltaNaCaixa(v)).length
+  const vagasLivres = vagasPP.filter((v) => situacaoVaga(v) === 'disponivel').length
+  const vagasReservadas = vagasPP.filter((v) => situacaoVaga(v) === 'reservada').length
+  const vagasOcupadas = vagasPP.length - vagasLivres - vagasReservadas
+  const capTotal = vagasPP.reduce((s, v) => s + v.capacidade, 0)
+  const capUsada = vagasPP.reduce((s, v) => s + ocupacaoVaga(v), 0)
   const maquinasNasVagas = todasVagas.reduce((s, v) => s + v.maquinas.length, 0)
   const semVaga = pecas ? pecasSemLugar?.semLugar ?? 0 : (maquinasTodas ?? []).filter(
     (m) => m.status !== 'vendida' && !m.vagaId && (!m.ordem || m.ordem.status === 'cancelado' || !['rastreio', 'qualidade', 'pos_venda', 'concluido'].includes(m.ordem.stage))
@@ -542,7 +615,7 @@ export default function Estoque3D() {
 
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+      <div className={`grid grid-cols-2 sm:grid-cols-3 gap-2 ${caixas.length ? 'lg:grid-cols-8' : 'lg:grid-cols-6'}`}>
         {[
           { rotulo: 'Vagas livres', valor: vagasLivres, cor: 'text-green-400' },
           { rotulo: 'Vagas ocupadas', valor: vagasOcupadas, cor: 'text-blue-400' },
@@ -550,6 +623,10 @@ export default function Estoque3D() {
           { rotulo: 'Espaço usado', valor: capTotal ? `${Math.round((capUsada / capTotal) * 100)}%` : '—', cor: 'text-dark-100' },
           { rotulo: `${item.Varios} nos porta-pallets`, valor: maquinasNasVagas, cor: 'text-dark-100' },
           { rotulo: `${item.Varios} sem vaga`, valor: semVaga, cor: semVaga ? 'text-red-400' : 'text-dark-100', dica: pecas ? 'Itens com estoque no SAP que ainda não foram guardados em nenhuma vaga' : 'Em estoque, mas sem vaga marcada no sistema' },
+          ...(caixas.length ? [
+            { rotulo: 'Caixas livres (estantes)', valor: `${caixas.filter((v) => v.maquinas.length === 0).length}/${caixas.length}`, cor: 'text-green-400' },
+            { rotulo: 'Caixas p/ repor', valor: caixasRepor, cor: caixasRepor ? 'text-red-400' : 'text-dark-100', dica: 'Caixas da estante abaixo do mínimo' },
+          ] : []),
         ].map((c) => (
           <div key={c.rotulo} className="rounded-xl border border-dark-600 bg-dark-800 px-3 py-2" title={c.dica}>
             <p className="text-[11px] text-dark-400">{c.rotulo}</p>
@@ -647,6 +724,7 @@ export default function Estoque3D() {
           <Legenda cor="bg-blue-500" texto={`${item.Um} guardado(a)`} />
           {!pecas && <Legenda cor="bg-amber-500" texto="Reservada p/ pedido" />}
           {diasParada > 0 && <Legenda cor="bg-red-500" texto={`Parada +${diasParada} dias`} />}
+          {caixas.length > 0 && <Legenda cor="bg-red-500" texto="Caixa abaixo do mínimo" />}
           <span className="text-dark-400">Arraste p/ girar · roda/pinça p/ zoom · botão direito p/ andar</span>
         </div>
 
@@ -654,7 +732,7 @@ export default function Estoque3D() {
           <div className="absolute right-3 top-3 w-80 max-w-[calc(100%-1.5rem)] max-h-[calc(100%-1.5rem)] overflow-y-auto rounded-xl border border-dark-600 bg-dark-900/95 p-4 text-sm shadow-xl">
             <div className="flex items-start justify-between gap-2 mb-2">
               <p className="font-semibold text-dark-50">
-                {vagaSel ? tituloVaga(rackSel.codigo, vagaSel.andar, vagaSel.posicao) : rackSel.codigo}
+                {vagaSel ? tituloVaga(rackSel.codigo, vagaSel.andar, vagaSel.posicao, rackSel.tipo) : ehEstante(rackSel.tipo) ? `Estante ${rackSel.codigo}` : rackSel.codigo}
               </p>
               <button onClick={() => setSelecao(null)} className="text-dark-400 hover:text-dark-100">
                 <X size={16} />
@@ -663,7 +741,9 @@ export default function Estoque3D() {
             {vagaSel ? (
               <>
                 <p className="text-xs text-dark-400 mb-2">
-                  {vagaSel.maquinas.length === 0 ? 'Vaga livre (2 pallets)' : resumoPallets(vagaSel)}
+                  {ehEstante(rackSel.tipo)
+                    ? (vagaSel.maquinas.length === 0 ? 'Caixa livre' : `${vagaSel.maquinas.length} item(ns) na caixa`) + (vagaSel.minimo != null ? ` · mínimo ${vagaSel.minimo} de ${vagaSel.itemMinimo}${faltaNaCaixa(vagaSel) ? ' — repor' : ''}` : '')
+                    : vagaSel.maquinas.length === 0 ? 'Vaga livre (2 pallets)' : resumoPallets(vagaSel)}
                 </p>
                 <div className="space-y-2">
                   {vagaSel.maquinas.map((m) => {
@@ -675,7 +755,7 @@ export default function Estoque3D() {
                         <p className="font-medium text-dark-100">{m.numeroSerie}</p>
                         <p className="text-xs text-dark-400">{fichaMaquina(m) || '—'}</p>
                         <p className="text-xs text-dark-500">
-                          {m.porte === 'grande' ? 'Grande · vaga inteira' : `${m.porte === 'medio' ? 'Média · ' : ''}Palete ${String(m.pallet ?? 1).padStart(2, '0')}`}
+                          {ehEstante(rackSel.tipo) ? 'Na caixa' : m.porte === 'grande' ? 'Grande · vaga inteira' : `${m.porte === 'medio' ? 'Média · ' : ''}Palete ${String(m.pallet ?? 1).padStart(2, '0')}`}
                           {dias != null && ` · ${dias} ${dias === 1 ? 'dia' : 'dias'} ${pecas ? 'guardado' : 'no estoque'}`}
                         </p>
                         {reservada(m) && (
@@ -689,8 +769,8 @@ export default function Estoque3D() {
                     )
                   })}
                 </div>
-                <Button size="sm" className="w-full mt-3" onClick={() => setVagaAberta({ vaga: vagaSel, rackCodigo: rackSel.codigo })}>
-                  {!vagaCheia(vagaSel) ? `Guardar / tirar ${item.um}` : `Tirar ${item.um}`}
+                <Button size="sm" className="w-full mt-3" onClick={() => setVagaAberta({ vaga: vagaSel, rackCodigo: rackSel.codigo, rackTipo: rackSel.tipo })}>
+                  {ehEstante(rackSel.tipo) ? 'Abrir caixa (guardar, tirar, mínimo)' : !vagaCheia(vagaSel) ? `Guardar / tirar ${item.um}` : `Tirar ${item.um}`}
                 </Button>
               </>
             ) : (
@@ -705,7 +785,7 @@ export default function Estoque3D() {
         )}
       </div>
 
-      {vagaAberta && <ModalVaga vaga={vagaAberta.vaga} rackCodigo={vagaAberta.rackCodigo} onClose={() => setVagaAberta(null)} />}
+      {vagaAberta && <ModalVaga vaga={vagaAberta.vaga} rackCodigo={vagaAberta.rackCodigo} rackTipo={vagaAberta.rackTipo} onClose={() => setVagaAberta(null)} />}
     </div>
   )
 }
@@ -721,12 +801,14 @@ function Legenda({ cor, texto }: { cor: string; texto: string }) {
 function ResumoRack({ rack }: { rack: Rack }) {
   const livres = rack.vagas.filter((v) => situacaoVaga(v) === 'disponivel').length
   const maquinas = rack.vagas.reduce((s, v) => s + v.maquinas.length, 0)
+  const est = ehEstante(rack.tipo)
   return (
     <div className="text-xs text-dark-300 space-y-1">
-      <p>{andaresRack(rack)} andar(es) · {rack.vagas.length} vagas</p>
+      <p>{andaresRack(rack)} {est ? 'nível(is)' : 'andar(es)'} · {rack.vagas.length} {est ? 'caixas' : 'vagas'}</p>
+      {est && rack.vagas.some((v) => faltaNaCaixa(v)) && <p className="text-red-400">{rack.vagas.filter((v) => faltaNaCaixa(v)).length} caixa(s) abaixo do mínimo</p>}
       <p>{livres} livre(s) · {maquinas} guardado(s)</p>
       {rack.observacoes && <p className="text-dark-400">{rack.observacoes}</p>}
-      <p className="text-dark-500 pt-1">Clique numa vaga ou item para ver o que tem nela.</p>
+      <p className="text-dark-500 pt-1">Clique {est ? 'numa caixa' : 'numa vaga ou item'} para ver o que tem nela.</p>
     </div>
   )
 }

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState } from 'react'
-import { Plus, Search, Pencil, Trash2, Link2, Package, Layers, MapPin, History } from 'lucide-react'
+import { Plus, Search, Pencil, Trash2, Link2, Package, Layers, MapPin, History, BookOpen } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { trpc } from '../lib/trpc'
 import { usePersistedState } from '../lib/usePersistedState'
@@ -11,6 +11,7 @@ import { Badge } from '../components/ui/Badge'
 import { formatDateTime } from '../lib/utils'
 import { AbaCatalogoItens, AbaPecas, ModalVagaPecas } from './estoque/Pecas'
 import { AbaPedidos, AbaRelatorios, FichaMaquina } from './estoque/Movimentacao'
+import { CartaoEstante, DetalheEstante, GuiaAlmoxarifado, proximoCodigoEstante } from './estoque/Estantes'
 import { FotoProduto } from '../components/FotoProduto'
 
 // three.js é pesado (~600 KB): só baixa quando alguém abre a aba Visão 3D.
@@ -20,7 +21,7 @@ type TabKey = 'maquinas' | 'catalogo' | 'pecas' | 'catalogoItens' | 'racks' | 'v
 // Odin Compressores guarda máquinas; Joitec e Odin Tubos, peças do SAP
 // (João, 2026-12-14) — mesmos porta-pallets, vagas, pallets e 3D.
 const TABS_MAQUINAS: Partial<Record<TabKey, string>> = { maquinas: 'Máquinas em Estoque', catalogo: 'Catálogo de Modelos', racks: 'Porta-Pallets', visao3d: 'Visão 3D', pedidos: 'Pedidos de mudança', relatorios: 'Relatórios' }
-const TABS_PECAS: Partial<Record<TabKey, string>> = { pecas: 'Peças em Estoque', catalogoItens: 'Catálogo de Itens', racks: 'Porta-Pallets', visao3d: 'Visão 3D', pedidos: 'Pedidos de mudança', relatorios: 'Relatórios' }
+const TABS_PECAS: Partial<Record<TabKey, string>> = { pecas: 'Peças em Estoque', catalogoItens: 'Catálogo de Itens', racks: 'Porta-Pallets e Estantes', visao3d: 'Visão 3D', pedidos: 'Pedidos de mudança', relatorios: 'Relatórios' }
 
 export function useModoEstoque() {
   const { data } = trpc.estoque.modo.useQuery(undefined, { staleTime: 5 * 60_000 })
@@ -37,6 +38,7 @@ const STATUS_COLORS: Record<string, string> = {
 
 export default function Estoque() {
   const [tabSalva, setTab] = usePersistedState<TabKey>('estoque:tab', 'maquinas')
+  const [guia, setGuia] = useState(false)
   const modo = useModoEstoque()
   const { data: pendentes } = trpc.estoqueMov.contarPendentes.useQuery(undefined, { enabled: !!modo, refetchInterval: 60_000 })
   if (!modo) return <div className="p-6 text-sm text-dark-400">Carregando...</div>
@@ -45,7 +47,11 @@ export default function Estoque() {
 
   return (
     <div className="p-6">
-      <h1 className="font-heading text-2xl text-dark-50 font-bold mb-4">Almoxarifado</h1>
+      <div className="flex items-center justify-between gap-3 mb-4">
+        <h1 className="font-heading text-2xl text-dark-50 font-bold">Almoxarifado</h1>
+        <button onClick={() => setGuia(true)} className="flex items-center gap-1.5 rounded-lg border border-gold-700/50 px-3 py-1.5 text-sm text-gold-400 hover:bg-gold-900/20"><BookOpen size={15} /> Guia de uso</button>
+      </div>
+      {guia && <GuiaAlmoxarifado modo={modo} onClose={() => setGuia(false)} />}
       <div className="flex gap-1 border-b border-dark-700 mb-5 overflow-x-auto">
         {(Object.keys(TAB_LABELS) as TabKey[]).map((t) => (
           <button
@@ -286,8 +292,20 @@ export type MaquinaNaVaga = {
   foto?: string | null
   ordem: { id: number; stage: string; status: string; cliente: { razaoSocial: string } | null } | null
 }
-export type Vaga = { id: number; andar: number; posicao: number; capacidade: number; maquinas: MaquinaNaVaga[] }
-export type Rack = { id: number; codigo: string; andaresCount: number; observacoes: string | null; vagas: Vaga[] }
+export type Vaga = { id: number; andar: number; posicao: number; capacidade: number; maquinas: MaquinaNaVaga[]; minimo?: number | null; itemMinimo?: string | null }
+export type Rack = { id: number; codigo: string; andaresCount: number; observacoes: string | null; tipo?: string | null; vagas: Vaga[] }
+
+// Estante de prateleira (João, 2026-12-16): cada vaga é uma caixa
+// (andar = nível, posição = caixa), código E01-3-C04, sem pallets.
+export const ehEstante = (tipo: string | null | undefined) => tipo === 'estante'
+// Quanto do item do mínimo tem na caixa (null = sem mínimo).
+export function faltaNaCaixa(v: Vaga): { atual: number; minimo: number; item: string } | null {
+  if (v.minimo == null || !v.itemMinimo) return null
+  const doItem = v.maquinas.filter((m) => m.numeroSerie === v.itemMinimo)
+  if (doItem.some((m) => m.quantidade == null)) return null
+  const atual = Math.round(doItem.reduce((s, m) => s + (m.quantidade ?? 0), 0) * 1000) / 1000
+  return atual < v.minimo ? { atual, minimo: v.minimo, item: v.itemMinimo } : null
+}
 
 // Portes (João, 2026-12-14): grande = vaga inteira (os 2 paletes);
 // média = 1 palete; pequena (secadores...) = quantas couberem no palete,
@@ -339,11 +357,13 @@ export const codigoFotoModelo = (modelo: string | null | undefined) => {
 }
 
 // Título da vaga: porta-pallet do SAP (PP01) no formato do SAP, o resto como sempre.
-export function tituloVaga(rack: string, andar: number, vaga: number) {
+export function tituloVaga(rack: string, andar: number, vaga: number, tipo?: string | null) {
+  if (ehEstante(tipo)) return `${codigoLocal(rack, andar, vaga, null, tipo)} · Estante ${rack} · Nível ${andar} · Caixa ${String(vaga).padStart(2, '0')}`
   return /^PP\d+$/.test(rack) ? codigoLocal(rack, andar, vaga) : `${rack} · Andar ${andar} · Vaga ${vaga}`
 }
 
-export function codigoLocal(rack: string, andar: number, vaga: number, pallet?: number | null) {
+export function codigoLocal(rack: string, andar: number, vaga: number, pallet?: number | null, tipo?: string | null) {
+  if (ehEstante(tipo)) return `${rack}-${andar}-C${String(vaga).padStart(2, '0')}`
   // Porta-pallet do SAP (Joitec): PP01-01-01 = porta-pallet, posição, altura.
   if (/^PP\d+$/.test(rack)) return `${rack}-${String(vaga).padStart(2, '0')}-${String(andar).padStart(2, '0')}${pallet ? `-P${pallet}` : ''}`
   return `${rack}-${andar}-${String(vaga).padStart(2, '0')}${pallet ? `-P${pallet}` : ''}`
@@ -382,7 +402,7 @@ export function situacaoVaga(v: Vaga): SituacaoVaga {
 
 // Vaga aberta: o que tem nela + busca nas Máquinas em Estoque pra pôr outra
 // (nada de digitar série/modelo de novo — João, 2026-12-11).
-export function ModalVaga(props: { vaga: Vaga; rackCodigo: string; onClose: () => void }) {
+export function ModalVaga(props: { vaga: Vaga; rackCodigo: string; rackTipo?: string | null; onClose: () => void }) {
   const modo = useModoEstoque()
   if (modo === 'pecas') return <ModalVagaPecas {...props} />
   return <ModalVagaMaquinas {...props} />
@@ -538,10 +558,16 @@ function AbaRacks() {
   const [qtdVaga, setQtdVaga] = useState<Record<number, string>>({})
   const [excluindoVaga, setExcluindoVaga] = useState<Vaga | null>(null)
   const [vagaAbertaId, setVagaAbertaId] = useState<number | null>(null)
+  // Estantes (João, 2026-12-16) — só pra quem guarda peças.
+  const modo = useModoEstoque()
+  const [filtroTipo, setFiltroTipo] = usePersistedState<'todos' | 'porta_pallet' | 'estante'>('estoque:racks:tipo', 'todos')
+  const [tipoNovo, setTipoNovo] = useState<'porta_pallet' | 'estante'>('porta_pallet')
+  const [caixasPorNivel, setCaixasPorNivel] = useState('6')
 
   const utils = trpc.useUtils()
-  const { data: racks, isLoading } = trpc.estoque.listarRacks.useQuery()
-  const selecionado = (racks ?? []).find((r) => r.id === selecionadoId) ?? null
+  const { data: racksTodos, isLoading } = trpc.estoque.listarRacks.useQuery()
+  const racks = modo === 'pecas' ? (racksTodos ?? []).filter((r) => filtroTipo === 'todos' || (r.tipo ?? 'porta_pallet') === filtroTipo) : racksTodos
+  const selecionado = (racksTodos ?? []).find((r) => r.id === selecionadoId) ?? null
 
   const vagaAberta = selecionado?.vagas.find((v) => v.id === vagaAbertaId) ?? null
 
@@ -567,21 +593,36 @@ function AbaRacks() {
     onSuccess: () => { toast.success('Vaga excluída'); setExcluindoVaga(null); invalidar() },
     onError: (e) => toast.error(e.message),
   })
-  function fecharModalRack() { setModalAberto(false); setEditandoRack(null); setCodigo(''); setAndares('1'); setObservacoesRack('') }
+  function fecharModalRack() { setModalAberto(false); setEditandoRack(null); setCodigo(''); setAndares('1'); setObservacoesRack(''); setTipoNovo('porta_pallet'); setCaixasPorNivel('6') }
   function abrirEdicaoRack(r: Rack) { setEditandoRack(r); setCodigo(r.codigo); setAndares(String(r.andaresCount)); setObservacoesRack(r.observacoes ?? ''); setModalAberto(true) }
   function salvarRack() {
     if (!codigo.trim()) return
     if (editandoRack) atualizarMut.mutate({ id: editandoRack.id, codigo, andaresCount: Number(andares) || 1, observacoes: observacoesRack || undefined })
-    else criarMut.mutate({ codigo, andaresCount: Number(andares) || 1, observacoes: observacoesRack || undefined })
+    else criarMut.mutate({ codigo: codigo.trim(), andaresCount: Number(andares) || 1, observacoes: observacoesRack || undefined, tipo: tipoNovo, caixasPorNivel: tipoNovo === 'estante' ? Math.max(1, Math.min(60, Number(caixasPorNivel) || 1)) : undefined })
   }
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
       <div className="lg:col-span-1 space-y-3">
-        <Button size="sm" className="w-full" onClick={() => setModalAberto(true)}><Plus size={14} className="mr-1" /> Novo Porta-Pallet</Button>
+        {modo === 'pecas' ? (
+          <div className="grid grid-cols-2 gap-2">
+            <Button size="sm" onClick={() => { setTipoNovo('porta_pallet'); setModalAberto(true) }}><Plus size={14} className="mr-1" /> Porta-pallet</Button>
+            <Button size="sm" onClick={() => { setTipoNovo('estante'); setCodigo(proximoCodigoEstante(racksTodos ?? [])); setAndares('5'); setModalAberto(true) }}><Plus size={14} className="mr-1" /> Estante</Button>
+          </div>
+        ) : (
+          <Button size="sm" className="w-full" onClick={() => setModalAberto(true)}><Plus size={14} className="mr-1" /> Novo Porta-Pallet</Button>
+        )}
+        {modo === 'pecas' && (
+          <div className="flex gap-1 rounded-lg bg-dark-800 p-1">
+            {([['todos', 'Todos'], ['porta_pallet', 'Porta-pallets'], ['estante', 'Estantes']] as const).map(([v, l]) => (
+              <button key={v} onClick={() => setFiltroTipo(v)} className={`flex-1 rounded-md px-2 py-1.5 text-xs ${filtroTipo === v ? 'bg-dark-600 text-dark-50' : 'text-dark-400 hover:text-dark-200'}`}>{l}</button>
+            ))}
+          </div>
+        )}
 
         <div className="grid grid-cols-2 gap-2">
           {(racks ?? []).map((r) => {
+            if (ehEstante(r.tipo)) return <CartaoEstante key={r.id} rack={r as Rack} selecionado={selecionadoId === r.id} onClick={() => setSelecionadoId(r.id)} />
             const isSelected = selecionadoId === r.id
             const totalCap = r.vagas.reduce((s, v) => s + v.capacidade, 0)
             const totalOcup = r.vagas.reduce((s, v) => s + ocupacaoVaga(v), 0)
@@ -601,7 +642,7 @@ function AbaRacks() {
               </button>
             )
           })}
-          {!isLoading && (!racks || racks.length === 0) && <p className="col-span-full text-sm text-dark-500 text-center py-6">Nenhum porta-pallet cadastrado ainda</p>}
+          {!isLoading && (!racks || racks.length === 0) && <p className="col-span-full text-sm text-dark-500 text-center py-6">{filtroTipo === 'estante' ? 'Nenhuma estante cadastrada ainda' : 'Nenhum porta-pallet cadastrado ainda'}</p>}
         </div>
       </div>
 
@@ -609,8 +650,10 @@ function AbaRacks() {
         {!selecionado ? (
           <div className="bg-dark-800 border border-dark-600 rounded-xl flex flex-col items-center justify-center gap-2 py-16 text-dark-500">
             <Layers size={28} />
-            <p className="text-sm">Selecione um porta-pallet para ver os andares e vagas</p>
+            <p className="text-sm">{modo === 'pecas' ? 'Selecione um porta-pallet ou uma estante' : 'Selecione um porta-pallet para ver os andares e vagas'}</p>
           </div>
+        ) : ehEstante(selecionado.tipo) ? (
+          <DetalheEstante rack={selecionado as Rack} onEditar={() => abrirEdicaoRack(selecionado as Rack)} onExcluir={() => setExcluindoRack(selecionado as Rack)} onAbrirCaixa={(id) => setVagaAbertaId(id)} onExcluirCaixa={(v) => setExcluindoVaga(v)} />
         ) : (
           <div className="bg-dark-800 border border-dark-600 rounded-xl p-4 space-y-5">
             <div className="flex items-center justify-between">
@@ -688,10 +731,23 @@ function AbaRacks() {
         )}
       </div>
 
-      <Modal open={modalAberto} onClose={fecharModalRack} title={editandoRack ? 'Editar Porta-Pallet' : 'Novo Porta-Pallet'} size="sm">
+      <Modal open={modalAberto} onClose={fecharModalRack} title={(editandoRack ? ehEstante(editandoRack.tipo) : tipoNovo === 'estante') ? (editandoRack ? 'Editar estante' : 'Nova estante') : editandoRack ? 'Editar Porta-Pallet' : 'Novo Porta-Pallet'} size="sm">
         <div className="p-5 space-y-4">
-          <Input label="Código" value={codigo} onChange={(e) => setCodigo(e.target.value)} placeholder="ex: A" />
-          <Input label="Número de andares" type="number" value={andares} onChange={(e) => setAndares(e.target.value)} />
+          {(editandoRack ? ehEstante(editandoRack.tipo) : tipoNovo === 'estante') ? (
+            <>
+              <Input label="Código da estante" value={codigo} onChange={(e) => setCodigo(e.target.value.toUpperCase())} placeholder="ex: E01" />
+              <Input label="Quantos níveis (prateleiras)" type="number" min={1} max={30} value={andares} onChange={(e) => setAndares(e.target.value)} />
+              {!editandoRack && <Input label="Quantas caixas em cada nível" type="number" min={1} max={60} value={caixasPorNivel} onChange={(e) => setCaixasPorNivel(e.target.value)} />}
+              <p className="text-xs text-dark-400 -mt-2">
+                {editandoRack ? 'Se aumentar os níveis, adicione as caixas do nível novo na tela da estante.' : `Cria ${Math.max(1, Number(andares) || 1) * Math.max(1, Number(caixasPorNivel) || 1)} caixas: ${codigo || 'E01'}-1-C01 até ${codigo || 'E01'}-${Math.max(1, Number(andares) || 1)}-C${String(Math.max(1, Number(caixasPorNivel) || 1)).padStart(2, '0')}. Nível 1 é o de baixo; caixa 01 é a da esquerda. Depois dá para pôr mais ou tirar caixas em cada nível.`}
+              </p>
+            </>
+          ) : (
+            <>
+              <Input label="Código" value={codigo} onChange={(e) => setCodigo(e.target.value)} placeholder="ex: A" />
+              <Input label="Número de andares" type="number" value={andares} onChange={(e) => setAndares(e.target.value)} />
+            </>
+          )}
           <Input label="Observações" value={observacoesRack} onChange={(e) => setObservacoesRack(e.target.value)} />
           <Button className="w-full" disabled={!codigo.trim()} loading={criarMut.isPending || atualizarMut.isPending} onClick={salvarRack}>
             {editandoRack ? 'Salvar' : 'Criar'}
@@ -699,9 +755,9 @@ function AbaRacks() {
         </div>
       </Modal>
 
-      <Modal open={!!excluindoRack} onClose={() => setExcluindoRack(null)} title="Excluir porta-pallet" size="sm">
+      <Modal open={!!excluindoRack} onClose={() => setExcluindoRack(null)} title={ehEstante(excluindoRack?.tipo) ? 'Excluir estante' : 'Excluir porta-pallet'} size="sm">
         <div className="p-5 space-y-4">
-          <p className="text-sm text-dark-300">Excluir o porta-pallet "{excluindoRack?.codigo}"? Isso também remove todas as vagas dele.</p>
+          <p className="text-sm text-dark-300">{ehEstante(excluindoRack?.tipo) ? `Excluir a estante "${excluindoRack?.codigo}"? Isso remove todas as caixas dela; o que estiver guardado sai e fica no histórico.` : `Excluir o porta-pallet "${excluindoRack?.codigo}"? Isso também remove todas as vagas dele.`}</p>
           <div className="flex gap-2">
             <Button variant="secondary" className="flex-1" onClick={() => setExcluindoRack(null)}>Cancelar</Button>
             <Button variant="danger" className="flex-1" loading={excluirRackMut.isPending} onClick={() => excluindoRack && excluirRackMut.mutate({ id: excluindoRack.id })}>Excluir</Button>
@@ -709,9 +765,9 @@ function AbaRacks() {
         </div>
       </Modal>
 
-      <Modal open={!!excluindoVaga} onClose={() => setExcluindoVaga(null)} title="Excluir vaga" size="sm">
+      <Modal open={!!excluindoVaga} onClose={() => setExcluindoVaga(null)} title={ehEstante(selecionado?.tipo) ? 'Excluir caixa' : 'Excluir vaga'} size="sm">
         <div className="p-5 space-y-4">
-          <p className="text-sm text-dark-300">Excluir a vaga {excluindoVaga?.posicao} do andar {excluindoVaga?.andar}?</p>
+          <p className="text-sm text-dark-300">{ehEstante(selecionado?.tipo) && excluindoVaga ? `Excluir a caixa ${codigoLocal(selecionado!.codigo, excluindoVaga.andar, excluindoVaga.posicao, null, 'estante')}?` : `Excluir a vaga ${excluindoVaga?.posicao} do andar ${excluindoVaga?.andar}?`}</p>
           <div className="flex gap-2">
             <Button variant="secondary" className="flex-1" onClick={() => setExcluindoVaga(null)}>Cancelar</Button>
             <Button variant="danger" className="flex-1" loading={excluirVagaMut.isPending} onClick={() => excluindoVaga && excluirVagaMut.mutate({ id: excluindoVaga.id })}>Excluir</Button>
@@ -719,7 +775,7 @@ function AbaRacks() {
         </div>
       </Modal>
 
-      {vagaAberta && selecionado && <ModalVaga vaga={vagaAberta} rackCodigo={selecionado.codigo} onClose={() => setVagaAbertaId(null)} />}
+      {vagaAberta && selecionado && <ModalVaga vaga={vagaAberta as Vaga} rackCodigo={selecionado.codigo} rackTipo={selecionado.tipo} onClose={() => setVagaAbertaId(null)} />}
     </div>
   )
 }

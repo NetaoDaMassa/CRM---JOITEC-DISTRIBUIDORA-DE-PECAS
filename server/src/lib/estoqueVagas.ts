@@ -19,15 +19,29 @@ export function etapaJaSaiu(stage: string): boolean {
   return ETAPAS_JA_SAIU.includes(stage)
 }
 
-export function textoVaga(v: { andar: number; posicao: number; portaPallet: { codigo: string } }): string {
-  return `${v.portaPallet.codigo} · Andar ${v.andar} · Vaga ${String(v.posicao).padStart(2, '0')}`
+type Lugar = { andar: number; posicao: number; portaPallet: { codigo: string; tipo?: string | null } }
+const pad2 = (n: number) => String(n).padStart(2, '0')
+
+// Estante de prateleira (João, 2026-12-16): cada vaga é uma caixa.
+export const ehEstante = (v: { portaPallet: { tipo?: string | null } }) => v.portaPallet.tipo === 'estante'
+
+export function textoVaga(v: Lugar): string {
+  if (ehEstante(v)) return `Estante ${v.portaPallet.codigo} · Nível ${v.andar} · Caixa ${pad2(v.posicao)}`
+  return `${v.portaPallet.codigo} · Andar ${v.andar} · Vaga ${pad2(v.posicao)}`
+}
+
+// Texto da posição de uma peça: vaga + pallet (caixa de estante não tem pallet).
+export function textoPosicao(v: Lugar, pallet?: number | null): string {
+  return ehEstante(v) || pallet == null ? textoVaga(v) : `${textoVaga(v)} · Pallet ${pallet}`
 }
 
 // Código curto da localização: A-1-01-P1 (porta-palete, andar, vaga, palete).
-export function codigoLocal(v: { andar: number; posicao: number; portaPallet: { codigo: string } }, pallet?: number | null): string {
+export function codigoLocal(v: Lugar, pallet?: number | null): string {
+  // Estante: E01-3-C04 = estante, nível, caixa.
+  if (ehEstante(v)) return `${v.portaPallet.codigo}-${v.andar}-C${pad2(v.posicao)}`
   // Porta-pallet do SAP (Joitec): PP01-01-01 = porta-pallet, posição, altura.
-  if (/^PP\d+$/.test(v.portaPallet.codigo)) return `${v.portaPallet.codigo}-${String(v.posicao).padStart(2, '0')}-${String(v.andar).padStart(2, '0')}${pallet ? `-P${pallet}` : ''}`
-  return `${v.portaPallet.codigo}-${v.andar}-${String(v.posicao).padStart(2, '0')}${pallet ? `-P${pallet}` : ''}`
+  if (/^PP\d+$/.test(v.portaPallet.codigo)) return `${v.portaPallet.codigo}-${pad2(v.posicao)}-${pad2(v.andar)}${pallet ? `-P${pallet}` : ''}`
+  return `${v.portaPallet.codigo}-${v.andar}-${pad2(v.posicao)}${pallet ? `-P${pallet}` : ''}`
 }
 
 async function buscarMaquina(id: number, empresaId: number) {
@@ -87,6 +101,7 @@ export async function definirVaga(p: { maquinaId: number; vagaId: number | null;
       throw new TRPCError({ code: 'BAD_REQUEST', message: `A máquina ${m.numeroSerie} já saiu do estoque` })
     const vaga = await db.query.estoqueVagas.findFirst({ where: eq(estoqueVagas.id, p.vagaId), with: { portaPallet: true, maquinas: true } })
     if (!vaga || vaga.portaPallet.empresaId !== p.empresaId) throw new TRPCError({ code: 'NOT_FOUND', message: 'Vaga não encontrada' })
+    if (ehEstante(vaga)) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Estante é para itens pequenos — máquina vai no porta-pallet' })
     // Regras (João, 2026-12-14): grande = vaga inteira (os 2 paletes);
     // média = 1 palete inteiro; pequena (secadores etc.) = quantas couberem
     // no palete, sem limite fixo, desde que não tenha média/grande nele.
@@ -166,7 +181,11 @@ export async function guardarPeca(p: { empresaId: number; userId: number; vagaId
   const fatia = 1 / porPalletDe(mapa, p.itemCodigo)
   const cabe = (i: number) => uso[i] + fatia <= 1 + 1e-6
   let pallet: number
-  if (p.pallet != null) {
+  if (ehEstante(vaga)) {
+    // Caixa de estante: um lugar só, sem conta de "cabe por pallet" — o
+    // almoxarife sabe se cabe; pode misturar itens na mesma caixa.
+    pallet = 1
+  } else if (p.pallet != null) {
     if (p.pallet < 1 || p.pallet > vaga.capacidade) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Pallet inválido' })
     if (!cabe(p.pallet - 1)) throw new TRPCError({ code: 'BAD_REQUEST', message: `O pallet ${p.pallet} dessa vaga não tem espaço para esse item` })
     pallet = p.pallet
@@ -175,7 +194,7 @@ export async function guardarPeca(p: { empresaId: number; userId: number; vagaId
     if (livre < 0) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Esse item não cabe nesta vaga' })
     pallet = livre + 1
   }
-  const local = `${textoVaga(vaga)} · Pallet ${pallet}`
+  const local = textoPosicao(vaga, pallet)
   let id = p.pecaId
   if (id) {
     await db.update(estoquePecas).set({ vagaId: vaga.id, pallet, updatedAt: agoraSqlite() }).where(and(eq(estoquePecas.id, id), eq(estoquePecas.empresaId, p.empresaId)))
@@ -198,12 +217,12 @@ export async function tirarPeca(p: { id: number; empresaId: number; userId: numb
   const peca = await buscarPeca(p.id, p.empresaId)
   await db.delete(estoquePecas).where(eq(estoquePecas.id, peca.id))
   const qtd = peca.quantidade != null ? ` (${peca.quantidade} un.)` : ''
-  await db.insert(estoqueMovimentos).values({ empresaId: p.empresaId, numeroSerie: peca.itemCodigo, userId: p.userId, tipo: 'saida', local: `${textoVaga(peca.vaga)} · Pallet ${peca.pallet}`, motivo: p.motivo ?? `Tirado da vaga${qtd}`, quantidade: peca.quantidade, pedidoId: p.pedidoId ?? null })
+  await db.insert(estoqueMovimentos).values({ empresaId: p.empresaId, numeroSerie: peca.itemCodigo, userId: p.userId, tipo: 'saida', local: textoPosicao(peca.vaga, peca.pallet), motivo: p.motivo ?? `Tirado da vaga${qtd}`, quantidade: peca.quantidade, pedidoId: p.pedidoId ?? null })
 }
 
 export async function moverPeca(p: { id: number; empresaId: number; userId: number; vagaId: number; pallet?: number | null; pedidoId?: number }) {
   const peca = await buscarPeca(p.id, p.empresaId)
-  const de = `${textoVaga(peca.vaga)} · Pallet ${peca.pallet}`
+  const de = textoPosicao(peca.vaga, peca.pallet)
   // Saída antes da entrada no histórico; se não couber no destino, desfaz.
   const [saida] = await db.insert(estoqueMovimentos).values({ empresaId: p.empresaId, numeroSerie: peca.itemCodigo, userId: p.userId, tipo: 'saida', local: de, motivo: 'Mudou de lugar', quantidade: peca.quantidade, pedidoId: p.pedidoId ?? null }).returning({ id: estoqueMovimentos.id })
   try {
@@ -221,7 +240,7 @@ export async function retirarParteDaPeca(p: { id: number; empresaId: number; use
   if (p.quantidade == null || peca.quantidade == null || p.quantidade >= peca.quantidade - 1e-9) return tirarPeca({ id: peca.id, empresaId: p.empresaId, userId: p.userId, motivo: p.motivo, pedidoId: p.pedidoId })
   const resto = Math.round((peca.quantidade - p.quantidade) * 1000) / 1000
   await db.update(estoquePecas).set({ quantidade: resto, updatedAt: agoraSqlite() }).where(eq(estoquePecas.id, peca.id))
-  await db.insert(estoqueMovimentos).values({ empresaId: p.empresaId, numeroSerie: peca.itemCodigo, userId: p.userId, tipo: 'saida', local: `${textoVaga(peca.vaga)} · Pallet ${peca.pallet}`, motivo: p.motivo ?? `Tirado ${p.quantidade} un. (ficaram ${resto})`, quantidade: p.quantidade, pedidoId: p.pedidoId ?? null })
+  await db.insert(estoqueMovimentos).values({ empresaId: p.empresaId, numeroSerie: peca.itemCodigo, userId: p.userId, tipo: 'saida', local: textoPosicao(peca.vaga, peca.pallet), motivo: p.motivo ?? `Tirado ${p.quantidade} un. (ficaram ${resto})`, quantidade: p.quantidade, pedidoId: p.pedidoId ?? null })
 }
 
 // Move `quantidade` (ou tudo) de uma posição pra outra. Se o mesmo item já
@@ -230,9 +249,11 @@ export async function moverParteDaPeca(p: { id: number; empresaId: number; userI
   const peca = await buscarPeca(p.id, p.empresaId)
   const tudo = p.quantidade == null || peca.quantidade == null || p.quantidade >= peca.quantidade - 1e-9
   const qtd = tudo ? peca.quantidade : p.quantidade!
-  const de = `${textoVaga(peca.vaga)} · Pallet ${peca.pallet}`
-  const ja = p.pallet != null
-    ? await db.query.estoquePecas.findFirst({ where: and(eq(estoquePecas.empresaId, p.empresaId), eq(estoquePecas.vagaId, p.vagaId), eq(estoquePecas.pallet, p.pallet), eq(estoquePecas.itemCodigo, peca.itemCodigo)), with: { vaga: { with: { portaPallet: true } } } })
+  const de = textoPosicao(peca.vaga, peca.pallet)
+  const destinoVaga = await vagaDaEmpresa(p.vagaId, p.empresaId)
+  const palletDestino = ehEstante(destinoVaga) ? 1 : p.pallet
+  const ja = palletDestino != null
+    ? await db.query.estoquePecas.findFirst({ where: and(eq(estoquePecas.empresaId, p.empresaId), eq(estoquePecas.vagaId, p.vagaId), eq(estoquePecas.pallet, palletDestino), eq(estoquePecas.itemCodigo, peca.itemCodigo)), with: { vaga: { with: { portaPallet: true } } } })
     : null
   if (ja && ja.id === peca.id) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Origem e destino são o mesmo lugar' })
   if (ja) {
@@ -240,7 +261,7 @@ export async function moverParteDaPeca(p: { id: number; empresaId: number; userI
     if (tudo) await db.delete(estoquePecas).where(eq(estoquePecas.id, peca.id))
     else await db.update(estoquePecas).set({ quantidade: Math.round((peca.quantidade! - qtd!) * 1000) / 1000, updatedAt: agoraSqlite() }).where(eq(estoquePecas.id, peca.id))
     await db.update(estoquePecas).set({ quantidade: ja.quantidade != null && qtd != null ? Math.round((ja.quantidade + qtd) * 1000) / 1000 : ja.quantidade, updatedAt: agoraSqlite() }).where(eq(estoquePecas.id, ja.id))
-    const para = `${textoVaga(ja.vaga)} · Pallet ${ja.pallet}`
+    const para = textoPosicao(ja.vaga, ja.pallet)
     await db.insert(estoqueMovimentos).values({ empresaId: p.empresaId, numeroSerie: peca.itemCodigo, userId: p.userId, tipo: 'saida', local: de, motivo: `Mudou para ${para}`, quantidade: qtd, pedidoId: p.pedidoId ?? null })
     await db.insert(estoqueMovimentos).values({ empresaId: p.empresaId, numeroSerie: peca.itemCodigo, userId: p.userId, tipo: 'entrada', local: para, motivo: `Veio de ${de} (juntou com o que já estava)`, quantidade: qtd, pedidoId: p.pedidoId ?? null })
     return { pallet: ja.pallet }

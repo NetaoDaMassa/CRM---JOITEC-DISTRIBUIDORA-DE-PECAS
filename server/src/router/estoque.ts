@@ -8,9 +8,9 @@ import { and, desc, eq, inArray, like, or } from 'drizzle-orm'
 import { TRPCError } from '@trpc/server'
 import { router, adminProcedure } from './_base.js'
 import { db } from '../db/client.js'
-import { configuracoes, empresas, estoquePortaPallets, estoqueVagas, estoqueMaquinas, estoqueMovimentos, estoqueCatalogoModelos, estoquePecas, sapCatalogoItens, sapEstoqueItens, users } from '../db/schema.js'
+import { configuracoes, empresas, estoquePortaPallets, estoqueVagas, estoqueMaquinas, estoqueMovimentos, estoqueCatalogoModelos, estoquePecas, estoquePedidosMudanca, sapCatalogoItens, sapEstoqueItens, users } from '../db/schema.js'
 import { agoraSqlite } from '../lib/dataBr.js'
-import { anotarVinculoPedido, codigoLocal, definirVaga, guardarPeca, mapaPorPallet, moverPeca, normModelo, porPalletDe, tirarPeca } from '../lib/estoqueVagas.js'
+import { anotarVinculoPedido, codigoLocal, definirVaga, ehEstante, guardarPeca, mapaPorPallet, moverPeca, normModelo, porPalletDe, tirarPeca } from '../lib/estoqueVagas.js'
 import { filialDaEmpresa } from '../lib/sapEstoque.js'
 import { getConfigTexto } from '../lib/configuracoes.js'
 import { fotosDosItens } from '../lib/fotosProdutos.js'
@@ -31,6 +31,39 @@ async function assertPecas(empresaId: number) {
   const e = await assertEmpresaEstoque(empresaId)
   if (e.modo !== 'pecas' || e.filial == null) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Essa empresa guarda máquinas, não peças' })
   return { ...e, filial: e.filial }
+}
+
+// Caixas de estante com mínimo e abaixo dele (inclui caixa vazia).
+export async function caixasParaRepor(empresaId: number) {
+  const [racks, pendentes] = await Promise.all([
+    db.query.estoquePortaPallets.findMany({ where: eq(estoquePortaPallets.empresaId, empresaId), with: { vagas: { with: { pecas: true } } } }),
+    db.query.estoquePedidosMudanca.findMany({ where: and(eq(estoquePedidosMudanca.empresaId, empresaId), eq(estoquePedidosMudanca.status, 'pendente')), columns: { id: true, destinoVagaId: true } }),
+  ])
+  // Onde o item está fora das estantes (reserva nos porta-pallets).
+  const reservas = new Map<string, { pecaId: number; codigo: string; quantidade: number | null }[]>()
+  for (const r of racks) {
+    if (r.tipo === 'estante') continue
+    for (const v of r.vagas) for (const p of v.pecas) {
+      const l = reservas.get(p.itemCodigo) ?? []
+      l.push({ pecaId: p.id, codigo: codigoLocal({ andar: v.andar, posicao: v.posicao, portaPallet: r }, p.pallet), quantidade: p.quantidade })
+      reservas.set(p.itemCodigo, l)
+    }
+  }
+  const lista = []
+  for (const r of racks) {
+    if (r.tipo !== 'estante') continue
+    for (const v of r.vagas) {
+      if (v.minimo == null || !v.itemMinimo) continue
+      const doItem = v.pecas.filter((p) => p.itemCodigo === v.itemMinimo)
+      const atual = Math.round(doItem.reduce((s, p) => s + (p.quantidade ?? 0), 0) * 1000) / 1000
+      if (doItem.some((p) => p.quantidade == null) || atual >= v.minimo) continue
+      lista.push({
+        vagaId: v.id, rackId: r.id, codigo: codigoLocal({ andar: v.andar, posicao: v.posicao, portaPallet: r }), itemCodigo: v.itemMinimo, itemNome: doItem[0]?.itemNome ?? null,
+        atual, minimo: v.minimo, reservas: reservas.get(v.itemMinimo) ?? [], pedidoPendente: pendentes.find((p) => p.destinoVagaId === v.id)?.id ?? null,
+      })
+    }
+  }
+  return lista.sort((a, b) => a.codigo.localeCompare(b.codigo, 'pt-BR', { numeric: true }))
 }
 
 export const estoqueRouter = router({
@@ -73,14 +106,26 @@ export const estoqueRouter = router({
     const fotosModelo = await fotosParaModelos(racks.flatMap((r) => r.vagas.flatMap((v) => v.maquinas.map((m) => m.modelo))))
     return racks.map((r) => ({
       ...r,
-      vagas: r.vagas.map((v) => ({ ...v, maquinas: v.maquinas.map((m) => ({ ...m, quantidade: null as number | null, observacoes: null as string | null, porPallet: porPalletDe(mapa, m.modelo), foto: fotoDoModelo(fotosModelo, m.modelo), local: codigoLocal({ andar: v.andar, posicao: v.posicao, portaPallet: { codigo: r.codigo } }, m.pallet) })) })),
+      vagas: r.vagas.map((v) => ({ ...v, maquinas: v.maquinas.map((m) => ({ ...m, quantidade: null as number | null, observacoes: null as string | null, porPallet: porPalletDe(mapa, m.modelo), foto: fotoDoModelo(fotosModelo, m.modelo), local: codigoLocal({ andar: v.andar, posicao: v.posicao, portaPallet: { codigo: r.codigo, tipo: r.tipo } }, m.pallet) })) })),
     }))
   }),
 
-  criarRack: adminProcedure.input(z.object({ codigo: z.string().min(1), andaresCount: z.number().min(1).default(1), observacoes: z.string().optional() })).mutation(async ({ ctx, input }) => {
-    await assertEmpresaEstoque(ctx.empresaId)
-    const result = await db.insert(estoquePortaPallets).values({ empresaId: ctx.empresaId, ...input })
-    return { id: Number(result.lastInsertRowid) }
+  // Estante (João, 2026-12-16): já cria as caixas — `caixasPorNivel` em
+  // cada nível (dá pra pôr mais/menos caixas num nível depois).
+  criarRack: adminProcedure.input(z.object({ codigo: z.string().trim().min(1).max(20), andaresCount: z.number().int().min(1).max(30).default(1), observacoes: z.string().optional(), tipo: z.enum(['porta_pallet', 'estante']).default('porta_pallet'), caixasPorNivel: z.number().int().min(1).max(60).optional() })).mutation(async ({ ctx, input }) => {
+    const { modo } = await assertEmpresaEstoque(ctx.empresaId)
+    if (input.tipo === 'estante' && modo !== 'pecas') throw new TRPCError({ code: 'BAD_REQUEST', message: 'Estante é para peças (Joitec e Odin Tubos)' })
+    const ja = await db.query.estoquePortaPallets.findFirst({ where: and(eq(estoquePortaPallets.empresaId, ctx.empresaId), eq(estoquePortaPallets.codigo, input.codigo)) })
+    if (ja) throw new TRPCError({ code: 'CONFLICT', message: `Já existe ${ja.tipo === 'estante' ? 'uma estante' : 'um porta-pallet'} com o código ${input.codigo}` })
+    const { caixasPorNivel, ...valores } = input
+    const result = await db.insert(estoquePortaPallets).values({ empresaId: ctx.empresaId, ...valores })
+    const id = Number(result.lastInsertRowid)
+    if (input.tipo === 'estante' && caixasPorNivel) {
+      for (let andar = 1; andar <= input.andaresCount; andar++)
+        for (let posicao = 1; posicao <= caixasPorNivel; posicao++)
+          await db.insert(estoqueVagas).values({ portaPalletId: id, andar, posicao, capacidade: 1 })
+    }
+    return { id }
   }),
 
   atualizarRack: adminProcedure.input(z.object({ id: z.number(), codigo: z.string().optional(), andaresCount: z.number().optional(), observacoes: z.string().optional() })).mutation(async ({ ctx, input }) => {
@@ -133,19 +178,45 @@ export const estoqueRouter = router({
 
   // ── Vagas ──────────────────────────────────────────────────────────────
   criarVagas: adminProcedure
-    .input(z.object({ portaPalletId: z.number(), andar: z.number(), quantidade: z.number().min(1).max(50), capacidade: z.number().min(1).default(2) }))
-    .mutation(async ({ input }) => {
+    .input(z.object({ portaPalletId: z.number(), andar: z.number(), quantidade: z.number().min(1).max(60), capacidade: z.number().min(1).default(2) }))
+    .mutation(async ({ ctx, input }) => {
+      await assertEmpresaEstoque(ctx.empresaId)
+      const rack = await db.query.estoquePortaPallets.findFirst({ where: and(eq(estoquePortaPallets.id, input.portaPalletId), eq(estoquePortaPallets.empresaId, ctx.empresaId)) })
+      if (!rack) throw new TRPCError({ code: 'NOT_FOUND', message: 'Porta-pallet não encontrado' })
       const existentes = await db.query.estoqueVagas.findMany({ where: and(eq(estoqueVagas.portaPalletId, input.portaPalletId), eq(estoqueVagas.andar, input.andar)) })
       const proximaPosicao = existentes.reduce((acc, v) => Math.max(acc, v.posicao), 0) + 1
       const criadas = []
       for (let i = 0; i < input.quantidade; i++) {
-        const result = await db.insert(estoqueVagas).values({ portaPalletId: input.portaPalletId, andar: input.andar, posicao: proximaPosicao + i, capacidade: input.capacidade })
+        const result = await db.insert(estoqueVagas).values({ portaPalletId: input.portaPalletId, andar: input.andar, posicao: proximaPosicao + i, capacidade: rack.tipo === 'estante' ? 1 : input.capacidade })
         criadas.push(Number(result.lastInsertRowid))
       }
       return { ids: criadas }
     }),
 
-  excluirVaga: adminProcedure.input(z.object({ id: z.number() })).mutation(async ({ input }) => {
+  // Mínimo da caixa (estante): abaixo dele aparece "Repor" e o alerta no
+  // relatório. null = sem mínimo.
+  definirMinimo: adminProcedure.input(z.object({ vagaId: z.number(), itemCodigo: z.string().trim().min(1).nullable(), minimo: z.number().min(0).nullable() })).mutation(async ({ ctx, input }) => {
+    await assertPecas(ctx.empresaId)
+    const v = await db.query.estoqueVagas.findFirst({ where: eq(estoqueVagas.id, input.vagaId), with: { portaPallet: true } })
+    if (!v || v.portaPallet.empresaId !== ctx.empresaId) throw new TRPCError({ code: 'NOT_FOUND', message: 'Caixa não encontrada' })
+    if (!ehEstante(v)) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Mínimo é só para caixa de estante' })
+    const sem = input.minimo == null || input.minimo <= 0 || !input.itemCodigo
+    await db.update(estoqueVagas).set({ minimo: sem ? null : input.minimo, itemMinimo: sem ? null : input.itemCodigo }).where(eq(estoqueVagas.id, v.id))
+    return { ok: true }
+  }),
+
+  // Caixas abaixo do mínimo + onde tem o mesmo item nos porta-pallets pra
+  // repor (pedido de mudança sugerido).
+  caixasParaRepor: adminProcedure.query(async ({ ctx }) => {
+    await assertPecas(ctx.empresaId)
+    return caixasParaRepor(ctx.empresaId)
+  }),
+
+  excluirVaga: adminProcedure.input(z.object({ id: z.number() })).mutation(async ({ ctx, input }) => {
+    await assertEmpresaEstoque(ctx.empresaId)
+    const v = await db.query.estoqueVagas.findFirst({ where: eq(estoqueVagas.id, input.id), with: { portaPallet: true, pecas: { columns: { id: true } }, maquinas: { columns: { id: true } } } })
+    if (!v || v.portaPallet.empresaId !== ctx.empresaId) throw new TRPCError({ code: 'NOT_FOUND', message: 'Vaga não encontrada' })
+    if (v.pecas.length || v.maquinas.length) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Tire o que está guardado antes de excluir' })
     await db.delete(estoqueVagas).where(eq(estoqueVagas.id, input.id))
     return { ok: true }
   }),
@@ -284,7 +355,7 @@ export const estoqueRouter = router({
     const onde = new Map<string, { id: number; vagaId: number; local: string; quantidade: number | null }[]>()
     for (const p of guardadas) {
       const l = onde.get(p.itemCodigo) ?? []
-      const local = /^PP\d+$/.test(p.vaga.portaPallet.codigo) ? codigoLocal(p.vaga) : `${p.vaga.portaPallet.codigo} · Andar ${p.vaga.andar} · Vaga ${p.vaga.posicao} · Pallet ${p.pallet}`
+      const local = /^PP\d+$/.test(p.vaga.portaPallet.codigo) || ehEstante(p.vaga) ? codigoLocal(p.vaga) : `${p.vaga.portaPallet.codigo} · Andar ${p.vaga.andar} · Vaga ${p.vaga.posicao} · Pallet ${p.pallet}`
       l.push({ id: p.id, vagaId: p.vagaId, local, quantidade: p.quantidade })
       onde.set(p.itemCodigo, l)
     }
