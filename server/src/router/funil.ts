@@ -4,6 +4,7 @@ import { chegadasNaCarteira } from '../lib/chegouNaCarteira.js'
 import { ehClienteBalcao } from '../lib/consumidorFinalBalcao.js'
 import { z } from 'zod'
 import { CATEGORIAS_PERDA, erroMotivoPerda } from '../lib/motivosPerda.js'
+import { erroNaoCompramosExisteNoSap } from '../lib/motivosPerdaItens.js'
 import { motivoPerdaJaRegistrado, motivoPerdaMudou, MSG_MOTIVO_TRAVADO, auditarTrocaMotivo } from '../lib/motivosPerdaTrava.js'
 import { and, eq, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm'
 import { router, protectedProcedure, adminProcedure, adminOrFeatureProcedure, featureProcedure, temFeature } from './_base.js'
@@ -734,7 +735,7 @@ export const funilRouter = router({
         if (motivoPerdaMudou(funil, input)) throw new Error(MSG_MOTIVO_TRAVADO)
         updates.dataEntradaEtapa = funil.dataEntradaEtapa
       } else if (input.etapa === 'perdido') {
-        const erro = erroMotivoPerda(input.motivoPerdaCategoria, input.motivoPerdaObservacao, input.motivoPerdaConcorrente, input.motivoPerdaItem)
+        const erro = erroMotivoPerda(input.motivoPerdaCategoria, input.motivoPerdaObservacao, input.motivoPerdaConcorrente, input.motivoPerdaItem) ?? (await erroNaoCompramosExisteNoSap(input.motivoPerdaItem))
         if (erro) throw new Error(erro)
         await auditarTrocaMotivo(funil, input.motivoPerdaCategoria!, input.motivoPerdaObservacao!, ctx.user.id)
         updates.motivoPerdaCategoria = input.motivoPerdaCategoria
@@ -951,7 +952,7 @@ export const funilRouter = router({
       }
 
       if (input.novaEtapa === 'perdido') {
-        const erro = erroMotivoPerda(input.motivoPerdaCategoria, input.motivoPerdaObservacao, input.motivoPerdaConcorrente, input.motivoPerdaItem)
+        const erro = erroMotivoPerda(input.motivoPerdaCategoria, input.motivoPerdaObservacao, input.motivoPerdaConcorrente, input.motivoPerdaItem) ?? (await erroNaoCompramosExisteNoSap(input.motivoPerdaItem))
         if (erro) throw new Error(erro)
       }
 

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { itensDoMotivo } from '../lib/motivosPerda.js'
 import { and, between, count, desc, eq, inArray, isNotNull, isNull, or, sql, sum } from 'drizzle-orm'
 import { router, protectedProcedure, superAdminProcedure } from './_base.js'
 import { db } from '../db/client.js'
@@ -1402,7 +1403,7 @@ export const reportsRouter = router({
       .groupBy(funilMensal.motivoPerdaCategoria)
       .orderBy(desc(count()))
 
-    const porItem = await db
+    const porItemBruto = await db
       .select({ item: funilMensal.motivoPerdaItem, quantidade: count() })
       .from(funilMensal)
       .innerJoin(users, eq(users.id, funilMensal.vendedorId))
@@ -1410,6 +1411,10 @@ export const reportsRouter = router({
       .where(and(...filtros, sql`${funilMensal.motivoPerdaItem} is not null`))
       .groupBy(funilMensal.motivoPerdaItem)
       .orderBy(desc(count()))
+    // Perda com vários itens (um por linha) conta em cada item.
+    const somaItens = new Map<string, number>()
+    for (const r of porItemBruto) for (const it of itensDoMotivo(r.item)) somaItens.set(it, (somaItens.get(it) ?? 0) + Number(r.quantidade))
+    const porItem = [...somaItens.entries()].map(([item, quantidade]) => ({ item, quantidade })).sort((a, b) => b.quantidade - a.quantidade)
 
     // Lista individual (cliente + motivo por extenso) — os cards acima só
     // contam quantidade por categoria/item, nunca mostravam o texto que o

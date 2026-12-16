@@ -5,7 +5,7 @@ import { Check, MessageSquare, Clock, Search } from 'lucide-react'
 import { trpc } from '../../lib/trpc'
 import Select from '../../components/ui/Select'
 import Button from '../../components/ui/Button'
-import { ROTULO_CATEGORIA_PERDA, SETOR_DA_CATEGORIA } from '../../lib/motivosPerda'
+import { ROTULO_CATEGORIA_PERDA, SETOR_DA_CATEGORIA, itensDoMotivo, itensEmLinha } from '../../lib/motivosPerda'
 
 // Tela Motivos de perda (João, 2026-11-25): cada setor vê as perdas que são
 // com ele (Financeiro: crédito; Compras: falta de peça e prazo) e o gerente
@@ -61,11 +61,13 @@ export default function MotivosPerda() {
   // Resumo (só perdas já com a categoria nova — as pendentes ainda estão na antiga).
   const resumo = useMemo(() => {
     const validas = perdas.filter((p) => !p.reclassificar && p.categoria !== 'cadastro_errado')
+    const chaveItem = (p: (typeof perdas)[number]) => p.item
     const contar = (chave: (p: (typeof perdas)[number]) => string | null) => {
       const m = new Map<string, number>()
       for (const p of validas) {
-        const k = chave(p)?.trim()
-        if (k) m.set(k, (m.get(k) ?? 0) + 1)
+        // Item: perda com vários itens (um por linha) conta em cada um.
+        const ks = chave === chaveItem ? itensDoMotivo(p.item) : [chave(p)?.trim()]
+        for (const k of ks) if (k) m.set(k, (m.get(k) ?? 0) + 1)
       }
       return [...m.entries()].sort((a, b) => b[1] - a[1])
     }
@@ -76,7 +78,7 @@ export default function MotivosPerda() {
       valor: validas.reduce((s, p) => s + (p.valorOrcado ?? 0), 0),
       porCategoria: contar((p) => p.categoria),
       concorrentes: contar((p) => p.concorrente),
-      itens: contar((p) => p.item),
+      itens: contar(chaveItem),
       pendentes: [...pendentesPorVendedor.entries()].sort((a, b) => b[1] - a[1]),
     }
   }, [perdas])
@@ -209,7 +211,7 @@ export default function MotivosPerda() {
                     {p.concorrente && p.item && ' · '}
                     {p.item && (
                       <>
-                        Item: <b className="text-dark-100">{p.item}</b>
+                        Item: <b className="text-dark-100">{itensEmLinha(p.item)}</b>
                       </>
                     )}
                   </p>

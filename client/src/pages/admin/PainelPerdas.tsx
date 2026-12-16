@@ -6,7 +6,7 @@ import { trpc } from '../../lib/trpc'
 import Select from '../../components/ui/Select'
 import { KpiCard, Ranking, Secao, moeda, numero } from '../../components/relatorios/blocos'
 import { EsqueletoCards } from '../../components/ui/Visual'
-import { ROTULO_CATEGORIA_PERDA, SETOR_DA_CATEGORIA } from '../../lib/motivosPerda'
+import { ROTULO_CATEGORIA_PERDA, SETOR_DA_CATEGORIA, itensDoMotivo, itensEmLinha } from '../../lib/motivosPerda'
 
 // Painel de perdas (tipo Power BI) pros gerentes — João, 2026-11-27.
 // Quantas perdas, quanto em R$ (valor orçado do card), por qual motivo, de
@@ -68,15 +68,19 @@ export default function PainelPerdas() {
 
   const r = useMemo(() => {
     const soma = (l: typeof base) => l.reduce((s, p) => s + p.valor, 0)
+    const chaveItem = (p: (typeof base)[number]) => p.item
     const agrupar = (l: typeof base, chave: (p: (typeof base)[number]) => string | null | undefined) => {
       const m = new Map<string, { qtd: number; valor: number }>()
       for (const p of l) {
-        const k = chave(p)?.trim()
-        if (!k) continue
-        const a = m.get(k) ?? { qtd: 0, valor: 0 }
-        a.qtd++
-        a.valor += p.valor
-        m.set(k, a)
+        // Item: perda com vários itens (um por linha) conta em cada um.
+        const ks = chave === chaveItem ? itensDoMotivo(p.item) : [chave(p)?.trim()]
+        for (const k of ks) {
+          if (!k) continue
+          const a = m.get(k) ?? { qtd: 0, valor: 0 }
+          a.qtd++
+          a.valor += p.valor
+          m.set(k, a)
+        }
       }
       return [...m.entries()].map(([k, v]) => ({ chave: k, ...v }))
     }
@@ -121,7 +125,7 @@ export default function PainelPerdas() {
       cats,
       porVendedor,
       concorrentes: agrupar(filtradas, (p) => p.concorrente).sort((a, b) => b.qtd - a.qtd || b.valor - a.valor),
-      itens: agrupar(filtradas, (p) => p.item).sort((a, b) => b.qtd - a.qtd || b.valor - a.valor),
+      itens: agrupar(filtradas, chaveItem).sort((a, b) => b.qtd - a.qtd || b.valor - a.valor),
       empresas: agrupar(filtradas, (p) => p.empresaNome).sort((a, b) => b.valor - a.valor),
       maiores: [...filtradas].sort((a, b) => b.valor - a.valor).slice(0, 15),
     }
@@ -357,7 +361,7 @@ export default function PainelPerdas() {
                       <p className="text-xs text-dark-400">
                         {rotulo(p.cat)}
                         {p.concorrente && ` · perdeu pra ${p.concorrente}`}
-                        {p.item && ` · ${p.item}`}
+                        {p.item && ` · ${itensEmLinha(p.item)}`}
                       </p>
                       {p.observacao && <p className="text-xs text-dark-300 mt-0.5 line-clamp-2">{p.observacao}</p>}
                     </div>

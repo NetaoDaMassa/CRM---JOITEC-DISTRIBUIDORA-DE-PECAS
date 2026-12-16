@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ROTULO_CATEGORIA_PERDA } from '../../lib/motivosPerda'
+import { ROTULO_CATEGORIA_PERDA, itensEmLinha } from '../../lib/motivosPerda'
 import { Link } from 'react-router-dom'
 import {
   Bar,
@@ -1530,7 +1530,7 @@ export default function AdminReports() {
                           valor: d.valorOrcado ?? '',
                           categoria: d.motivoPerdaCategoria ? CATEGORIA_LABEL[d.motivoPerdaCategoria] : '',
                           opcao: d.motivoPerdaOpcao ?? '',
-                          item: d.motivoPerdaItem ?? '',
+                          item: itensEmLinha(d.motivoPerdaItem),
                           observacao: d.motivoPerdaObservacao ?? '',
                         }))
                       )
@@ -1551,7 +1551,7 @@ export default function AdminReports() {
                     <p className="text-xs text-dark-400 mt-1">
                       {d.motivoPerdaCategoria ? CATEGORIA_LABEL[d.motivoPerdaCategoria] : 'Sem categoria'}
                       {d.motivoPerdaOpcao && ` · ${d.motivoPerdaOpcao}`}
-                      {d.motivoPerdaItem && ` · ${d.motivoPerdaItem}`}
+                      {d.motivoPerdaItem && ` · ${itensEmLinha(d.motivoPerdaItem)}`}
                     </p>
                     {d.motivoPerdaObservacao && <p className="text-dark-300 mt-1 whitespace-pre-wrap">{d.motivoPerdaObservacao}</p>}
                   </div>

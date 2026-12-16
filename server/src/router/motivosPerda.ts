@@ -13,8 +13,9 @@ import { z } from 'zod'
 import { and, desc, eq, gte, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm'
 import { router, protectedProcedure, temFeature } from './_base.js'
 import { db } from '../db/client.js'
-import { clientes, empresas, funilMensal, funilPerdaComentarios, logAuditoria, notifications, sapCatalogoItens, users } from '../db/schema.js'
+import { clientes, empresas, funilMensal, funilPerdaComentarios, logAuditoria, notifications, users } from '../db/schema.js'
 import { auditarTrocaMotivo } from '../lib/motivosPerdaTrava.js'
+import { buscarItensCatalogo, erroNaoCompramosExisteNoSap } from '../lib/motivosPerdaItens.js'
 import { CATEGORIAS_PERDA, categoriasDoSetor, erroMotivoPerda, SETOR_DA_CATEGORIA } from '../lib/motivosPerda.js'
 import { idsDaPessoa } from '../lib/metaLigacoes.js'
 import { agoraSqlite } from '../lib/dataBr.js'
@@ -80,30 +81,7 @@ export const motivosPerdaRouter = router({
   // 2026-12-02): o vendedor escolhe o item do catálogo do SAP em vez de
   // digitar ("filtros" não diz nada pra Compras). Busca por código SAP,
   // código antigo ou palavras do nome; mostra o saldo somado das filiais.
-  buscarItens: protectedProcedure.input(z.object({ q: z.string().trim().min(2).max(80) })).query(async ({ input }) => {
-    const palavras = input.q.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6)
-    const conds = palavras.map((p) => {
-      const like = `%${p.replace(/[%_]/g, '')}%`
-      return sql`(lower(${sapCatalogoItens.itemCodigo}) like ${like} or lower(coalesce(${sapCatalogoItens.codigoAntigo}, '')) like ${like} or lower(${sapCatalogoItens.nome}) like ${like})`
-    })
-    const q = input.q.toLowerCase()
-    const itens = await db
-      .select({
-        codigo: sapCatalogoItens.itemCodigo,
-        nome: sapCatalogoItens.nome,
-        codigoAntigo: sapCatalogoItens.codigoAntigo,
-        // Nomes qualificados à mão: as duas tabelas têm item_codigo.
-        estoque: sql<number | null>`(select sum(coalesce(e.disponivel, e.quantidade)) from sap_estoque_itens e where e.item_codigo = sap_catalogo_itens.item_codigo)`,
-      })
-      .from(sapCatalogoItens)
-      .where(and(eq(sapCatalogoItens.ativo, true), ...conds))
-      .orderBy(
-        sql`case when lower(${sapCatalogoItens.itemCodigo}) = ${q} or lower(coalesce(${sapCatalogoItens.codigoAntigo}, '')) = ${q} then 0 else 1 end`,
-        sapCatalogoItens.nome
-      )
-      .limit(20)
-    return itens
-  }),
+  buscarItens: protectedProcedure.input(z.object({ q: z.string().trim().min(2).max(80) })).query(async ({ input }) => buscarItensCatalogo(input.q)),
 
   meuAcesso: protectedProcedure.query(async ({ ctx }) => {
     const a = await acessoMotivosPerda(ctx)
@@ -269,7 +247,7 @@ export const motivosPerdaRouter = router({
       })
       if (!f || !f.motivoPerdaReclassificar) throw new Error('Esse perdido não está pendente.')
       if (!ids.includes(f.vendedorId) && !ctx.user.superAdmin) throw new Error('Só o vendedor do card reclassifica.')
-      const erro = erroMotivoPerda(input.categoria, input.observacao, input.concorrente, input.item)
+      const erro = erroMotivoPerda(input.categoria, input.observacao, input.concorrente, input.item) ?? (await erroNaoCompramosExisteNoSap(input.item))
       if (erro) throw new Error(erro)
       await auditarTrocaMotivo(f, input.categoria, input.observacao, ctx.user.id)
       await db

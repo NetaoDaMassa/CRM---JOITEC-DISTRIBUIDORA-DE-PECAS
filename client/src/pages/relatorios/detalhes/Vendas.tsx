@@ -8,7 +8,7 @@ import { Abas, Etiqueta, KpiCard, OrigemVendas, Ranking, Secao, moeda, numero, p
 import TabelaDados from '../../../components/relatorios/TabelaDados'
 import type { Coluna } from '../../../components/relatorios/TabelaDados'
 import type { PropsDetalhe } from './tipos'
-import { ROTULO_CATEGORIA_PERDA } from '../../../lib/motivosPerda'
+import { ROTULO_CATEGORIA_PERDA, itensEmLinha } from '../../../lib/motivosPerda'
 
 const CORES = ['#24aff4', '#f97316', '#22a861', '#8b5cf6', '#e5534b', '#f2a516', '#0ea5a4', '#ec4899', '#64748b', '#3a86d6']
 const eixoY = (v: number) => (v >= 1000 ? `${Math.round(v / 1000)}k` : String(v))
@@ -544,7 +544,7 @@ export function Perdas({ f, simples, mostrarResumo, clientesBase }: PropsDetalhe
     // específica", que quase ninguém preenchia, e a coluna ficava "—").
     { id: 'motivo', rotulo: 'Motivo (o que o vendedor escreveu)', quebrar: true, valor: (d) => d.motivoPerdaObservacao, render: (d) => <span className="text-dark-300 text-xs">{d.motivoPerdaObservacao || '—'}</span> },
     { id: 'concorrente', rotulo: 'Perdeu pra', valor: (d) => d.motivoPerdaConcorrente },
-    { id: 'item', rotulo: 'Item', valor: (d) => d.motivoPerdaItem },
+    { id: 'item', rotulo: 'Item', valor: (d) => (d.motivoPerdaItem ? itensEmLinha(d.motivoPerdaItem) : null) },
     { id: 'valor', rotulo: 'Valor orçado', valor: (d) => d.valorOrcado, formato: 'moeda', somar: true },
   ]
   return (

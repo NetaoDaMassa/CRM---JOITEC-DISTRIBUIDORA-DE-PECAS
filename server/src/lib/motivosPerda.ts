@@ -62,10 +62,51 @@ function normalizar(t: string): string {
 }
 
 export const PREFIXO_NAO_COMPRAMOS = 'NÃO COMPRAMOS: '
+
+// Vários itens no mesmo motivo (João, 2026-12-16): um por linha no campo
+// motivo_perda_item. Perda com 1 item só continua igual a antes.
+export function itensDoMotivo(item: string | null | undefined): string[] {
+  return (item ?? '').split('\n').map((l) => l.trim()).filter(Boolean)
+}
+export function juntarItens(itens: string[]): string {
+  return itens.map((l) => l.trim()).filter(Boolean).join('\n')
+}
+// Pra mostrar numa linha só (relatórios, card, painel).
+export function itensEmLinha(item: string | null | undefined): string {
+  return itensDoMotivo(item).join(' · ')
+}
+
+// "Não compramos" virou a saída pra escrever qualquer coisa ("cilindros",
+// "várias peças como polia entre outras", o modelo do compressor...). Agora
+// precisa dizer QUAL peça — nome + medida/modelo, uma por linha.
+const PALAVRAS_GENERICAS = ['varias', 'varios', 'outras', 'outros', 'entre', 'informou', 'cliente', 'algumas', 'alguns', 'todas', 'todos', 'diversas', 'diversos', 'etc']
+export function erroNaoCompramos(descricao: string): string | null {
+  const n = normalizar(descricao)
+  const palavras = n.split(' ').filter(Boolean)
+  if (palavras.length < 2 || n.length < 6) {
+    return `"${descricao}" não diz qual peça é. Escreva o nome + medida/modelo (ex: "Rolamento 33309", "Kit reparo placa de válvula W900").`
+  }
+  if (palavras.some((p) => PALAVRAS_GENERICAS.includes(p))) {
+    return `"${descricao}" é genérico. Coloque uma peça por vez (nome + medida/modelo) — se foram várias, adicione cada uma.`
+  }
+  return null
+}
+
 export function itemPerdaValido(item: string): boolean {
-  const t = item.trim()
-  if (t.startsWith(PREFIXO_NAO_COMPRAMOS.trim())) return t.slice(PREFIXO_NAO_COMPRAMOS.trim().length).trim().length >= 3
-  return /^\S+ — .+/.test(t)
+  const itens = itensDoMotivo(item)
+  if (!itens.length) return false
+  return itens.every((t) => {
+    if (t.startsWith(PREFIXO_NAO_COMPRAMOS.trim())) return erroNaoCompramos(t.slice(PREFIXO_NAO_COMPRAMOS.trim().length).trim()) === null
+    return /^\S+ — .+/.test(t)
+  })
+}
+
+// O texto fala que faltou peça/item mas o vendedor escolheu outra categoria
+// e não informou o item (ex: "Sem retorno ... vários itens que ela pediu nós
+// não tínhamos"). Aí o item passa a ser obrigatório também.
+const FALA_DE_FALTA = /\b(falta(va|ram|ndo)?( de)? (o |a |os |as |algumas |alguns |varias |varios )?(item|itens|peca|pecas|produto|produtos|estoque|material)|faltando|sem estoque|esgot\w*|nao (tinha|tinhamos|temos|tem|tinham) (todos |todas )?(os |as |o |a )?(item|itens|peca|pecas|produto|produtos|estoque|material)|nao tinhamos)\b/
+export function textoFalaDeFalta(observacao: string | null | undefined): boolean {
+  return FALA_DE_FALTA.test(normalizar(observacao ?? ''))
 }
 
 // Devolve a mensagem de erro, ou null se o motivo está bom.
@@ -81,7 +122,15 @@ export function erroMotivoPerda(categoria: string | null | undefined, observacao
   // Item escolhido da lista do SAP ("CÓDIGO — Nome") ou, só se a gente não
   // compra esse item, "NÃO COMPRAMOS: descrição" (João, 2026-12-02).
   if ((categoria === 'falta_peca' || categoria === 'prazo_entrega') && !itemPerdaValido(item ?? '')) {
-    return 'Escolha o item na lista do estoque. Se a gente não compra esse item, marque "Não compramos esse item" e escreva qual é.'
+    const ruim = itensDoMotivo(item).find((t) => t.startsWith(PREFIXO_NAO_COMPRAMOS.trim()))
+    const erroNc = ruim ? erroNaoCompramos(ruim.slice(PREFIXO_NAO_COMPRAMOS.trim().length).trim()) : null
+    return erroNc ?? 'Escolha o item na lista do estoque (pode adicionar vários). "Não compramos" só pra item que não existe no SAP.'
+  }
+  if (categoria !== 'cadastro_errado' && !itensDoMotivo(item).length && textoFalaDeFalta(obs)) {
+    return 'Seu texto diz que faltou peça/item. Informe qual item faltou (escolha na lista) — se a perda foi por isso, use a categoria "Falta de peça".'
+  }
+  if (categoria !== 'cadastro_errado' && itensDoMotivo(item).length && !itemPerdaValido(item ?? '')) {
+    return 'Escolha o item na lista do estoque. "Não compramos" só pra item que não existe no SAP, com nome + medida/modelo.'
   }
   // Card duplicado/aberto errado não é perda de venda — basta dizer o que houve.
   if (categoria === 'cadastro_errado') {

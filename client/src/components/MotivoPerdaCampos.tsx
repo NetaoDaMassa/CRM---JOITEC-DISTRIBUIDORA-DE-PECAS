@@ -5,7 +5,7 @@ import Select from './ui/Select'
 import Button from './ui/Button'
 import { Input, Textarea } from './ui/Input'
 import { trpc } from '../lib/trpc'
-import { PREFIXO_NAO_COMPRAMOS, DICA_CATEGORIA_PERDA, MIN_CARACTERES_MOTIVO, OPCOES_CATEGORIA_PERDA, ROTULO_CATEGORIA_PERDA, erroMotivoPerda, type CategoriaPerda } from '../lib/motivosPerda'
+import { PREFIXO_NAO_COMPRAMOS, erroNaoCompramos, itensDoMotivo, itensEmLinha, juntarItens, textoFalaDeFalta, DICA_CATEGORIA_PERDA, MIN_CARACTERES_MOTIVO, OPCOES_CATEGORIA_PERDA, ROTULO_CATEGORIA_PERDA, erroMotivoPerda, type CategoriaPerda } from '../lib/motivosPerda'
 
 export interface MotivoPerdaValor {
   categoria: string
@@ -24,7 +24,7 @@ export function erroDoMotivo(v: MotivoPerdaValor): string | null {
 // reclassificação dos perdidos de novembro). Regra em lib/motivosPerda.ts.
 export default function MotivoPerdaCampos({ valor, onChange }: { valor: MotivoPerdaValor; onChange: (patch: Partial<MotivoPerdaValor>) => void }) {
   const cat = valor.categoria as CategoriaPerda | ''
-  const itemObrigatorio = cat === 'falta_peca' || cat === 'prazo_entrega'
+  const itemObrigatorio = cat === 'falta_peca' || cat === 'prazo_entrega' || (!!cat && cat !== 'cadastro_errado' && textoFalaDeFalta(valor.observacao))
   const tam = valor.observacao.trim().length
   const erro = cat && tam > 0 ? erroDoMotivo(valor) : null
   const minimo = cat === 'cadastro_errado' ? 15 : MIN_CARACTERES_MOTIVO
@@ -39,7 +39,7 @@ export default function MotivoPerdaCampos({ valor, onChange }: { valor: MotivoPe
       )}
       {cat && cat !== 'cadastro_errado' && (
         <ItemDoEstoque
-          label={itemObrigatorio ? 'Qual peça/item faltou? — obrigatório' : 'Peça/item (se tiver)'}
+          label={itemObrigatorio ? 'Qual peça/item faltou? — obrigatório (se foram várias, adicione todas)' : 'Peça/item (se tiver)'}
           value={valor.item}
           onChange={(item) => onChange({ item })}
         />
@@ -63,9 +63,10 @@ export default function MotivoPerdaCampos({ valor, onChange }: { valor: MotivoPe
   )
 }
 
-// Item do motivo de perda (João, 2026-12-02): o vendedor busca e escolhe o
-// item do catálogo do SAP (código, código antigo ou nome). Texto livre só
-// se a gente não compra o item ("NÃO COMPRAMOS: ..."). Grava "CÓDIGO — Nome".
+// Item do motivo de perda (João, 2026-12-02; vários itens 2026-12-16): o
+// vendedor busca e escolhe do catálogo do SAP (código, código antigo ou
+// nome), quantos itens precisar. "Não compramos" só aparece quando a busca
+// não acha nada no SAP, e pede nome + medida/modelo. Um item por linha.
 function ItemDoEstoque({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
   const [busca, setBusca] = useState('')
   const [q, setQ] = useState('')
@@ -83,23 +84,34 @@ function ItemDoEstoque({ label, value, onChange }: { label: string; value: strin
     return () => document.removeEventListener('mousedown', fora)
   }, [])
   const { data: itens, isFetching } = trpc.motivosPerda.buscarItens.useQuery({ q }, { enabled: q.length >= 2 })
-
-  if (value) {
-    return (
-      <div>
-        <p className="text-sm text-dark-200 font-medium mb-1">{label}</p>
-        <div className="flex items-center gap-2 rounded-lg border border-dark-600 bg-dark-800 px-3 py-2">
-          <span className="text-sm text-dark-100 flex-1">{value}</span>
-          <button type="button" className="text-dark-400 hover:text-red-400" title="Trocar item" onClick={() => { onChange(''); setBusca(''); setAberto(true) }}>
-            <X size={14} />
-          </button>
-        </div>
-      </div>
-    )
+  const escolhidos = itensDoMotivo(value)
+  const adicionar = (it: string) => {
+    if (!escolhidos.includes(it)) onChange(juntarItens([...escolhidos, it]))
+    setBusca('')
+    setQ('')
+    setAberto(false)
   }
+  const tirar = (it: string) => onChange(juntarItens(escolhidos.filter((x) => x !== it)))
+  // Só oferece "Não compramos" depois que a busca terminou sem achar nada.
+  const buscaPronta = q === busca.trim() && !isFetching && itens !== undefined
+  const semResultado = buscaPronta && itens.length === 0
+  const erroNc = semResultado && busca.trim().length >= 3 ? erroNaoCompramos(busca.trim()) : null
+
   return (
     <div ref={caixa} className="relative">
       <p className="text-sm text-dark-200 font-medium mb-1">{label}</p>
+      {escolhidos.length > 0 && (
+        <div className="space-y-1 mb-2">
+          {escolhidos.map((it) => (
+            <div key={it} className="flex items-center gap-2 rounded-lg border border-dark-600 bg-dark-800 px-3 py-1.5">
+              <span className="text-sm text-dark-100 flex-1">{it}</span>
+              <button type="button" className="text-dark-400 hover:text-red-400" title="Tirar item" onClick={() => tirar(it)}>
+                <X size={14} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="relative">
         <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-dark-500" />
         <input
@@ -107,18 +119,18 @@ function ItemDoEstoque({ label, value, onChange }: { label: string; value: strin
           value={busca}
           onChange={(e) => { setBusca(e.target.value); setAberto(true) }}
           onFocus={() => setAberto(true)}
-          placeholder="Digite o código ou o nome do item (ex: filtro coalescente, POD05...)"
+          placeholder={escolhidos.length ? '+ Adicionar outro item que faltou (código ou nome)' : 'Digite o código ou o nome do item (ex: filtro coalescente, POD05...)'}
         />
       </div>
       {aberto && busca.trim().length >= 2 && (
         <div className="absolute z-50 mt-1 w-full max-h-64 overflow-y-auto rounded-lg border border-dark-600 bg-dark-900 shadow-xl">
-          {isFetching && !itens && <p className="px-3 py-2 text-xs text-dark-400">Buscando...</p>}
-          {(itens ?? []).map((i) => (
+          {!buscaPronta && <p className="px-3 py-2 text-xs text-dark-400">Buscando...</p>}
+          {buscaPronta && itens.map((i) => (
             <button
               type="button"
               key={i.codigo}
               className="w-full text-left px-3 py-2 hover:bg-dark-700 border-b border-dark-800 last:border-0"
-              onClick={() => { onChange(`${i.codigo} — ${i.nome}`); setAberto(false) }}
+              onClick={() => adicionar(`${i.codigo} — ${i.nome}`)}
             >
               <span className="text-sm text-dark-100">{i.nome}</span>
               <span className="block text-[11px] text-dark-400">
@@ -128,12 +140,14 @@ function ItemDoEstoque({ label, value, onChange }: { label: string; value: strin
               </span>
             </button>
           ))}
-          {itens && itens.length === 0 && <p className="px-3 py-2 text-xs text-dark-400">Nenhum item do SAP com esse nome/código.</p>}
-          {busca.trim().length >= 3 && (
-            <button type="button" className="w-full text-left px-3 py-2 text-xs text-gold-400 hover:bg-dark-700" onClick={() => { onChange(PREFIXO_NAO_COMPRAMOS + busca.trim()); setAberto(false) }}>
+          {semResultado && <p className="px-3 py-2 text-xs text-dark-400">Nenhum item do SAP com esse nome/código. Tente outra palavra ou o código.</p>}
+          {semResultado && busca.trim().length >= 3 && (erroNc ? (
+            <p className="px-3 py-2 text-xs text-amber-400">{erroNc}</p>
+          ) : (
+            <button type="button" className="w-full text-left px-3 py-2 text-xs text-gold-400 hover:bg-dark-700" onClick={() => adicionar(PREFIXO_NAO_COMPRAMOS + busca.trim())}>
               Não compramos esse item (não existe no SAP) — usar: “{busca.trim()}”
             </button>
-          )}
+          ))}
         </div>
       )}
     </div>
@@ -177,7 +191,7 @@ export function MotivoPerdaTravado({
       <p className="text-sm text-dark-100">
         <b>{categoria ? ROTULO_CATEGORIA_PERDA[categoria] ?? categoria : 'Sem categoria'}</b>
         {concorrente && <span className="text-dark-300"> · Perdeu pra: {concorrente}</span>}
-        {item && <span className="text-dark-300"> · Item: {item}</span>}
+        {item && <span className="text-dark-300"> · Item: {itensEmLinha(item)}</span>}
       </p>
       <p className="text-sm text-dark-200 whitespace-pre-line">{observacao}</p>
       {(comentarios ?? []).map((c) => (
