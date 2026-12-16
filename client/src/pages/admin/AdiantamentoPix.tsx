@@ -355,7 +355,7 @@ function Configuracao() {
   return (
     <div className="space-y-5">
       <p className="text-sm text-dark-400">
-        A venda entra no PIX quando a <b>condição de pagamento</b> dela tem uma destas palavras. Vale para Joitec, Odin Tubos e Odin Automação.
+        A venda entra no PIX quando a <b>condição de pagamento</b> dela tem uma destas palavras. Vale para Joitec, Odin Tubos, Odin Automação, Compretec Loja Física e Odin Compressores (desde 16/12).
       </p>
       <Palavras titulo="À vista / PIX" valores={avista} onMudar={setAvista} />
       <Palavras titulo="Entrada + boleto" valores={entrada} onMudar={setEntrada} />
@@ -392,7 +392,7 @@ export default function AdiantamentoPix() {
       <div>
         <h1 className="font-heading text-xl text-dark-50">Adiantamento PIX</h1>
         <p className="text-sm text-dark-400 mt-1">
-          Vendas à vista e entrada + boleto da Joitec, Odin Tubos e Odin Automação. O vendedor anexa o comprovante do PIX no card do cliente. Sem ele, a NF e a expedição
+          Vendas à vista e entrada + boleto da Joitec, Odin Tubos, Odin Automação, Compretec Loja Física e Odin Compressores. O vendedor anexa o comprovante do PIX no card do cliente. Sem ele, a NF e a expedição
           ficam travadas. Aqui o financeiro confere.
         </p>
       </div>

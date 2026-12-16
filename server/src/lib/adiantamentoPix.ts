@@ -12,7 +12,12 @@ import { filtroPiloto } from './pilotoFinanceiro.js'
 // "AGUARDANDO COMPROVANTE DO PIX", a expedição não agenda nem fecha a coleta.
 // O financeiro confere na tela Adiantamento PIX (À conferir → Conferido).
 
-export const EMPRESAS_PIX = ['joitec', 'odin-tubos', 'joitec-automacao', 'compretec-loja-fisica']
+export const EMPRESAS_PIX = ['joitec', 'odin-tubos', 'joitec-automacao', 'compretec-loja-fisica', 'odin-compressores']
+// Empresa que entrou depois na regra: só vendas a partir do dia em que entrou
+// (as antigas não travam nem avisam de repente). Odin Compressores — João,
+// 2026-12-16: "libera pra todas à vista da odin compressores" (venda da Bruna
+// do dia 16 não aparecia).
+export const PIX_EMPRESA_DESDE: Record<string, string> = { 'odin-compressores': '2026-12-16' }
 // Compretec Loja Física (João, 2026-12-01): o comprovante é anexado na hora
 // de registrar a venda (Ganho + forma de pagamento Pix) — sem ele não salva.
 export const EMPRESAS_PIX_NO_FECHAMENTO = ['compretec-loja-fisica']
@@ -79,6 +84,8 @@ export async function regraDataPix(): Promise<(v: { vendedorId: number; dataFech
   const depois = todosDesde > desde ? todosDesde : desde
   return (v) => {
     const dia = v.dataFechamento.slice(0, 10)
+    const inicioEmpresa = PIX_EMPRESA_DESDE[v.empresaSlug ?? '']
+    if (inicioEmpresa) return dia >= inicioEmpresa && dia >= depois
     if (EMPRESAS_PIX_NO_FECHAMENTO.includes(v.empresaSlug ?? '')) return dia >= depois
     return dia >= (piloto(v.vendedorId) ? desde : depois)
   }
