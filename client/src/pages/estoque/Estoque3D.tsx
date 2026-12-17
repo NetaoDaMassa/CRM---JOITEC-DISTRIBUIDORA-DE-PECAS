@@ -750,7 +750,7 @@ export default function Estoque3D() {
                     const dias = diasNoEstoque(m)
                     return (
                       <div key={m.id} className={`flex gap-2 rounded-lg border p-2 ${selecao.tipo === 'maquina' && selecao.maquinaId === m.id ? 'border-gold-500' : 'border-dark-600'}`}>
-                        <FotoProduto codigo={pecas ? m.numeroSerie : codigoFotoModelo(m.modelo)} nome={m.modelo || m.numeroSerie} foto={m.foto ?? null} tamanho="h-14 w-14" />
+                        <FotoProduto codigo={m.porte === 'peca' ? m.numeroSerie : codigoFotoModelo(m.modelo)} nome={m.modelo || m.numeroSerie} foto={m.foto ?? null} tamanho="h-14 w-14" />
                         <div className="min-w-0 flex-1">
                         <p className="font-medium text-dark-100">{m.numeroSerie}</p>
                         <p className="text-xs text-dark-400">{fichaMaquina(m) || '—'}</p>

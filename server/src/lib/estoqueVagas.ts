@@ -99,7 +99,7 @@ export async function definirVaga(p: { maquinaId: number; vagaId: number | null;
   if (p.vagaId != null) {
     if (m.status === 'vendida' || (m.ordem && m.ordem.status !== 'cancelado' && etapaJaSaiu(m.ordem.stage)))
       throw new TRPCError({ code: 'BAD_REQUEST', message: `A máquina ${m.numeroSerie} já saiu do estoque` })
-    const vaga = await db.query.estoqueVagas.findFirst({ where: eq(estoqueVagas.id, p.vagaId), with: { portaPallet: true, maquinas: true } })
+    const vaga = await db.query.estoqueVagas.findFirst({ where: eq(estoqueVagas.id, p.vagaId), with: { portaPallet: true, maquinas: true, pecas: { columns: { id: true, pallet: true } } } })
     if (!vaga || vaga.portaPallet.empresaId !== p.empresaId) throw new TRPCError({ code: 'NOT_FOUND', message: 'Vaga não encontrada' })
     if (ehEstante(vaga)) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Estante é para itens pequenos — máquina vai no porta-pallet' })
     // Regras (João, 2026-12-14): grande = vaga inteira (os 2 paletes);
@@ -108,13 +108,15 @@ export async function definirVaga(p: { maquinaId: number; vagaId: number | null;
     const outras = vaga.maquinas.filter((x) => x.id !== m.id)
     const noPallet = (i: number) => outras.filter((x) => x.porte !== 'grande' && (x.pallet ?? 1) === i)
     const temGrande = outras.some((x) => x.porte === 'grande')
-    const cabe = (i: number) => !temGrande && (porte === 'medio' ? noPallet(i).length === 0 : noPallet(i).every((x) => x.porte === 'pequeno'))
+    // Palete com peça (Odin Compressores, 2026-12-17) não recebe máquina.
+    const temPeca = (i: number) => vaga.pecas.some((x) => (x.pallet ?? 1) === i)
+    const cabe = (i: number) => !temGrande && !temPeca(i) && (porte === 'medio' ? noPallet(i).length === 0 : noPallet(i).every((x) => x.porte === 'pequeno'))
     if (porte === 'grande') {
-      if (outras.length > 0) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Máquina grande precisa da vaga inteira livre (os 2 paletes)' })
+      if (outras.length > 0 || vaga.pecas.length > 0) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Máquina grande precisa da vaga inteira livre (os 2 paletes)' })
       pallet = null
     } else if (p.pallet != null) {
       if (p.pallet < 1 || p.pallet > vaga.capacidade) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Palete inválido' })
-      if (!cabe(p.pallet)) throw new TRPCError({ code: 'BAD_REQUEST', message: temGrande ? 'Essa vaga tem uma máquina grande ocupando os 2 paletes' : porte === 'medio' ? `O palete ${p.pallet} já tem produto — máquina média precisa do palete vazio` : `O palete ${p.pallet} já está ocupado por uma máquina média` })
+      if (!cabe(p.pallet)) throw new TRPCError({ code: 'BAD_REQUEST', message: temPeca(p.pallet) ? `O palete ${p.pallet} tem peças — máquina vai em palete sem peça` : temGrande ? 'Essa vaga tem uma máquina grande ocupando os 2 paletes' : porte === 'medio' ? `O palete ${p.pallet} já tem produto — máquina média precisa do palete vazio` : `O palete ${p.pallet} já está ocupado por uma máquina média` })
       pallet = p.pallet
     } else {
       const livre = Array.from({ length: vaga.capacidade }, (_, i) => i + 1).find(cabe)
@@ -167,7 +169,7 @@ export async function anotarVinculoPedido(maquinaId: number, empresaId: number, 
 // quantidade. "Cabem por pallet" do item fica no mesmo Catálogo (modelo =
 // código do item); sem cadastro = 1 (o item ocupa o pallet inteiro).
 async function vagaDaEmpresa(vagaId: number, empresaId: number) {
-  const vaga = await db.query.estoqueVagas.findFirst({ where: eq(estoqueVagas.id, vagaId), with: { portaPallet: true, pecas: true } })
+  const vaga = await db.query.estoqueVagas.findFirst({ where: eq(estoqueVagas.id, vagaId), with: { portaPallet: true, pecas: true, maquinas: { columns: { id: true, porte: true, pallet: true } } } })
   if (!vaga || vaga.portaPallet.empresaId !== empresaId) throw new TRPCError({ code: 'NOT_FOUND', message: 'Vaga não encontrada' })
   return vaga
 }
@@ -178,6 +180,11 @@ export async function guardarPeca(p: { empresaId: number; userId: number; vagaId
   const vaga = await vagaDaEmpresa(p.vagaId, p.empresaId)
   const mapa = await mapaPorPallet(p.empresaId)
   const uso = usoPallets(vaga.capacidade, vaga.pecas.map(pecaComoNaVaga), mapa, p.pecaId)
+  // Palete com máquina (Odin Compressores) não recebe peça; grande ocupa a vaga.
+  for (const m of vaga.maquinas) {
+    if (m.porte === 'grande') uso.fill(1)
+    else uso[Math.min(Math.max((m.pallet ?? 1) - 1, 0), vaga.capacidade - 1)] = 1
+  }
   const fatia = 1 / porPalletDe(mapa, p.itemCodigo)
   const cabe = (i: number) => uso[i] + fatia <= 1 + 1e-6
   let pallet: number

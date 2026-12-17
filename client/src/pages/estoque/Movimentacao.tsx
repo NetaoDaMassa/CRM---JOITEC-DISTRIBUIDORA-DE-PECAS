@@ -12,7 +12,7 @@ import Modal from '../../components/ui/Modal'
 import Select from '../../components/ui/Select'
 import { Input } from '../../components/ui/Input'
 import { formatDateTime } from '../../lib/utils'
-import { codigoLocal, useModoEstoque } from '../Estoque'
+import { codigoLocal, useComPecas, useModoEstoque } from '../Estoque'
 
 const num = (n: number | null | undefined) => (n == null ? '—' : n.toLocaleString('pt-BR', { maximumFractionDigits: 2 }))
 const MOV: Record<string, { label: string; cor: string }> = {
@@ -260,8 +260,9 @@ export function FichaMaquina({ id, onClose }: { id: number; onClose: () => void 
 // Abre a ficha certa (máquina ou peça) a partir de um pedido/linha.
 function useFicha() {
   const modo = useModoEstoque()
+  const comPecas = useComPecas()
   const [aberta, setAberta] = useState<{ maquinaId?: number | null; itemCodigo: string } | null>(null)
-  const el = aberta ? (modo === 'maquinas' && aberta.maquinaId ? <FichaMaquina id={aberta.maquinaId} onClose={() => setAberta(null)} /> : modo === 'pecas' ? <FichaPeca itemCodigo={aberta.itemCodigo} onClose={() => setAberta(null)} /> : null) : null
+  const el = aberta ? (modo === 'maquinas' && aberta.maquinaId ? <FichaMaquina id={aberta.maquinaId} onClose={() => setAberta(null)} /> : comPecas ? <FichaPeca itemCodigo={aberta.itemCodigo} onClose={() => setAberta(null)} /> : null) : null
   return { abrir: setAberta, el }
 }
 
@@ -416,8 +417,8 @@ export function AbaRelatorios() {
         <>
           <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
             {([
-              ['Entradas', r.entradas, data.modo === 'pecas' ? `${num(r.qtdEntrou)} un.` : null, 'text-green-400'],
-              ['Saídas', r.saidas, data.modo === 'pecas' ? `${num(r.qtdSaiu)} un.` : null, 'text-red-400'],
+              ['Entradas', r.entradas, data.comPecas ? `${num(r.qtdEntrou)} un.` : null, 'text-green-400'],
+              ['Saídas', r.saidas, data.comPecas ? `${num(r.qtdSaiu)} un.` : null, 'text-red-400'],
               ['Pedidos criados', r.pedidosCriados, null, 'text-dark-100'],
               ['Pedidos feitos', r.pedidosFeitos, null, 'text-green-400'],
               ['Cancelados', r.pedidosCancelados, null, 'text-dark-400'],
@@ -511,7 +512,7 @@ export function AbaRelatorios() {
             </div>
             <div className="rounded-xl border border-dark-600 overflow-x-auto max-h-[32rem] overflow-y-auto">
               <table className="w-full text-sm">
-                <thead className="sticky top-0 bg-dark-800"><tr className="text-[11px] text-dark-400 text-left"><th className="px-3 py-1.5">Quando</th><th className="px-2">Tipo</th><th className="px-2">Item</th><th className="px-2">Posição</th>{data.modo === 'pecas' && <th className="px-2">Qtd.</th>}<th className="px-2">Quem</th><th className="px-2">Motivo</th></tr></thead>
+                <thead className="sticky top-0 bg-dark-800"><tr className="text-[11px] text-dark-400 text-left"><th className="px-3 py-1.5">Quando</th><th className="px-2">Tipo</th><th className="px-2">Item</th><th className="px-2">Posição</th>{data.comPecas && <th className="px-2">Qtd.</th>}<th className="px-2">Quem</th><th className="px-2">Motivo</th></tr></thead>
                 <tbody className="divide-y divide-dark-700">
                   {movs.slice(0, 500).map((m) => (
                     <tr key={m.id} className="text-dark-200 align-top">
@@ -519,7 +520,7 @@ export function AbaRelatorios() {
                       <td className={`px-2 text-xs ${MOV[m.tipo]?.cor}`}>{({ entrada: 'Entrada', saida: 'Saída', reservada: 'Reserva', desvinculada: 'Liberação' } as Record<string, string>)[m.tipo] ?? m.tipo}</td>
                       <td className="px-2"><button className="hover:text-gold-400" onClick={() => ficha.abrir({ maquinaId: m.maquinaId, itemCodigo: m.item })}>{m.item}</button></td>
                       <td className="px-2 text-xs">{m.local}</td>
-                      {data.modo === 'pecas' && <td className="px-2">{num(m.quantidade)}</td>}
+                      {data.comPecas && <td className="px-2">{num(m.quantidade)}</td>}
                       <td className="px-2 text-xs">{m.quem ?? '—'}</td>
                       <td className="px-2 text-xs text-dark-400">{m.pedidoId ? `#${m.pedidoId} ` : ''}{m.motivo}</td>
                     </tr>

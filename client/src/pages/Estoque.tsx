@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useState, type ReactNode } from 'react'
 import { Plus, Search, Pencil, Trash2, Link2, Package, Layers, MapPin, History, BookOpen } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { trpc } from '../lib/trpc'
@@ -22,10 +22,17 @@ type TabKey = 'maquinas' | 'catalogo' | 'pecas' | 'catalogoItens' | 'racks' | 'v
 // (João, 2026-12-14) — mesmos porta-pallets, vagas, pallets e 3D.
 const TABS_MAQUINAS: Partial<Record<TabKey, string>> = { maquinas: 'Máquinas em Estoque', catalogo: 'Catálogo de Modelos', racks: 'Porta-Pallets', visao3d: 'Visão 3D', pedidos: 'Pedidos de mudança', relatorios: 'Relatórios' }
 const TABS_PECAS: Partial<Record<TabKey, string>> = { pecas: 'Peças em Estoque', catalogoItens: 'Catálogo de Itens', racks: 'Porta-Pallets e Estantes', visao3d: 'Visão 3D', pedidos: 'Pedidos de mudança', relatorios: 'Relatórios' }
+// Odin Compressores com peças também (João, 2026-12-17).
+const TABS_MISTO: Partial<Record<TabKey, string>> = { maquinas: 'Máquinas em Estoque', pecas: 'Peças em Estoque', catalogo: 'Catálogo de Modelos', catalogoItens: 'Catálogo de Itens', racks: 'Porta-Pallets e Estantes', visao3d: 'Visão 3D', pedidos: 'Pedidos de mudança', relatorios: 'Relatórios' }
 
 export function useModoEstoque() {
   const { data } = trpc.estoque.modo.useQuery(undefined, { staleTime: 5 * 60_000 })
   return data?.modo ?? null
+}
+// Guarda peças do SAP (Joitec, Odin Tubos e, junto com as máquinas, Odin Compressores).
+export function useComPecas() {
+  const { data } = trpc.estoque.modo.useQuery(undefined, { staleTime: 5 * 60_000 })
+  return !!data?.comPecas
 }
 
 const STATUS_LABELS: Record<string, string> = { estoque: 'Em estoque', reservada: 'Reservada', alocada: 'Alocada', vendida: 'Vendida' }
@@ -40,9 +47,10 @@ export default function Estoque() {
   const [tabSalva, setTab] = usePersistedState<TabKey>('estoque:tab', 'maquinas')
   const [guia, setGuia] = useState(false)
   const modo = useModoEstoque()
+  const comPecas = useComPecas()
   const { data: pendentes } = trpc.estoqueMov.contarPendentes.useQuery(undefined, { enabled: !!modo, refetchInterval: 60_000 })
   if (!modo) return <div className="p-6 text-sm text-dark-400">Carregando...</div>
-  const TAB_LABELS = modo === 'pecas' ? TABS_PECAS : TABS_MAQUINAS
+  const TAB_LABELS = modo === 'pecas' ? TABS_PECAS : comPecas ? TABS_MISTO : TABS_MAQUINAS
   const tab: TabKey = TAB_LABELS[tabSalva] ? tabSalva : modo === 'pecas' ? 'pecas' : 'maquinas'
 
   return (
@@ -283,6 +291,9 @@ function AbaCatalogo() {
 
 export type MaquinaNaVaga = {
   id: number; numeroSerie: string; modelo: string | null; voltagem: string | null; pressaoBar: string | null; container: string | null; porte: string
+  // Peça (porte 'peca'): id de verdade da posição — no porta-pallet misto
+  // (Odin Compressores) o `id` dela vem negativo.
+  pecaId?: number | null
   dataEntrada?: string | null; createdAt?: string
   // Pallet da vaga (1 ou 2; grande = null) e quantas do modelo cabem num pallet.
   pallet?: number | null; porPallet?: number
@@ -404,11 +415,22 @@ export function situacaoVaga(v: Vaga): SituacaoVaga {
 // (nada de digitar série/modelo de novo — João, 2026-12-11).
 export function ModalVaga(props: { vaga: Vaga; rackCodigo: string; rackTipo?: string | null; onClose: () => void }) {
   const modo = useModoEstoque()
-  if (modo === 'pecas') return <ModalVagaPecas {...props} />
-  return <ModalVagaMaquinas {...props} />
+  const comPecas = useComPecas()
+  const [aba, setAba] = useState<'maquinas' | 'pecas'>(() => (props.vaga.maquinas.some((m) => m.porte === 'peca') && !props.vaga.maquinas.some((m) => m.porte !== 'peca') ? 'pecas' : 'maquinas'))
+  if (modo === 'pecas' || ehEstante(props.rackTipo)) return <ModalVagaPecas {...props} />
+  if (!comPecas) return <ModalVagaMaquinas {...props} />
+  // Porta-pallet com máquinas e peças (Odin Compressores): escolhe o que guardar.
+  const topo = (
+    <div className="flex gap-1 rounded-lg bg-dark-800 p-1">
+      {([['maquinas', 'Máquinas'], ['pecas', 'Peças do SAP']] as const).map(([v, l]) => (
+        <button key={v} onClick={() => setAba(v)} className={`flex-1 rounded-md px-2 py-1.5 text-sm ${aba === v ? 'bg-dark-600 text-dark-50 font-medium' : 'text-dark-400 hover:text-dark-200'}`}>{l}</button>
+      ))}
+    </div>
+  )
+  return aba === 'pecas' ? <ModalVagaPecas {...props} topo={topo} /> : <ModalVagaMaquinas {...props} topo={topo} />
 }
 
-function ModalVagaMaquinas({ vaga, rackCodigo, onClose }: { vaga: Vaga; rackCodigo: string; onClose: () => void }) {
+function ModalVagaMaquinas({ vaga, rackCodigo, onClose, topo }: { vaga: Vaga; rackCodigo: string; onClose: () => void; topo?: ReactNode }) {
   // Palete onde está adicionando (1, 2...) — null = só olhando a vaga.
   const [adicionandoEm, setAdicionandoEm] = useState<number | null>(null)
   const [busca, setBusca] = useState('')
@@ -440,7 +462,13 @@ function ModalVagaMaquinas({ vaga, rackCodigo, onClose }: { vaga: Vaga; rackCodi
   })
 
   const [fichaId, setFichaId] = useState<number | null>(null)
-  const linhaProduto = (m: MaquinaNaVaga, n: number) => (
+  const linhaProduto = (m: MaquinaNaVaga, n: number) => m.porte === 'peca' ? (
+    <div key={m.id} className="flex items-center gap-2 rounded-lg border border-dashed border-dark-600 p-2 text-xs text-dark-400">
+      <Package size={13} className="shrink-0 text-sky-400" />
+      <span className="min-w-0 flex-1 truncate">Peça {m.numeroSerie}{m.modelo ? ` · ${m.modelo}` : ''}{m.quantidade != null ? ` · ${m.quantidade.toLocaleString('pt-BR')} un.` : ''}</span>
+      <span className="shrink-0 text-dark-500">aba Peças do SAP</span>
+    </div>
+  ) : (
     <div key={m.id} className="flex items-start justify-between gap-2 rounded-lg border border-dark-600 bg-dark-800/60 p-2 text-sm">
       <FotoProduto codigo={codigoFotoModelo(m.modelo)} nome={m.modelo || m.numeroSerie} foto={m.foto ?? null} tamanho="h-12 w-12" />
       <div className="min-w-0 flex-1">
@@ -457,6 +485,7 @@ function ModalVagaMaquinas({ vaga, rackCodigo, onClose }: { vaga: Vaga; rackCodi
   return (
     <Modal open onClose={onClose} title={`${codigoLocal(rackCodigo, vaga.andar, vaga.posicao)} · Porta-palete ${rackCodigo} · Andar ${vaga.andar} · Vaga ${String(vaga.posicao).padStart(2, '0')}`} size="lg">
       <div className="p-5 space-y-4 overflow-y-auto">
+        {topo}
         {temGrande ? (
           <div className="rounded-xl border border-dark-600 p-3 space-y-2">
             <p className="text-sm font-semibold text-dark-100">{codigoLocal(rackCodigo, vaga.andar, vaga.posicao)} · Vaga inteira (os {vaga.capacidade} paletes)</p>
@@ -467,15 +496,16 @@ function ModalVagaMaquinas({ vaga, rackCodigo, onClose }: { vaga: Vaga; rackCodi
             {paletes.map((p) => {
               const nele = vaga.maquinas.filter((m) => indicePallet(m, vaga) === p - 1)
               const temMedia = nele.some((m) => m.porte === 'medio')
+              const comPeca = nele.some((m) => m.porte === 'peca')
               const ativo = adicionandoEm === p
               return (
                 <div key={p} className={`rounded-xl border p-3 space-y-2 ${ativo ? 'border-gold-500' : 'border-dark-600'}`}>
                   <div className="flex items-baseline justify-between">
                     <p className="text-sm font-semibold text-dark-100">Palete {String(p).padStart(2, '0')} <span className="text-dark-500 font-normal">· {codigoLocal(rackCodigo, vaga.andar, vaga.posicao, p)}</span></p>
-                    <span className="text-[11px] text-dark-400">{nele.length === 0 ? 'livre' : temMedia ? 'máquina média' : `${nele.length} ${nele.length === 1 ? 'item' : 'itens'}`}</span>
+                    <span className="text-[11px] text-dark-400">{nele.length === 0 ? 'livre' : comPeca ? 'palete de peças' : temMedia ? 'máquina média' : `${nele.length} ${nele.length === 1 ? 'item' : 'itens'}`}</span>
                   </div>
                   {nele.map((m, i) => linhaProduto(m, i + 1))}
-                  {!temMedia && !ativo && (
+                  {!temMedia && !comPeca && !ativo && (
                     <button onClick={() => { setAdicionandoEm(p); setEscolhida(null); setBusca('') }} className="w-full rounded-lg border border-dashed border-dark-500 py-2 text-sm text-gold-400 hover:border-gold-500 hover:bg-gold-900/10">
                       <Plus size={13} className="inline -mt-0.5 mr-1" />Adicionar produto
                     </button>
@@ -559,7 +589,8 @@ function AbaRacks() {
   const [excluindoVaga, setExcluindoVaga] = useState<Vaga | null>(null)
   const [vagaAbertaId, setVagaAbertaId] = useState<number | null>(null)
   // Estantes (João, 2026-12-16) — só pra quem guarda peças.
-  const modo = useModoEstoque()
+  const modoEmpresa = useModoEstoque()
+  const modo = useComPecas() ? 'pecas' : modoEmpresa
   const [filtroTipo, setFiltroTipo] = usePersistedState<'todos' | 'porta_pallet' | 'estante'>('estoque:racks:tipo', 'todos')
   const [tipoNovo, setTipoNovo] = useState<'porta_pallet' | 'estante'>('porta_pallet')
   const [caixasPorNivel, setCaixasPorNivel] = useState('6')

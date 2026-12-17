@@ -5,7 +5,7 @@
 //     com onde cada item está guardado (ou "sem lugar");
 //   - Catálogo de Itens: os itens do SAP, com quantos cabem por pallet;
 //   - Porta-Pallets e Visão 3D: os mesmos da Odin (Estoque.tsx / Estoque3D).
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Search, MapPin, History, Pencil, PackagePlus, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { trpc } from '../../lib/trpc'
@@ -189,7 +189,7 @@ export function AbaCatalogoItens() {
 
 // Vaga aberta (Porta-Pallets ou 3D): o que tem nela + buscar item do SAP
 // pra guardar, igual às máquinas da Odin.
-export function ModalVagaPecas({ vaga, rackCodigo, rackTipo, onClose }: { vaga: Vaga; rackCodigo: string; rackTipo?: string | null; onClose: () => void }) {
+export function ModalVagaPecas({ vaga, rackCodigo, rackTipo, onClose, topo }: { vaga: Vaga; rackCodigo: string; rackTipo?: string | null; onClose: () => void; topo?: ReactNode }) {
   const estante = ehEstante(rackTipo)
   const [busca, setBusca] = useState('')
   const [escolhido, setEscolhido] = useState<{ itemCodigo: string; itemNome: string | null; quantidade: number; porPallet: number; falta?: number; guardado?: number } | null>(null)
@@ -214,7 +214,15 @@ export function ModalVagaPecas({ vaga, rackCodigo, rackTipo, onClose }: { vaga: 
   return (
     <Modal open onClose={onClose} title={tituloVaga(rackCodigo, vaga.andar, vaga.posicao, rackTipo)} size="md">
       <div className="p-5 space-y-4 overflow-y-auto">
-        {vaga.maquinas.map((m) => (
+        {topo}
+        {/* Máquina no mesmo porta-pallet (Odin Compressores): só mostra — o palete dela não recebe peça. */}
+        {vaga.maquinas.filter((m) => m.porte !== 'peca').map((m) => (
+          <div key={m.id} className="flex items-center gap-2 rounded-lg border border-dashed border-dark-600 p-2 text-xs text-dark-400">
+            <span className="min-w-0 flex-1 truncate">Máquina {m.modelo ?? ''} · Série {m.numeroSerie} · {m.porte === 'grande' ? 'vaga inteira' : `Palete ${m.pallet ?? 1}`}</span>
+            <span className="shrink-0 text-dark-500">aba Máquinas</span>
+          </div>
+        ))}
+        {vaga.maquinas.filter((m) => m.porte === 'peca').map((m) => (
           <div key={m.id} className="rounded-lg border border-dark-600 p-3 text-sm">
             <div className="flex items-start justify-between gap-3">
               <FotoProduto codigo={m.numeroSerie} nome={m.modelo ?? m.numeroSerie} foto={m.foto ?? null} tamanho="h-14 w-14" />
@@ -225,7 +233,7 @@ export function ModalVagaPecas({ vaga, rackCodigo, rackTipo, onClose }: { vaga: 
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <button onClick={() => setHistorico({ itemCodigo: m.numeroSerie, itemNome: m.modelo })} title="Ficha: como está dividido, histórico e pedido de mudança" className="text-dark-400 hover:text-gold-400"><History size={14} /></button>
-                <Button size="sm" variant="secondary" loading={tirarMut.isPending} onClick={() => tirarMut.mutate({ id: m.id })}>Tirar</Button>
+                <Button size="sm" variant="secondary" loading={tirarMut.isPending} onClick={() => tirarMut.mutate({ id: m.pecaId ?? m.id })}>Tirar</Button>
               </div>
             </div>
             <div className="flex items-center gap-2 mt-2">
@@ -233,7 +241,7 @@ export function ModalVagaPecas({ vaga, rackCodigo, rackTipo, onClose }: { vaga: 
                 onChange={(e) => setEditQtd((p) => ({ ...p, [m.id]: e.target.value }))}
                 className="w-24 rounded-lg border border-dark-600 bg-dark-900 px-2 py-1 text-xs text-dark-200" />
               {editQtd[m.id] != null && (
-                <button className="text-xs text-gold-400 hover:text-gold-300" onClick={() => { atualizarMut.mutate({ id: m.id, quantidade: editQtd[m.id] === '' ? null : Number(editQtd[m.id]), observacoes: m.observacoes ?? undefined }); setEditQtd((p) => { const n = { ...p }; delete n[m.id]; return n }) }}>Salvar quantidade</button>
+                <button className="text-xs text-gold-400 hover:text-gold-300" onClick={() => { atualizarMut.mutate({ id: m.pecaId ?? m.id, quantidade: editQtd[m.id] === '' ? null : Number(editQtd[m.id]), observacoes: m.observacoes ?? undefined }); setEditQtd((p) => { const n = { ...p }; delete n[m.id]; return n }) }}>Salvar quantidade</button>
               )}
             </div>
           </div>

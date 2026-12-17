@@ -15,7 +15,7 @@ import { db } from '../db/client.js'
 import { estoqueMaquinas, estoqueMovimentos, estoquePecas, estoquePedidosMudanca, estoquePortaPallets, estoqueVagas, sapEstoqueItens, users } from '../db/schema.js'
 import { agoraSqlite } from '../lib/dataBr.js'
 import { codigoLocal, definirVaga, etapaJaSaiu, mapaPorPallet, moverParteDaPeca, normModelo, porPalletDe, retirarParteDaPeca, textoPosicao, textoVaga, usoPallets } from '../lib/estoqueVagas.js'
-import { assertEmpresaEstoque, caixasParaRepor } from './estoque.js'
+import { assertEmpresaEstoque, caixasParaRepor, ehMaquinaSap } from './estoque.js'
 import { ehPortaPalletSap } from '../lib/sapEnderecosEstoque.js'
 
 const criador = alias(users, 'criador')
@@ -271,7 +271,7 @@ export const estoqueMovRouter = router({
   // Relatórios do almoxarifado: período (movimentos, pedidos, por pessoa) +
   // retrato de agora (ocupação, alertas).
   relatorio: adminProcedure.input(z.object({ de: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), ate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) })).query(async ({ ctx, input }) => {
-    const { modo, filial } = await assertEmpresaEstoque(ctx.empresaId)
+    const { modo, filial, comPecas } = await assertEmpresaEstoque(ctx.empresaId)
     const ini = utcDoDiaBr(input.de), fim = utcDoDiaBr(input.ate, 1)
     const agora = agoraSqlite()
     const [movs, pedidosPeriodo, pendentes, racks, mapa] = await Promise.all([
@@ -334,10 +334,13 @@ export const estoqueMovRouter = router({
         else {
           uso = Array.from({ length: v.capacidade }, () => 0)
           for (const m of v.maquinas) { if (m.porte === 'grande') uso.fill(1); else uso[Math.min(Math.max((m.pallet ?? 1) - 1, 0), v.capacidade - 1)] = 1 }
+          // Peças no mesmo porta-pallet (Odin Compressores).
+          const pu = usoPallets(v.capacidade, v.pecas.map((p) => ({ id: p.id, porte: 'pequeno', pallet: p.pallet, modelo: p.itemCodigo })), mapa)
+          uso = uso.map((u, i) => u + pu[i])
         }
         uso = uso.slice(0, cap)
         usados += uso.reduce((s, u) => s + Math.min(u, 1), 0)
-        const vazia = (modo === 'pecas' ? v.pecas.length : v.maquinas.length) === 0
+        const vazia = v.pecas.length + v.maquinas.length === 0
         if (vazia) vagasVazias++
         const livresAqui = uso.filter((u) => u < 1e-6).length
         palletsLivres += livresAqui
@@ -357,8 +360,10 @@ export const estoqueMovRouter = router({
       chave: 'pendentes', titulo: 'Pedidos de mudança pendentes há mais de 24h', explicacao: 'Alguém pediu e ninguém marcou como feito ainda.',
       linhas: pendentes.filter((p) => horasEntre(p.createdAt, agora) > 24).map((p) => ({ item: p.itemCodigo, nome: p.itemNome, detalhe: `#${p.id} ${p.tipo === 'mover' ? `${p.origem} → ${p.destino}` : `retirar de ${p.origem}`} · há ${Math.round(horasEntre(p.createdAt, agora) / 24)} dia(s) · pediu ${p.criadoPorNome ?? '—'}` })),
     })
-    if (modo === 'pecas') {
-      const sap = filial != null ? await db.select().from(sapEstoqueItens).where(eq(sapEstoqueItens.filial, filial)) : []
+    if (comPecas) {
+      const sapTodo = filial != null ? await db.select().from(sapEstoqueItens).where(eq(sapEstoqueItens.filial, filial)) : []
+      // Odin Compressores: máquina do SAP não é peça (fica nas Máquinas em Estoque).
+      const sap = modo === 'pecas' ? sapTodo : sapTodo.filter((x) => !ehMaquinaSap(x.itemNome))
       const pecas = racks.flatMap((r) => r.vagas.flatMap((v) => v.pecas.map((p) => ({ ...p, codigo: codigoLocal({ andar: v.andar, posicao: v.posicao, portaPallet: { codigo: r.codigo, tipo: r.tipo } }, p.pallet) }))))
       const porItem = new Map<string, typeof pecas>()
       for (const p of pecas) porItem.set(p.itemCodigo, [...(porItem.get(p.itemCodigo) ?? []), p])
@@ -389,13 +394,14 @@ export const estoqueMovRouter = router({
       // Previsão: quantos itens ainda cabem, no ritmo de hoje (itens por pallet usado).
       const mediaPorPallet = palletsUsadosPecas ? linhasPecas / palletsUsadosPecas : 1
       const comEstoque = sap.filter((x) => x.quantidade > 0)
-      previsao = {
+      if (modo === 'pecas') previsao = {
         modo: 'pecas', vagasVazias: vagasVaziasTot, palletsLivres: palletsLivresTot,
         mediaItensPorPallet: Math.round(mediaPorPallet * 100) / 100, cabemItens: Math.floor(palletsLivresTot * mediaPorPallet + 1e-6),
         itensSap: comEstoque.length, itensNoPortaPallet: comEstoque.filter((x) => porItem.has(x.itemCodigo)).length,
         guardadosEmParte: faltam.filter((f) => porItem.has(f.item)).length,
       }
-    } else {
+    }
+    if (modo !== 'pecas') {
       const maquinas = await db.query.estoqueMaquinas.findMany({ where: eq(estoqueMaquinas.empresaId, ctx.empresaId), with: { vaga: { with: { portaPallet: true } }, ordem: { columns: { id: true, stage: true, status: true } } } })
       const ultimaEntrada = new Map<number, string>()
       const ents = await db.select({ maquinaId: estoqueMovimentos.maquinaId, createdAt: estoqueMovimentos.createdAt }).from(estoqueMovimentos).where(and(eq(estoqueMovimentos.empresaId, ctx.empresaId), eq(estoqueMovimentos.tipo, 'entrada'))).orderBy(estoqueMovimentos.id)
@@ -415,6 +421,6 @@ export const estoqueMovRouter = router({
         linhas: maquinas.filter((m) => m.vaga && !ativa(m) && ultimaEntrada.has(m.id) && diasDesde(ultimaEntrada.get(m.id)!) >= 90).map((m) => ({ item: m.numeroSerie, nome: m.modelo, detalhe: `${codigoLocal(m.vaga!, m.pallet)} · ${diasDesde(ultimaEntrada.get(m.id)!)} dias`, maquinaId: m.id })),
       })
     }
-    return { modo, resumo, movimentos: movimentos.slice(0, 2000), totalMovimentos: movimentos.length, pedidos: pedidosPeriodo, porPessoa, ocupacao, alertas, previsao }
+    return { modo, comPecas, resumo, movimentos: movimentos.slice(0, 2000), totalMovimentos: movimentos.length, pedidos: pedidosPeriodo, porPessoa, ocupacao, alertas, previsao }
   }),
 })
