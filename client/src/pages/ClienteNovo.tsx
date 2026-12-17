@@ -95,6 +95,7 @@ export default function ClienteNovo() {
 
   const createMut = trpc.clientes.create.useMutation({
     async onSuccess(data) {
+      if (data.restaurado) toast.success('Esse CNPJ/CPF tinha um cadastro excluído — ele voltou para a carteira com os dados novos.', { duration: 8000 })
       const validos = telefonesExtras.filter((t) => t.numero.trim())
       if (validos.length) {
         await Promise.all(

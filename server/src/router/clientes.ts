@@ -419,6 +419,10 @@ export const clientesRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       let cnpjLimpo: string | undefined
+      // Cliente EXCLUÍDO com o mesmo CNPJ/CPF nesta empresa: o banco não deixa
+      // criar outro (UNIQUE empresa+cnpj) — traz o antigo de volta com os
+      // dados novos (caso LP Suspensões, Flávio, 2026-12-17).
+      let excluido: typeof clientes.$inferSelect | undefined
       if (input.cnpj) {
         if (!cnpjValido(input.cnpj)) throw new Error('CNPJ inválido')
         cnpjLimpo = limparCnpj(input.cnpj)
@@ -426,6 +430,7 @@ export const clientesRouter = router({
           where: and(eq(clientes.cnpj, cnpjLimpo), eq(clientes.empresaId, ctx.empresaId)),
         })
         if (existente && !existente.deletedAt) throw new Error('Já existe um cliente com este CNPJ')
+        if (existente) excluido = existente
       }
 
       let cpfLimpo: string | undefined
@@ -436,6 +441,7 @@ export const clientesRouter = router({
           where: and(eq(clientes.cpf, cpfLimpo), eq(clientes.empresaId, ctx.empresaId)),
         })
         if (existente && !existente.deletedAt) throw new Error('Já existe um cliente com este CPF')
+        if (existente && !excluido) excluido = existente
       }
 
       // Código SAP digitado na mão (ex: cadastro-relâmpago de Negociações/
@@ -474,12 +480,10 @@ export const clientesRouter = router({
         if (!revenda || revenda.empresaId !== ctx.empresaId) throw new Error('Revenda inválida')
       }
 
-      const result = await db.insert(clientes).values({
-        empresaId: ctx.empresaId,
+      const dados = {
         razaoSocial: input.razaoSocial,
         cnpj: cnpjLimpo,
         cpf: cpfLimpo,
-        codigo,
         inscricaoEstadual: input.inscricaoEstadual,
         regiao: input.regiao,
         estado: input.estado,
@@ -501,7 +505,28 @@ export const clientesRouter = router({
         origemMarketing: input.origemMarketing ?? false,
         origemMarketingTipo: input.origemMarketing ? (input.origemMarketingTipo ?? 'padrao') : undefined,
         cadastroRapido: input.cadastroRapido ?? false,
-      })
+      }
+
+      if (excluido) {
+        // Restaura: dados novos por cima (campo vazio mantém o antigo), volta pra carteira.
+        const preenchidos = Object.fromEntries(Object.entries(dados).filter(([, v]) => v !== undefined && v !== null && v !== ''))
+        await db
+          .update(clientes)
+          .set({ ...preenchidos, ...(input.codigo ? { codigo: input.codigo } : {}), vendedorAtualId, emProspeccao: false, deletedAt: null, updatedAt: sql`datetime('now')` })
+          .where(eq(clientes.id, excluido.id))
+        const clienteId = excluido.id
+        if (vendedorAtualId) {
+          await db.insert(carteiraHistorico).values({ clienteId, vendedorId: vendedorAtualId })
+          const mes = mesReferenciaAtual()
+          const card = await db.query.funilMensal.findFirst({ where: and(eq(funilMensal.clienteId, clienteId), eq(funilMensal.mesReferencia, mes)) })
+          if (card) await db.update(funilMensal).set({ vendedorId: vendedorAtualId }).where(eq(funilMensal.id, card.id))
+          else await db.insert(funilMensal).values({ clienteId, vendedorId: vendedorAtualId, mesReferencia: mes })
+        }
+        await registrarAuditoria({ tabela: 'clientes', registroId: clienteId, acao: 'restaurar', alteradoPor: ctx.user.id })
+        return { id: clienteId, codigo: input.codigo || excluido.codigo, restaurado: true }
+      }
+
+      const result = await db.insert(clientes).values({ empresaId: ctx.empresaId, codigo, ...dados })
       const clienteId = Number(result.lastInsertRowid)
 
       if (vendedorAtualId) {
@@ -514,7 +539,7 @@ export const clientesRouter = router({
       }
 
       await registrarAuditoria({ tabela: 'clientes', registroId: clienteId, acao: 'criar', alteradoPor: ctx.user.id })
-      return { id: clienteId, codigo }
+      return { id: clienteId, codigo, restaurado: false }
     }),
 
   update: protectedProcedure
