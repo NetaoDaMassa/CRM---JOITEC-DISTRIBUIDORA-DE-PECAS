@@ -6,7 +6,7 @@ import { router, featureProcedure, protectedProcedure } from './_base.js'
 import { db } from '../db/client.js'
 import { adiantamentosPix, clientes, empresas, users, vendas } from '../db/schema.js'
 import { agoraSqlite } from '../lib/dataBr.js'
-import { EMPRESAS_PIX, ehSemComprovante, MAX_COMPROVANTES_PIX, gravarComprovantes, lerComprovantes, lerPixDesde, lerRegraPix, normalizar, pixDasVendas, entradaDoPedidoSap, regraDataPix, salvarPixDesde, salvarRegraPix, tipoPix } from '../lib/adiantamentoPix.js'
+import { EMPRESAS_PIX, ehSemComprovante, MAX_COMPROVANTES_PIX, gravarComprovantes, lerComprovantes, lerPixDesde, lerRegraPix, normalizar, pixDasVendas, entradaDoPedidoSap, regraDataPix, salvarPixDesde, salvarRegraPix, tipoPix, vendaDaLojaFisica } from '../lib/adiantamentoPix.js'
 import { registrarAuditoria } from '../lib/auditoria.js'
 
 // Tela Adiantamento PIX (financeiro, 2026-11-13) — cross-empresa (Joitec,
@@ -269,7 +269,7 @@ export const adiantamentoPixRouter = router({
       const atual = await db.query.adiantamentosPix.findFirst({ where: eq(adiantamentosPix.vendaId, v.id) })
       const lista = [...lerComprovantes(atual?.comprovantePath, atual?.comprovanteNome), ...input.arquivos.map((a) => ({ path: a.path, nome: a.nome ?? null }))]
       if (lista.length > MAX_COMPROVANTES_PIX) throw new TRPCError({ code: 'BAD_REQUEST', message: `No máximo ${MAX_COMPROVANTES_PIX} arquivos por venda.` })
-      const dados = { ...gravarComprovantes(lista), anexadoEm: agoraSqlite(), anexadoPor: ctx.user.id, semComprovanteMotivo: null, ...(input.clienteBalcao != null ? { clienteBalcao: input.clienteBalcao } : {}) }
+      const dados = { ...gravarComprovantes(lista), anexadoEm: agoraSqlite(), anexadoPor: ctx.user.id, semComprovanteMotivo: null, ...(input.clienteBalcao != null ? { clienteBalcao: input.clienteBalcao && (await vendaDaLojaFisica(v.id)) } : {}) }
       await db
         .insert(adiantamentosPix)
         .values({ vendaId: v.id, ...dados })
@@ -289,6 +289,7 @@ export const adiantamentoPixRouter = router({
     const pix = (await pixDasVendas([v])).get(v.id)
     if (!pix) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Essa venda não é à vista nem entrada + boleto.' })
     if (pix.status === 'conferido') throw new TRPCError({ code: 'BAD_REQUEST', message: 'O financeiro já conferiu esse PIX.' })
+    if (input.clienteBalcao && !(await vendaDaLojaFisica(v.id))) throw new TRPCError({ code: 'BAD_REQUEST', message: '"Cliente esperando no balcão" é só da Compretec Loja Física.' })
     await db.insert(adiantamentosPix).values({ vendaId: v.id, clienteBalcao: input.clienteBalcao }).onConflictDoUpdate({ target: adiantamentosPix.vendaId, set: { clienteBalcao: input.clienteBalcao } })
     return { ok: true }
   }),

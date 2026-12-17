@@ -1583,6 +1583,13 @@
       "when": 1797090240000,
       "tag": "0225_estoque_estantes",
       "breakpoints": true
+    },
+    {
+      "idx": 226,
+      "version": "6",
+      "when": 1797100240000,
+      "tag": "0226_cliente_balcao_so_loja",
+      "breakpoints": true
     }
   ]
 }

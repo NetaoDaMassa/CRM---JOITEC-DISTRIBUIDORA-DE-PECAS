@@ -121,7 +121,11 @@ const FORMAS_PAGAMENTO = [
 // comprovante — vai direto pra Rubia conferir em Adiantamento PIX.
 type ArquivoPixNovo = { path: string; nome: string | null }
 // Cliente esperando no balcão (João, 2026-12-03): sobe pro topo da conferência do financeiro.
+// Só na Compretec Loja Física (João, 2026-12-17).
 function CheckBalcao({ marcado, onChange, texto }: { marcado: boolean; onChange: (v: boolean) => void; texto: string }) {
+  const { empresaAtivaId } = useAuth()
+  const { data: empresas } = trpc.empresas.list.useQuery()
+  if (empresas?.find((e) => e.id === empresaAtivaId)?.slug !== 'compretec-loja-fisica') return null
   return (
     <label className={`flex cursor-pointer items-start gap-2 rounded-lg border px-2 py-1.5 text-[11px] ${marcado ? 'border-orange-400 bg-orange-500/20 text-orange-100' : 'border-dark-600 text-dark-200 hover:border-orange-400/60'}`}>
       <input type="checkbox" className="mt-0.5 accent-orange-500" checked={marcado} onChange={(e) => onChange(e.target.checked)} />

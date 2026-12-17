@@ -5,6 +5,7 @@ import { TRPCError } from '@trpc/server'
 import { db } from '../db/client.js'
 import { solicitacoesCredito, solicitacaoCreditoAnexos, solicitacaoCreditoRespostas, liberacoesCredito, clientes, empresas, users, cotacoesCrmHistorico, notifications, leads, propostas } from '../db/schema.js'
 import { agoraSqlite } from '../lib/dataBr.js'
+import { EMPRESA_CLIENTE_BALCAO } from '../lib/adiantamentoPix.js'
 import { marcarPedidoPropostaFeito } from './pedidosCreditoProposta.js'
 import { buildHistoricoCliente } from './clientes.js'
 import { QUEM_LIBERA } from './liberacaoCredito.js'
@@ -337,6 +338,11 @@ export const solicitacaoCreditoRouter = router({
       // "Só verificar se está limpo" saiu (financeiro, 2026-11-13): toda
       // consulta já responde primeiro se está limpo.
       if (input.tipo === 'consulta') input.tipoConsulta = 'geral'
+      // "Cliente esperando no balcão" só na Compretec Loja Física (João, 2026-12-17).
+      if (input.clienteBalcao) {
+        const emp = await db.query.empresas.findFirst({ where: eq(empresas.id, ctx.empresaId), columns: { slug: true } })
+        if (emp?.slug !== EMPRESA_CLIENTE_BALCAO) input.clienteBalcao = false
+      }
       if (input.tipo === 'pagamento') {
         const emp = await db.query.empresas.findFirst({ where: eq(empresas.id, ctx.empresaId), columns: { slug: true } })
         if (!emp || !EMPRESAS_CONFIRMAR_PAGAMENTO.has(emp.slug)) throw new Error('Confirmar pagamento é só da Compretec Loja Física')

@@ -363,12 +363,12 @@ function FormularioNovaSolicitacao() {
         onChange={(e) => setObservacoes(e.target.value)}
       />
       {/* Cliente esperando no balcão (João, 2026-12-03): prioridade na fila do financeiro. */}
-      <label className={`flex cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 text-sm ${clienteBalcao ? 'border-orange-400 bg-orange-500/20 text-orange-100' : 'border-dark-600 text-dark-200 hover:border-orange-400/60'}`}>
+      {slugAtivo === 'compretec-loja-fisica' && <label className={`flex cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 text-sm ${clienteBalcao ? 'border-orange-400 bg-orange-500/20 text-orange-100' : 'border-dark-600 text-dark-200 hover:border-orange-400/60'}`}>
         <input type="checkbox" className="mt-1 accent-orange-500" checked={clienteBalcao} onChange={(e) => setClienteBalcao(e.target.checked)} />
         <span>
           <b>🏪 Cliente esperando no balcão</b> — apita um alarme pro financeiro responder na hora. Marque só quando o cliente está na loja aguardando.
         </span>
-      </label>
+      </label>}
 
       <div className="space-y-2">
         <p className="text-sm text-dark-200 font-medium">{tipo === 'pagamento' ? 'Comprovante do pagamento (foto, print ou PDF)' : 'Anexos (print, comprovante, áudio, vídeo...)'}</p>

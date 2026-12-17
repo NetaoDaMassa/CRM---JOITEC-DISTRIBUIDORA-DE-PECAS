@@ -2,7 +2,7 @@ import { and, eq, gte, isNull } from 'drizzle-orm'
 import { router, protectedProcedure, temFeature } from './_base.js'
 import { db } from '../db/client.js'
 import { adiantamentosPix, clientes, empresas, solicitacoesCredito, users, vendas } from '../db/schema.js'
-import { pixDasVendas } from '../lib/adiantamentoPix.js'
+import { pixDasVendas, EMPRESA_CLIENTE_BALCAO } from '../lib/adiantamentoPix.js'
 
 // Alarme do balcão (João, 2026-12-09): "imagina o cliente tá esperando na
 // loja". Comprovante PIX e consulta de crédito de cliente no balcão — toda a
@@ -51,7 +51,8 @@ export const alertaBalcaoRouter = router({
             isNull(vendas.deletedAt),
             isNull(adiantamentosPix.conferidoEm),
             gte(vendas.dataFechamento, desdeDia),
-            eq(adiantamentosPix.clienteBalcao, true)
+            eq(adiantamentosPix.clienteBalcao, true),
+            eq(empresas.slug, EMPRESA_CLIENTE_BALCAO)
           )
         )
       const situacao = await pixDasVendas(linhas.map((l) => ({ ...l, condicaoPagamento: l.condicaoPagamento ?? null })))
@@ -82,7 +83,8 @@ export const alertaBalcaoRouter = router({
           and(
             eq(solicitacoesCredito.status, 'pendente'),
             gte(solicitacoesCredito.createdAt, desdeUtc),
-            eq(solicitacoesCredito.clienteBalcao, true)
+            eq(solicitacoesCredito.clienteBalcao, true),
+            eq(empresas.slug, EMPRESA_CLIENTE_BALCAO)
           )
         )
       for (const l of linhas) credito.push({ id: l.id, cliente: l.cliente ?? l.nomeAvulso ?? 'Cliente', vendedor: l.vendedor, empresa: l.empresa, tipo: l.tipo, desde: l.desde })

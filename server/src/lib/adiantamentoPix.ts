@@ -21,6 +21,18 @@ export const PIX_EMPRESA_DESDE: Record<string, string> = { 'odin-compressores': 
 // Compretec Loja Física (João, 2026-12-01): o comprovante é anexado na hora
 // de registrar a venda (Ganho + forma de pagamento Pix) — sem ele não salva.
 export const EMPRESAS_PIX_NO_FECHAMENTO = ['compretec-loja-fisica']
+// "🏪 Cliente esperando no balcão" (prioridade + alarme do financeiro) é só da
+// Compretec Loja Física (João, 2026-12-17: Joitec, Odin Tubos etc. não usam).
+export const EMPRESA_CLIENTE_BALCAO = 'compretec-loja-fisica'
+export async function vendaDaLojaFisica(vendaId: number): Promise<boolean> {
+  const [r] = await db
+    .select({ slug: empresas.slug })
+    .from(vendas)
+    .innerJoin(clientes, eq(clientes.id, vendas.clienteId))
+    .innerJoin(empresas, eq(empresas.id, clientes.empresaId))
+    .where(eq(vendas.id, vendaId))
+  return r?.slug === EMPRESA_CLIENTE_BALCAO
+}
 
 export type TipoPix = 'avista' | 'entrada_boleto'
 export type RegraPix = { avista: string[]; entrada: string[] }
@@ -305,7 +317,7 @@ export async function exigirComprovanteNoFechamento(empresaSlug: string | null |
 
 export async function gravarComprovanteDoFechamento(vendaId: number, arquivos: ArquivoPix[] | undefined, userId: number, clienteBalcao?: boolean): Promise<void> {
   if (!arquivos?.length) return
-  const dados = { ...gravarComprovantes(arquivos.slice(0, MAX_COMPROVANTES_PIX)), anexadoEm: agoraSqliteLocal(), anexadoPor: userId, clienteBalcao: !!clienteBalcao }
+  const dados = { ...gravarComprovantes(arquivos.slice(0, MAX_COMPROVANTES_PIX)), anexadoEm: agoraSqliteLocal(), anexadoPor: userId, clienteBalcao: !!clienteBalcao && (await vendaDaLojaFisica(vendaId)) }
   await db.insert(adiantamentosPix).values({ vendaId, ...dados }).onConflictDoUpdate({ target: adiantamentosPix.vendaId, set: dados })
 }
 
